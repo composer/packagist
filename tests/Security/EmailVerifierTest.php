@@ -48,9 +48,11 @@ class EmailVerifierTest extends IntegrationTestCase
     {
         $user = $this->createDisabledUser();
 
+        $this->assertFalse($user->isEmailVerified());
         $this->assertTrue($this->emailVerifier->handleEmailConfirmation(Request::create($this->sendConfirmation($user)), $user));
 
         $this->assertTrue($user->isEnabled());
+        $this->assertTrue($user->isEmailVerified());
 
         $em = self::getEM();
         $record = $em->getRepository(AuditRecord::class)->findOneBy(['type' => AuditLogEventType::UserVerified, 'userId' => $user->getId()]);

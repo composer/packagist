@@ -23,6 +23,16 @@
                 {{ form_widget(form.email) }}
             </div>
             {{ form_errors(form.email) }}
+            <div class="form-text text-end">
+                {% if app.user.emailVerified %}
+                    <i class="bi bi-check-circle-fill text-success" aria-hidden="true"></i>
+                    <span class="email-confirmation-status">Confirmed</span>
+                {% else %}
+                    <i class="bi bi-exclamation-circle-fill text-warning" aria-hidden="true"></i>
+                    <span class="email-confirmation-status">Not confirmed</span>.
+                    <button type="submit" form="send-email-confirmation" class="link-button">Send a confirmation link</button>
+                {% endif %}
+            </div>
         </div>
 
         {% if not app.user.githubId %}
@@ -48,6 +58,12 @@
             <a href="{{ path('my_profile') }}" class="btn btn-secondary">Cancel</a>
         </div>
     {{ form_end(form) }}
+
+    {% if not app.user.emailVerified %}
+        <form id="send-email-confirmation" method="post" action="{{ path('profile_send_email_confirmation') }}">
+            <input type="hidden" name="token" value="{{ csrf_token('send_email_confirmation') }}">
+        </form>
+    {% endif %}
 
     <section class="account-form mt-4" aria-labelledby="github-heading">
         <h3 class="h5" id="github-heading">GitHub account</h3>
