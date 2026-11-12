@@ -27,9 +27,13 @@ class OrganizationMemberRepository extends ServiceEntityRepository
         parent::__construct($registry, OrganizationMember::class);
     }
 
+    /**
+     * find() looks up the row by its primary key. Doctrine keeps loaded rows in its identity map until
+     * the request ends, so a second call for the same member does not query the database again.
+     */
     public function findOneByOrgAndUser(Ulid $orgId, int $userId): ?OrganizationMember
     {
-        return $this->findOneBy(['orgId' => $orgId, 'userId' => $userId]);
+        return $this->find(['orgId' => $orgId, 'userId' => $userId]);
     }
 
     public function countForUser(int $userId): int
