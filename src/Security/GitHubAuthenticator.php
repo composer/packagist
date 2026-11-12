@@ -137,6 +137,8 @@ class GitHubAuthenticator extends OAuth2Authenticator
 
                 $user->setLastLogin(new \DateTimeImmutable());
                 $user->setEnabled(true);
+                // We only get here when GitHub reports the address as verified.
+                $user->markEmailVerified(new \DateTimeImmutable());
 
                 $this->getEM()->persist($user);
                 $this->getEM()->flush();

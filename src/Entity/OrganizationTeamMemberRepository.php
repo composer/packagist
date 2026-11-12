@@ -105,16 +105,12 @@ class OrganizationTeamMemberRepository extends ServiceEntityRepository
 
     /**
      * Whether the user is a member of the org's `owners` team, i.e. an owner.
+     *
+     * find() looks up the row by its primary key. Doctrine keeps loaded rows in its identity map until
+     * the request ends, so a second check for the same owner does not query the database again.
      */
     public function isOwner(Ulid $ownersTeamId, int $userId): bool
     {
-        return (bool) $this->createQueryBuilder('m')
-            ->select('COUNT(m.userId)')
-            ->where('m.teamId = :teamId')
-            ->andWhere('m.userId = :userId')
-            ->setParameter('teamId', $ownersTeamId, 'ulid')
-            ->setParameter('userId', $userId)
-            ->getQuery()
-            ->getSingleScalarResult();
+        return $this->find(['teamId' => $ownersTeamId, 'userId' => $userId]) !== null;
     }
 }
