@@ -57,7 +57,7 @@
                 </small>
             </div>
             {% if selectedFilters.user_id %}
-                {# The user_id filter is only set by the Transparency log link on the profile page #}
+                {# Set by the transparency log link on the profile page and by the search links next to account ids #}
                 <input type="hidden" name="user_id" value="{{ selectedFilters.user_id }}">
             {% endif %}
         {% endblock %}
