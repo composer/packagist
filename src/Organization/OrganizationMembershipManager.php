@@ -101,10 +101,16 @@ final class OrganizationMembershipManager
             $this->eventStore->loadHistory($organization->id),
         );
 
+        // The actor label must show who $actor was when they did the action, not who they are after it.
+        // So decide the label before $command runs, because $command can change whether $actor is an owner.
+        // Example: an owner with ROLE_ADMIN_ORGS leaves. After the change they are not an owner, so they
+        // would get the packagist-admin label, but they acted as an owner.
+        $resolvedActor = $this->actorResolver->resolve($aggregate, $actor);
+
         $command($aggregate);
 
         try {
-            $this->eventStore->append($aggregate, $this->actorResolver->resolve($aggregate, $actor), $ip);
+            $this->eventStore->append($aggregate, $resolvedActor, $ip);
         } catch (UniqueConstraintViolationException $e) {
             if (str_contains($e->getMessage(), 'org_team_name_uniq')) {
                 throw new TeamNameTakenException('A team with this name already exists in this organization.', 0, $e);
