@@ -39,7 +39,8 @@ final readonly class OrganizationActorResolver
     }
 
     /**
-     * Use this when ownership was checked in the read model tables, not on the Organization aggregate.
+     * Use this when the caller has not loaded the Organization aggregate and already knows whether
+     * $actor is an owner, for example from the organization_team_member table. Otherwise use resolve().
      */
     public function resolveFor(bool $isOwner, User $actor): Actor
     {
