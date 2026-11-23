@@ -24,7 +24,7 @@
             </div>
             {{ form_errors(form.email) }}
             <div class="form-text text-end">
-                {% if app.user.emailVerified %}
+                {% if savedEmailVerified %}
                     <i class="bi bi-check-circle-fill text-success" aria-hidden="true"></i>
                     <span class="email-confirmation-status">Confirmed</span>
                 {% else %}
@@ -59,7 +59,7 @@
         </div>
     {{ form_end(form) }}
 
-    {% if not app.user.emailVerified %}
+    {% if not savedEmailVerified %}
         <form id="send-email-confirmation" method="post" action="{{ path('profile_send_email_confirmation') }}">
             <input type="hidden" name="token" value="{{ csrf_token('send_email_confirmation') }}">
         </form>

@@ -129,6 +129,44 @@ class ProfileControllerTest extends IntegrationTestCase
         }
     }
 
+    public function testAProfileSaveWithoutANewAddressSendsNoConfirmationLink(): void
+    {
+        $user = self::createUser(emailVerified: false);
+        $this->store($user);
+        $this->client->loginUser($user);
+
+        $crawler = $this->client->request('GET', '/profile/edit');
+        $this->client->submit($crawler->selectButton('Update')->form(), [
+            'packagist_user_profile[username]' => 'renamed',
+        ]);
+        self::assertResponseRedirects('/profile/');
+
+        self::assertFalse($this->reloadUser($user)->isEmailVerified());
+        foreach ($this->getMailerMessages() as $mail) {
+            self::assertInstanceOf(Email::class, $mail);
+            self::assertNotSame('Please confirm your email', $mail->getSubject());
+        }
+    }
+
+    public function testAnInvalidAddressChangeKeepsShowingTheAddressAsConfirmed(): void
+    {
+        $user = self::createUser();
+        $other = self::createUser('other', 'other@example.org');
+        $this->store($user, $other);
+        $this->client->loginUser($user);
+
+        // The address belongs to another account, so the form is not valid and nothing is saved.
+        $crawler = $this->client->request('GET', '/profile/edit');
+        $crawler = $this->client->submit($crawler->selectButton('Update')->form(), [
+            'packagist_user_profile[email]' => 'other@example.org',
+        ]);
+        self::assertResponseStatusCodeSame(422);
+
+        self::assertSame('Confirmed', trim($crawler->filter('.email-confirmation-status')->text()));
+        self::assertCount(0, $crawler->filter('#send-email-confirmation'));
+        self::assertTrue($this->reloadUser($user)->isEmailVerified());
+    }
+
     public function testAnUnconfirmedUserCanRequestAConfirmationLink(): void
     {
         $user = self::createUser(emailVerified: false);
