@@ -211,6 +211,9 @@ class ProfileController extends Controller
 
         $oldEmail = $user->getEmail();
         $oldUsername = $user->getUsername();
+        // Without this, an invalid form with a new address shows "Not confirmed", although the saved
+        // address is still confirmed. handleRequest() changes $user before it validates the form.
+        $savedEmailVerified = $user->isEmailVerified();
         $form = $this->createForm(ProfileFormType::class, $user);
 
         $form->handleRequest($request);
@@ -240,8 +243,8 @@ class ProfileController extends Controller
             $this->getEM()->persist($user);
             $this->getEM()->flush();
 
-            // User::setEmailCanonical() clears the confirmation when the address changes.
-            if (!$user->isEmailVerified()) {
+            // A new address is saved as not confirmed (see User::setEmailCanonical()).
+            if ($oldEmail !== $user->getEmail() && !$user->isEmailVerified()) {
                 $this->sendEmailConfirmation($emailVerifier, $user, $mailFromEmail, $mailFromName);
                 $this->addFlash('warning', 'We sent a confirmation link to '.$user->getEmail().'. Please confirm your new address.');
             }
@@ -251,6 +254,7 @@ class ProfileController extends Controller
 
         return $this->render('user/edit.html.twig', [
             'form' => $form,
+            'savedEmailVerified' => $savedEmailVerified,
         ]);
     }
 
