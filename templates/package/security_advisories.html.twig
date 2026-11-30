@@ -22,5 +22,24 @@
         </div>
     </div>
 
+    {% if package is defined %}
+        <div class="row">
+            <div class="col-12">
+                {% if canCheckAdvisories %}
+                    <form class="check-advisories" action="{{ path('check_package_advisories', {name: package.name}) }}" method="POST">
+                        <input type="hidden" name="token" value="{{ csrf_token('check_advisories') }}" />
+                        <p>
+                            Advisories published in the GitHub repository can take a few days to reach the GitHub Advisory Database.
+                            <button class="link-button" type="submit">Fetch them now</button>
+                        </p>
+                    </form>
+                {% endif %}
+                {% if package.advisoriesCheckedAt %}
+                    <p class="text-muted">Advisories from the GitHub repository last checked {{ package.advisoriesCheckedAt|date('Y-m-d H:i') }} UTC.</p>
+                {% endif %}
+            </div>
+        </div>
+    {% endif %}
+
     {% include 'package/_security_advisory_list.html.twig' %}
 {% endblock %}

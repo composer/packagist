@@ -14,6 +14,7 @@ namespace App\Tests\Entity;
 
 use App\Entity\SecurityAdvisory;
 use App\SecurityAdvisory\FriendsOfPhpSecurityAdvisoriesSource;
+use App\SecurityAdvisory\GitHubRepositorySecurityAdvisoriesSource;
 use App\SecurityAdvisory\GitHubSecurityAdvisoriesSource;
 use App\SecurityAdvisory\RemoteSecurityAdvisory;
 use App\SecurityAdvisory\Severity;
@@ -213,6 +214,75 @@ class SecurityAdvisoryTest extends TestCase
         $this->assertSame(FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME, $advisory->getSource());
         $this->assertSame('FriendsOfPHP title', $advisory->getTitle());
         $this->assertSame('GHSA-1234-1234-1234', $advisory->getSourceRemoteId(GitHubSecurityAdvisoriesSource::SOURCE_NAME));
+    }
+
+    public function testCalculateDifferenceScoreMatchesTheSameGhsaIdFromAnotherSource(): void
+    {
+        $repositoryAdvisory = $this->generateRepositoryAdvisory('GHSA-1234-1234-1234', 'symfony/framework-bundle');
+        $advisory = new SecurityAdvisory($repositoryAdvisory, $repositoryAdvisory->source);
+
+        // the global copy differs in link, date and CVE, which on their own would be too many differences
+        $globalAdvisory = new RemoteSecurityAdvisory(
+            'GHSA-1234-1234-1234',
+            'Tile',
+            'symfony/framework-bundle',
+            '<1.0',
+            'https://github.com/advisories/GHSA-1234-1234-1234',
+            'CVE-2026-1234',
+            new \DateTimeImmutable('2026-12-01'),
+            SecurityAdvisory::PACKAGIST_ORG,
+            [],
+            GitHubSecurityAdvisoriesSource::SOURCE_NAME,
+            null,
+        );
+        $this->assertSame(0, $advisory->calculateDifferenceScore($globalAdvisory));
+
+        $otherPackage = $this->generateRepositoryAdvisory('GHSA-1234-1234-1234', 'symfony/other');
+        $this->assertGreaterThan(3, $advisory->calculateDifferenceScore($otherPackage));
+
+        $otherGhsa = $this->generateRepositoryAdvisory('GHSA-9999-9999-9999', 'symfony/framework-bundle');
+        $this->assertNotSame(0, $advisory->calculateDifferenceScore($otherGhsa));
+    }
+
+    public function testTheGlobalGitHubSourceTakesOverFromTheRepositorySource(): void
+    {
+        $repositoryAdvisory = $this->generateRepositoryAdvisory('GHSA-1234-1234-1234', 'symfony/framework-bundle');
+        $advisory = new SecurityAdvisory($repositoryAdvisory, $repositoryAdvisory->source);
+        $this->assertSame('GitHub:symfony/symfony', $advisory->getSource());
+
+        $advisory->addSource('GHSA-1234-1234-1234', GitHubSecurityAdvisoriesSource::SOURCE_NAME, null);
+        $this->assertSame(GitHubSecurityAdvisoriesSource::SOURCE_NAME, $advisory->getSource());
+
+        // once the repository drops it, the global source keeps the advisory alive
+        $this->assertTrue($advisory->removeSource('GitHub:symfony/symfony'));
+        $this->assertTrue($advisory->hasSources());
+        $this->assertSame(GitHubSecurityAdvisoriesSource::SOURCE_NAME, $advisory->getSource());
+    }
+
+    public function testTheGlobalGitHubSourceDoesNotTakeOverFromFriendsOfPhp(): void
+    {
+        $friendsOfPhpRemoteAdvisory = $this->generateFriendsOfPhpRemoteAdvisory('CVE-2022-xxxx: CSRF token missing in forms', 'https://symfony.com/cve-2022-xxxx', 'CVE-2022-xxxx');
+        $advisory = new SecurityAdvisory($friendsOfPhpRemoteAdvisory, $friendsOfPhpRemoteAdvisory->source);
+
+        $advisory->addSource('GHSA-1234-1234-1234', GitHubSecurityAdvisoriesSource::SOURCE_NAME, null);
+        $this->assertSame(FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME, $advisory->getSource());
+    }
+
+    private function generateRepositoryAdvisory(string $ghsaId, string $packageName): RemoteSecurityAdvisory
+    {
+        return new RemoteSecurityAdvisory(
+            $ghsaId,
+            'Tile',
+            $packageName,
+            '<1.0',
+            'https://github.com/symfony/symfony/security/advisories/'.$ghsaId,
+            null,
+            new \DateTimeImmutable('2026-11-28'),
+            SecurityAdvisory::PACKAGIST_ORG,
+            [],
+            GitHubRepositorySecurityAdvisoriesSource::getSourceName('symfony/symfony'),
+            null,
+        );
     }
 
     /**

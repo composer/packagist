@@ -202,6 +202,9 @@ class Package
     private ?\DateTimeImmutable $indexedAt = null;
 
     #[ORM\Column(type: 'datetime_immutable', nullable: true)]
+    private ?\DateTimeImmutable $advisoriesCheckedAt = null;
+
+    #[ORM\Column(type: 'datetime_immutable', nullable: true)]
     private ?\DateTimeImmutable $dumpedAtV2 = null;
 
     #[ORM\Column(type: 'datetime_immutable', nullable: true)]
@@ -758,6 +761,21 @@ class Package
     public function wasUpdatedInTheLast24Hours(): bool
     {
         return $this->updatedAt && $this->updatedAt > new \DateTimeImmutable('-24 hours');
+    }
+
+    public function markAdvisoriesChecked(): void
+    {
+        $this->advisoriesCheckedAt = new \DateTimeImmutable();
+    }
+
+    public function getAdvisoriesCheckedAt(): ?\DateTimeImmutable
+    {
+        return $this->advisoriesCheckedAt;
+    }
+
+    public function wereAdvisoriesCheckedInTheLastHour(): bool
+    {
+        return $this->advisoriesCheckedAt && $this->advisoriesCheckedAt > new \DateTimeImmutable('-1 hour');
     }
 
     public function setCrawledAt(?\DateTimeImmutable $crawledAt): void

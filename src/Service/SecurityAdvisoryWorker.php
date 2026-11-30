@@ -13,8 +13,11 @@
 namespace App\Service;
 
 use App\Entity\Job;
+use App\Entity\Package;
 use App\Entity\SecurityAdvisory;
 use App\EventListener\SecurityAdvisoryUpdateListener;
+use App\SecurityAdvisory\GitHubRepositorySecurityAdvisoriesSource;
+use App\SecurityAdvisory\RemoteSecurityAdvisoryCollection;
 use App\SecurityAdvisory\SecurityAdvisoryResolver;
 use App\SecurityAdvisory\SecurityAdvisorySourceInterface;
 use Composer\Console\HtmlOutputFormatter;
@@ -39,23 +42,40 @@ class SecurityAdvisoryWorker
         private array $sources,
         private SecurityAdvisoryResolver $securityAdvisoryResolver,
         private SecurityAdvisoryUpdateListener $advisoryUpdateListener,
+        private GitHubRepositorySecurityAdvisoriesSource $repositorySource,
     ) {
     }
 
     /**
-     * @param Job<SecurityAdvisoryJob> $job
+     * @param Job<SecurityAdvisoryJob>|Job<RepositorySecurityAdvisoryJob> $job
      *
      * @return AdvisoriesCompletedResult|AdvisoriesErroredResult|RescheduleResult
      */
     public function process(Job $job, SignalHandler $signal): array
     {
-        $sourceName = $job->getPayload()['source'];
-
         $lockAcquired = $this->locker->lockSecurityAdvisory(self::ADVISORY_WORKER_RUN);
         if (!$lockAcquired) {
             return ['status' => Job::STATUS_RESCHEDULE, 'after' => new \DateTimeImmutable('+2 minutes'), 'message' => 'Could not acquire lock'];
         }
 
+        try {
+            $payload = $job->getPayload();
+            if (isset($payload['id'])) {
+                return $this->processRepository($payload['id']);
+            }
+            \assert(isset($payload['source']));
+
+            return $this->processSource($payload['source']);
+        } finally {
+            $this->locker->unlockSecurityAdvisory(self::ADVISORY_WORKER_RUN);
+        }
+    }
+
+    /**
+     * @return AdvisoriesCompletedResult|AdvisoriesErroredResult
+     */
+    private function processSource(string $sourceName): array
+    {
         $io = new BufferIO('', OutputInterface::VERBOSITY_VERY_VERBOSE, new HtmlOutputFormatter(Factory::createAdditionalStyles()));
 
         $source = $this->sources[$sourceName];
@@ -73,6 +93,54 @@ class SecurityAdvisoryWorker
         /** @var SecurityAdvisory[] $existingAdvisories */
         $existingAdvisories = $this->doctrine->getRepository(SecurityAdvisory::class)->getPackageAdvisoriesWithSources($packageNames, $sourceName);
 
+        $this->store($existingAdvisories, $remoteAdvisories, $sourceName);
+
+        return [
+            'status' => Job::STATUS_COMPLETED,
+            'message' => 'Update of '.$sourceName.' security advisory complete',
+            'details' => '<pre>'.$io->getOutput().'</pre>',
+        ];
+    }
+
+    /**
+     * @return AdvisoriesCompletedResult|AdvisoriesErroredResult
+     */
+    private function processRepository(int $packageId): array
+    {
+        $package = $this->doctrine->getRepository(Package::class)->find($packageId);
+        $components = $package?->getGitHubComponents();
+        if (null === $package || null === $components) {
+            return ['status' => Job::STATUS_COMPLETED, 'message' => 'Package is gone or not hosted on GitHub, skipped', 'details' => ''];
+        }
+
+        $repository = $components[1].'/'.$components[2];
+        $sourceName = GitHubRepositorySecurityAdvisoriesSource::getSourceName($repository);
+        $vendors = $this->doctrine->getRepository(Package::class)->getVendorsSharingRepository($package);
+
+        $remoteAdvisories = $this->repositorySource->getAdvisories($repository, $vendors);
+        if (null === $remoteAdvisories) {
+            return ['status' => Job::STATUS_ERRORED, 'message' => 'Fetching the advisories of '.$repository.' failed, skipped'];
+        }
+
+        $existingAdvisories = $this->doctrine->getRepository(SecurityAdvisory::class)->getRepositoryAdvisoriesWithSources($remoteAdvisories->getPackageNames(), $sourceName);
+
+        $this->store($existingAdvisories, $remoteAdvisories, $sourceName);
+
+        $packageNames = $remoteAdvisories->getPackageNames();
+        sort($packageNames);
+
+        return [
+            'status' => Job::STATUS_COMPLETED,
+            'message' => 'Fetched the advisories of '.$repository,
+            'details' => \count($packageNames) > 0 ? 'Advisories found for '.implode(', ', $packageNames) : 'No advisories found',
+        ];
+    }
+
+    /**
+     * @param SecurityAdvisory[] $existingAdvisories
+     */
+    private function store(array $existingAdvisories, RemoteSecurityAdvisoryCollection $remoteAdvisories, string $sourceName): void
+    {
         // Remove advisories withdrawn at the source first and flush them on their own, before
         // resolve() mutates any remaining advisory. Doctrine commits inserts/updates before deletes
         // within a single flush, so deleting here frees any (packageName, cve) unique key that a
@@ -108,14 +176,6 @@ class SecurityAdvisoryWorker
         $this->doctrine->getManager()->flush();
 
         $this->advisoryUpdateListener->flushChangesToPackages();
-
-        $this->locker->unlockSecurityAdvisory(self::ADVISORY_WORKER_RUN);
-
-        return [
-            'status' => Job::STATUS_COMPLETED,
-            'message' => 'Update of '.$sourceName.' security advisory complete',
-            'details' => '<pre>'.$io->getOutput().'</pre>',
-        ];
     }
 
     /**

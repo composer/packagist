@@ -13,6 +13,7 @@
 namespace App\Entity;
 
 use App\SecurityAdvisory\FriendsOfPhpSecurityAdvisoriesSource;
+use App\SecurityAdvisory\GitHubSecurityAdvisoriesSource;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\Persistence\ManagerRegistry;
@@ -28,6 +29,30 @@ class SecurityAdvisoryRepository extends ServiceEntityRepository
         private Client $redisCache,
     ) {
         parent::__construct($registry, SecurityAdvisory::class);
+    }
+
+    /**
+     * @param string[] $packageNames
+     *
+     * @return SecurityAdvisory[]
+     */
+    public function getRepositoryAdvisoriesWithSources(array $packageNames, string $sourceName): array
+    {
+        // unlike the full syncs, an empty fetch is a valid result here: the repository withdrew its last advisory
+        $qb = $this
+            ->createQueryBuilder('a')
+            ->addSelect('s')
+            ->innerJoin('a.sources', 's')
+            ->innerJoin('a.sources', 'query')
+            ->where('query.source = :source')
+            ->setParameter('source', $sourceName);
+
+        if (\count($packageNames) > 0) {
+            $qb->orWhere('a.packageName IN (:packageNames)')
+                ->setParameter('packageNames', $packageNames, ArrayParameterType::STRING);
+        }
+
+        return $qb->getQuery()->getResult();
     }
 
     /**
@@ -84,16 +109,18 @@ class SecurityAdvisoryRepository extends ServiceEntityRepository
     /**
      * @return list<SecurityAdvisory>
      */
-    public function findByRemoteId(string $source, string $id): array
+    public function findByGitHubAdvisoryId(string $ghsaId): array
     {
         return $this
             ->createQueryBuilder('a')
             ->addSelect('s')
-            ->leftJoin('a.sources', 's')
-            ->where('s.source = :source')
-            ->andWhere('s.remoteId = :id')
-            ->setParameter('source', $source)
-            ->setParameter('id', $id)
+            ->innerJoin('a.sources', 's')
+            ->innerJoin('a.sources', 'query')
+            ->where('query.remoteId = :id')
+            // matches both the GitHub database and the GitHub:owner/repo repository sources
+            ->andWhere('query.source LIKE :github')
+            ->setParameter('id', $ghsaId)
+            ->setParameter('github', GitHubSecurityAdvisoriesSource::SOURCE_NAME.'%')
             ->getQuery()
             ->getResult();
     }

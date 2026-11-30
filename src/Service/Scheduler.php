@@ -80,6 +80,27 @@ class Scheduler
     }
 
     /**
+     * @return Job<RepositorySecurityAdvisoryJob>
+     */
+    public function scheduleRepositorySecurityAdvisories(Package $package): Job
+    {
+        $pendingJobId = $this->getEM()->getConnection()->fetchOne(
+            'SELECT id FROM job WHERE packageId = :package AND status = :status AND type = :type LIMIT 1',
+            [
+                'package' => $package->getId(),
+                'type' => 'security:repository-advisory',
+                'status' => Job::STATUS_QUEUED,
+            ]
+        );
+        if (\is_string($pendingJobId) && ($pendingJob = $this->getEM()->getRepository(Job::class)->find($pendingJobId)) !== null) {
+            /** @var Job<RepositorySecurityAdvisoryJob> $pendingJob */
+            return $pendingJob;
+        }
+
+        return $this->createJob('security:repository-advisory', ['id' => $package->getId()], $package->getId());
+    }
+
+    /**
      * @return Job<FilterListJob>
      */
     public function scheduleFilterList(FilterLists $list, FilterSources $source, int $packageId, ?\DateTimeImmutable $executeAfter = null): Job
