@@ -14,6 +14,8 @@ namespace App\Entity;
 
 use App\SecurityAdvisory\AdvisoryParser;
 use App\SecurityAdvisory\FriendsOfPhpSecurityAdvisoriesSource;
+use App\SecurityAdvisory\GitHubRepositorySecurityAdvisoriesSource;
+use App\SecurityAdvisory\GitHubSecurityAdvisoriesSource;
 use App\SecurityAdvisory\RemoteSecurityAdvisory;
 use App\SecurityAdvisory\Severity;
 use App\Service\IdGenerator;
@@ -196,6 +198,15 @@ class SecurityAdvisory
             return 0;
         }
 
+        // A GHSA id names one advisory, whether it comes from the repository or the global GitHub database
+        if ($advisory->packageName === $this->getPackageName() && str_starts_with($advisory->id, 'GHSA-')) {
+            foreach ($this->sources as $source) {
+                if ($source->getRemoteId() === $advisory->id) {
+                    return 0;
+                }
+            }
+        }
+
         $score = 0;
         if ($advisory->id !== $this->getRemoteId() && $this->getSource() === $advisory->source) {
             $score++;
@@ -266,6 +277,10 @@ class SecurityAdvisory
 
             // FriendsOfPhp source is curated by PHP developer, trust that data over data from GitHub
             if ($source === FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME) {
+                $this->source = $source;
+                $this->remoteId = $remoteId;
+            } elseif ($source === GitHubSecurityAdvisoriesSource::SOURCE_NAME && GitHubRepositorySecurityAdvisoriesSource::isRepositorySource($this->source)) {
+                // reviewed advisories from the GitHub database take over from the repository's own copy
                 $this->source = $source;
                 $this->remoteId = $remoteId;
             }

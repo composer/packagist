@@ -76,7 +76,12 @@ class SecurityAdvisoryResolver
         $existingSourceAdvisoryMap = [];
         /** @var array<string, SecurityAdvisory[]> $unmatchedExistingAdvisories */
         $unmatchedExistingAdvisories = [];
+        /** @var array<string, array<string, SecurityAdvisory>> $cveOwners */
+        $cveOwners = [];
         foreach ($existingAdvisories as $advisory) {
+            if (null !== $advisory->getCve()) {
+                $cveOwners[$advisory->getPackageName()][$advisory->getCve()] = $advisory;
+            }
             $sourceRemoteId = $advisory->getSourceRemoteId($sourceName);
             if ($sourceRemoteId) {
                 $existingSourceAdvisoryMap[$advisory->getPackageName()][$sourceRemoteId] = $advisory;
@@ -90,8 +95,23 @@ class SecurityAdvisoryResolver
         foreach ($remoteAdvisories->getPackageNames() as $packageName) {
             foreach ($remoteAdvisories->getAdvisoriesForPackageName($packageName) as $remoteAdvisory) {
                 if (isset($existingSourceAdvisoryMap[$packageName][$remoteAdvisory->id])) {
-                    $existingSourceAdvisoryMap[$packageName][$remoteAdvisory->id]->updateAdvisory($remoteAdvisory);
+                    $existingAdvisory = $existingSourceAdvisoryMap[$packageName][$remoteAdvisory->id];
                     unset($existingSourceAdvisoryMap[$packageName][$remoteAdvisory->id]);
+
+                    // The source now names a CVE another advisory of the package already holds, e.g. a repository
+                    // advisory that got its CVE after FriendsOfPHP listed it. (packageName, cve) is unique, so merge.
+                    $cveOwner = null !== $remoteAdvisory->cve ? ($cveOwners[$packageName][$remoteAdvisory->cve] ?? null) : null;
+                    if (null !== $cveOwner && $cveOwner !== $existingAdvisory && null === $cveOwner->getSourceRemoteId($sourceName)) {
+                        if ($existingAdvisory->removeSource($sourceName) && !$existingAdvisory->hasSources()) {
+                            $removedAdvisories[] = $existingAdvisory;
+                        }
+                        $cveOwner->addSource($remoteAdvisory->id, $sourceName, $remoteAdvisory->severity);
+                        $cveOwner->updateAdvisory($remoteAdvisory);
+                        unset($unmatchedExistingAdvisories[$packageName][$cveOwner->getPackagistAdvisoryId()]);
+                        continue;
+                    }
+
+                    $existingAdvisory->updateAdvisory($remoteAdvisory);
                 } else {
                     $unmatchedRemoteAdvisories[$packageName][] = $remoteAdvisory;
                 }
@@ -111,7 +131,11 @@ class SecurityAdvisoryResolver
             foreach ($packageAdvisories as $remoteAdvisory) {
                 $matchedAdvisory = null;
                 $lowestScore = 9999;
-                if (isset($unmatchedExistingAdvisories[$packageName])) {
+                // the advisory holding the CVE wins ties, as a match on anything else would collide with it
+                $cveOwner = null !== $remoteAdvisory->cve ? ($cveOwners[$packageName][$remoteAdvisory->cve] ?? null) : null;
+                if (null !== $cveOwner && isset($unmatchedExistingAdvisories[$packageName][$cveOwner->getPackagistAdvisoryId()])) {
+                    $matchedAdvisory = $cveOwner;
+                } elseif (isset($unmatchedExistingAdvisories[$packageName])) {
                     foreach ($unmatchedExistingAdvisories[$packageName] as $unmatchedAdvisory) {
                         $score = $unmatchedAdvisory->calculateDifferenceScore($remoteAdvisory);
                         if ($score < $lowestScore && $score <= $requiredDifferenceScore) {

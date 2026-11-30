@@ -2282,4 +2282,113 @@ class PackageControllerTest extends IntegrationTestCase
             $cache->clear();
         }
     }
+
+    public function testAnyUserCanFetchAdvisoriesOncePerHour(): void
+    {
+        $owner = self::createUser('owner', 'owner@example.org');
+        $visitor = self::createUser('visitor', 'visitor@example.org', apiToken: 'visitor-token', safeApiToken: 'visitor-safe', githubId: '23456');
+        $package = self::createPackage('acme/forms', 'https://github.com/acme/forms', maintainers: [$owner]);
+        $this->store($owner, $visitor, $package);
+        $packageId = $package->getId();
+
+        $this->client->loginUser($visitor);
+        $crawler = $this->client->request('GET', '/packages/acme/forms/advisories');
+        $form = $crawler->filter('form.check-advisories')->form();
+        $this->client->submit($form);
+        self::assertResponseRedirects('/packages/acme/forms/advisories');
+
+        $em = self::getEM();
+        $em->clear();
+        self::assertNotNull($em->find(Package::class, $packageId)->getAdvisoriesCheckedAt());
+        $jobs = $em->getRepository(Job::class)->findBy(['type' => 'security:repository-advisory']);
+        self::assertCount(1, $jobs);
+        self::assertSame(['id' => $packageId], $jobs[0]->getPayload());
+
+        // checked within the hour: the button is gone and a direct post is refused
+        $crawler = $this->client->request('GET', '/packages/acme/forms/advisories');
+        self::assertCount(0, $crawler->filter('form.check-advisories'));
+        self::assertStringContainsString('last checked', (string) $this->client->getResponse()->getContent());
+        $this->client->submit($form);
+        $crawler = $this->client->followRedirect();
+        self::assertStringContainsString('already checked in the last hour', $crawler->filter('.alert-error')->text());
+        self::assertCount(1, $em->getRepository(Job::class)->findBy(['type' => 'security:repository-advisory']));
+    }
+
+    public function testMaintainersCanFetchAdvisoriesAgainWithoutQueueingDuplicates(): void
+    {
+        $owner = self::createUser('owner', 'owner@example.org');
+        $package = self::createPackage('acme/forms', 'https://github.com/acme/forms', maintainers: [$owner]);
+        $package->markAdvisoriesChecked();
+        $this->store($owner, $package);
+
+        $this->client->loginUser($owner);
+        $crawler = $this->client->request('GET', '/packages/acme/forms/advisories');
+        $form = $crawler->filter('form.check-advisories')->form();
+        $this->client->submit($form);
+        self::assertResponseRedirects('/packages/acme/forms/advisories');
+        $this->client->submit($form);
+        self::assertResponseRedirects('/packages/acme/forms/advisories');
+
+        // the first job is still queued, so the second click reuses it
+        self::assertCount(1, self::getEM()->getRepository(Job::class)->findBy(['type' => 'security:repository-advisory']));
+    }
+
+    public function testManageMenuOffersTheAdvisoryFetchToMaintainersOfGitHubPackages(): void
+    {
+        $owner = self::createUser('owner', 'owner@example.org');
+        $visitor = self::createUser('visitor', 'visitor@example.org', apiToken: 'visitor-token', safeApiToken: 'visitor-safe', githubId: '23456');
+        $github = self::createPackage('acme/forms', 'https://github.com/acme/forms', maintainers: [$owner]);
+        $gitlab = self::createPackage('acme/actions', 'https://gitlab.com/acme/actions', maintainers: [$owner]);
+        $this->store($owner, $visitor, $github, $gitlab);
+
+        $this->client->loginUser($owner);
+        $crawler = $this->client->request('GET', '/packages/acme/forms');
+        self::assertCount(1, $crawler->filter('form[action="/packages/acme/forms/advisories/check"]'));
+        $crawler = $this->client->request('GET', '/packages/acme/actions');
+        self::assertCount(0, $crawler->filter('form[action="/packages/acme/actions/advisories/check"]'));
+
+        $this->client->loginUser($visitor);
+        $crawler = $this->client->request('GET', '/packages/acme/forms');
+        self::assertCount(0, $crawler->filter('form[action="/packages/acme/forms/advisories/check"]'));
+    }
+
+    public function testFetchingAdvisoriesNeedsALoginAndAValidToken(): void
+    {
+        $user = self::createUser();
+        $package = self::createPackage('acme/forms', 'https://github.com/acme/forms');
+        $this->store($user, $package);
+
+        $crawler = $this->client->request('GET', '/packages/acme/forms/advisories');
+        self::assertCount(0, $crawler->filter('form.check-advisories'));
+        $this->client->request('POST', '/packages/acme/forms/advisories/check');
+        self::assertResponseRedirects('/login/');
+
+        $this->client->loginUser($user);
+        $this->client->request('POST', '/packages/acme/forms/advisories/check', ['token' => 'invalid']);
+        self::assertResponseStatusCodeSame(400);
+
+        self::assertCount(0, self::getEM()->getRepository(Job::class)->findBy(['type' => 'security:repository-advisory']));
+    }
+
+    public function testAdvisoriesCanOnlyBeFetchedForGitHubPackages(): void
+    {
+        $user = self::createUser();
+        $gitlab = self::createPackage('acme/forms', 'https://gitlab.com/acme/forms');
+        $github = self::createPackage('acme/actions', 'https://github.com/acme/actions');
+        $this->store($user, $gitlab, $github);
+
+        $this->client->loginUser($user);
+        $crawler = $this->client->request('GET', '/packages/acme/forms/advisories');
+        self::assertCount(0, $crawler->filter('form.check-advisories'));
+
+        // the token is not tied to a package, so take it from a page that shows the form
+        $crawler = $this->client->request('GET', '/packages/acme/actions/advisories');
+        $token = $crawler->filter('form.check-advisories input[name=token]')->attr('value');
+
+        $this->client->request('POST', '/packages/acme/forms/advisories/check', ['token' => $token]);
+        self::assertResponseRedirects('/packages/acme/forms/advisories');
+        $crawler = $this->client->followRedirect();
+        self::assertStringContainsString('only be fetched for packages hosted on GitHub', $crawler->filter('.alert-error')->text());
+        self::assertCount(0, self::getEM()->getRepository(Job::class)->findBy(['type' => 'security:repository-advisory']));
+    }
 }

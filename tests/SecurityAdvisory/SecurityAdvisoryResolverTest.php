@@ -175,6 +175,39 @@ class SecurityAdvisoryResolverTest extends TestCase
         $this->assertTrue($advisory->hasSources());
     }
 
+    public function testSourceGainingACveHeldByAnotherAdvisoryIsMergedIntoIt(): void
+    {
+        $friendsOfPhp = new SecurityAdvisory($this->createRemoteAdvisory('friends', 'acme/package', 'CVE-2026-0001'), 'friends');
+        $repositoryRemote = $this->createRemoteAdvisory('repository', 'acme/package');
+        $repository = new SecurityAdvisory($repositoryRemote, 'repository');
+
+        // the repository advisory now carries the CVE FriendsOfPHP already listed
+        $updatedRemote = new RemoteSecurityAdvisory($repositoryRemote->id, $repositoryRemote->title, 'acme/package', '^1.0', $repositoryRemote->link, 'CVE-2026-0001', $repositoryRemote->date, null, [], 'repository', null);
+        [$new, $removed] = $this->resolver->resolve([$friendsOfPhp, $repository], new RemoteSecurityAdvisoryCollection([$updatedRemote]), 'repository');
+
+        $this->assertSame([], $new);
+        $this->assertSame([$repository], $removed);
+        $this->assertSame($repositoryRemote->id, $friendsOfPhp->getSourceRemoteId('repository'));
+        $this->assertNull($repository->getCve(), 'the advisory to remove must not take the CVE as well');
+    }
+
+    public function testCveHolderWinsWhenSeveralAdvisoriesMatchANewSource(): void
+    {
+        $friendsOfPhp = new SecurityAdvisory($this->createRemoteAdvisory('friends', 'acme/package', 'CVE-2026-0001'), 'friends');
+        $repositoryRemote = new RemoteSecurityAdvisory('GHSA-aaaa-bbbb-cccc', 'Security Advisory', 'acme/package', '^1.0', 'https://example.org', null, new \DateTimeImmutable(), null, [], 'repository', null);
+        $repository = new SecurityAdvisory($repositoryRemote, 'repository');
+
+        // the global copy shares the repository's id and FriendsOfPHP's CVE: both score 0
+        $globalRemote = new RemoteSecurityAdvisory($repositoryRemote->id, $repositoryRemote->title, 'acme/package', '^1.0', $repositoryRemote->link, 'CVE-2026-0001', $repositoryRemote->date, null, [], 'global', null);
+        [$new, $removed] = $this->resolver->resolve([$repository, $friendsOfPhp], new RemoteSecurityAdvisoryCollection([$globalRemote]), 'global');
+
+        $this->assertSame([], $new);
+        $this->assertSame([], $removed);
+        $this->assertSame($repositoryRemote->id, $friendsOfPhp->getSourceRemoteId('global'));
+        $this->assertNull($repository->getSourceRemoteId('global'));
+        $this->assertNull($repository->getCve());
+    }
+
     private function createRemoteAdvisory(string $source, string $packageName = 'acme/package', ?string $cve = null): RemoteSecurityAdvisory
     {
         return new RemoteSecurityAdvisory(

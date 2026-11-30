@@ -1,0 +1,180 @@
+<?php declare(strict_types=1);
+
+/*
+ * This file is part of Packagist.
+ *
+ * (c) Jordi Boggiano <j.boggiano@seld.be>
+ *     Nils Adermann <naderman@naderman.de>
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
+namespace App\SecurityAdvisory;
+
+use App\Entity\SecurityAdvisory;
+use App\Model\ProviderManager;
+use App\Service\FallbackGitHubAuthProvider;
+use Composer\Pcre\Preg;
+use Psr\Log\LoggerInterface;
+use Symfony\Component\DependencyInjection\Attribute\Autowire;
+use Symfony\Contracts\HttpClient\Exception\ExceptionInterface;
+use Symfony\Contracts\HttpClient\HttpClientInterface;
+
+/**
+ * Reads the advisories a repository published itself on GitHub, which can take days to reach the
+ * global GitHub Advisory Database.
+ */
+class GitHubRepositorySecurityAdvisoriesSource
+{
+    public const SOURCE_PREFIX = 'GitHub:';
+
+    private const MAX_PAGES = 20;
+
+    public function __construct(
+        #[Autowire(service: 'http_client')]
+        private readonly HttpClientInterface $httpClient,
+        private readonly LoggerInterface $logger,
+        private readonly ProviderManager $providerManager,
+        private readonly FallbackGitHubAuthProvider $fallbackGitHubAuthProvider,
+    ) {
+    }
+
+    /**
+     * Each repository is its own source, so a fetch only ever replaces the advisories of that repository.
+     */
+    public static function getSourceName(string $repository): string
+    {
+        return self::SOURCE_PREFIX.strtolower($repository);
+    }
+
+    public static function isRepositorySource(string $sourceName): bool
+    {
+        return str_starts_with($sourceName, self::SOURCE_PREFIX);
+    }
+
+    /**
+     * @param string       $repository     owner/name of the GitHub repository
+     * @param list<string> $allowedVendors only advisories for packages of these vendors are returned, as a
+     *                                     repository must not publish advisories for packages it does not own
+     *
+     * @return RemoteSecurityAdvisoryCollection|null null if the advisories could not be fetched completely
+     */
+    public function getAdvisories(string $repository, array $allowedVendors): ?RemoteSecurityAdvisoryCollection
+    {
+        $sourceName = self::getSourceName($repository);
+        $allowedVendors = array_map(strtolower(...), $allowedVendors);
+
+        $headers = ['Accept' => 'application/vnd.github+json'];
+        if (null !== $token = $this->fallbackGitHubAuthProvider->getAuthToken()) {
+            $headers['Authorization'] = 'token '.$token;
+        }
+
+        /** @var array<string, array<string, RemoteSecurityAdvisory>> $advisoryMap */
+        $advisoryMap = [];
+        /** @var array<string, array<string, true>> $foundPackageCves */
+        $foundPackageCves = [];
+
+        $url = 'https://api.github.com/repos/'.$repository.'/security-advisories?state=published&per_page=100';
+        $pages = 0;
+        while (null !== $url) {
+            if (++$pages > self::MAX_PAGES) {
+                $this->logger->error('Too many pages of GitHub repository advisories, aborting.', ['repository' => $repository]);
+
+                return null;
+            }
+
+            try {
+                $response = $this->httpClient->request('GET', $url, ['headers' => $headers]);
+                $advisories = json_decode($response->getContent(), true, flags: \JSON_THROW_ON_ERROR);
+                $url = self::getNextPageUrl($response->getHeaders()['link'][0] ?? null);
+            } catch (ExceptionInterface|\JsonException $e) {
+                $this->logger->warning('Failed to fetch GitHub repository advisories.', ['repository' => $repository, 'exception' => $e]);
+
+                return null;
+            }
+
+            if (!\is_array($advisories) || !array_is_list($advisories)) {
+                $this->logger->warning('Unexpected GitHub repository advisories response.', ['repository' => $repository]);
+
+                return null;
+            }
+
+            foreach ($advisories as $advisory) {
+                if (!\is_array($advisory) || !\is_string($advisory['ghsa_id'] ?? null) || !\is_string($advisory['published_at'] ?? null)) {
+                    continue;
+                }
+
+                $remoteId = $advisory['ghsa_id'];
+                $cve = \is_string($advisory['cve_id'] ?? null) ? $advisory['cve_id'] : null;
+                if (\in_array($cve, GitHubSecurityAdvisoriesSource::IGNORE_CVES, true)) {
+                    continue;
+                }
+
+                $date = new \DateTimeImmutable($advisory['published_at']);
+
+                foreach ($advisory['vulnerabilities'] ?? [] as $vulnerability) {
+                    if (($vulnerability['package']['ecosystem'] ?? null) !== 'composer' || !\is_string($vulnerability['package']['name'] ?? null)) {
+                        continue;
+                    }
+
+                    $packageName = strtolower($vulnerability['package']['name']);
+                    if (!\in_array(explode('/', $packageName)[0], $allowedVendors, true)) {
+                        $this->logger->info('Skipped GitHub repository advisory for a package of another vendor.', ['repository' => $repository, 'advisory' => $remoteId, 'package' => $packageName]);
+                        continue;
+                    }
+
+                    if (!\is_string($vulnerability['vulnerable_version_range'] ?? null) || '' === trim($vulnerability['vulnerable_version_range'])) {
+                        continue;
+                    }
+
+                    // GitHub adds spaces everywhere e.g. > 1.0, adjust to be able to match other advisories
+                    $versionRange = Preg::replace('#\s#', '', $vulnerability['vulnerable_version_range']);
+                    if (isset($advisoryMap[$packageName][$remoteId])) {
+                        $advisoryMap[$packageName][$remoteId] = $advisoryMap[$packageName][$remoteId]->withAddedAffectedVersion($versionRange);
+                        continue;
+                    }
+
+                    if (null !== $cve) {
+                        if (isset($foundPackageCves[$packageName][$cve])) {
+                            continue;
+                        }
+                        $foundPackageCves[$packageName][$cve] = true;
+                    }
+
+                    $advisoryMap[$packageName][$remoteId] = new RemoteSecurityAdvisory(
+                        $remoteId,
+                        \is_string($advisory['summary'] ?? null) ? $advisory['summary'] : $remoteId,
+                        $packageName,
+                        $versionRange,
+                        \is_string($advisory['html_url'] ?? null) ? $advisory['html_url'] : 'https://github.com/'.$repository.'/security/advisories/'.$remoteId,
+                        $cve,
+                        $date,
+                        $this->providerManager->packageExists($packageName) ? SecurityAdvisory::PACKAGIST_ORG : null,
+                        [],
+                        $sourceName,
+                        Severity::fromGitHub(\is_string($advisory['severity'] ?? null) ? $advisory['severity'] : null),
+                    );
+                }
+            }
+        }
+
+        $result = [];
+        foreach ($advisoryMap as $packageAdvisories) {
+            foreach ($packageAdvisories as $packageAdvisory) {
+                $result[] = $packageAdvisory;
+            }
+        }
+
+        return new RemoteSecurityAdvisoryCollection($result);
+    }
+
+    private static function getNextPageUrl(?string $linkHeader): ?string
+    {
+        if (null !== $linkHeader && Preg::isMatchStrictGroups('{<(https://api\.github\.com/[^>]+)>;\s*rel="next"}', $linkHeader, $match)) {
+            return $match[1];
+        }
+
+        return null;
+    }
+}

@@ -13,8 +13,10 @@
 namespace App\Tests;
 
 use App\Entity\Job;
+use App\Entity\Package;
 use App\Entity\SecurityAdvisory;
 use App\EventListener\SecurityAdvisoryUpdateListener;
+use App\SecurityAdvisory\GitHubRepositorySecurityAdvisoriesSource;
 use App\SecurityAdvisory\GitHubSecurityAdvisoriesSource;
 use App\SecurityAdvisory\RemoteSecurityAdvisory;
 use App\SecurityAdvisory\RemoteSecurityAdvisoryCollection;
@@ -74,6 +76,154 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
         $this->assertSame([], $advisories);
     }
 
+    public function testRepositoryFetchImportsAdvisoriesForThePackagesItNames(): void
+    {
+        $main = self::createPackage('acme/acme', 'https://github.com/acme/monorepo', 'github.com/1');
+        $forms = self::createPackage('acme/forms', 'https://github.com/acme/forms', 'github.com/2');
+        $renamed = self::createPackage('acme-old/acme', 'https://github.com/acme/monorepo', 'github.com/1');
+        $this->store($main, $forms, $renamed);
+
+        $source = GitHubRepositorySecurityAdvisoriesSource::getSourceName('acme/monorepo');
+        $vendors = $this->runRepositoryWorker($main, new RemoteSecurityAdvisoryCollection([
+            $this->remoteAdvisory('GHSA-0001', 'acme/forms', null, $source),
+            $this->remoteAdvisory('GHSA-0002', 'acme/acme', null, $source),
+        ]));
+
+        // packages built from the same repository vouch for their vendor
+        $this->assertSame(['acme', 'acme-old'], $vendors);
+
+        $this->getEM()->clear();
+        $advisories = $this->getEM()->getRepository(SecurityAdvisory::class)->findByPackageName('acme/forms');
+        $this->assertCount(1, $advisories);
+        $this->assertSame('GHSA-0001', $advisories[0]->getRemoteId());
+        $this->assertSame($source, $advisories[0]->getSource());
+
+        // the GHSA id resolves for advisories that only came from the repository
+        $this->assertCount(1, $this->getEM()->getRepository(SecurityAdvisory::class)->findByGitHubAdvisoryId('GHSA-0001'));
+    }
+
+    public function testRepositoryFetchRemovesAdvisoriesTheRepositoryNoLongerPublishes(): void
+    {
+        $main = self::createPackage('acme/acme', 'https://github.com/acme/monorepo', 'github.com/1');
+        $this->store($main);
+
+        $source = GitHubRepositorySecurityAdvisoriesSource::getSourceName('acme/monorepo');
+        $this->runRepositoryWorker($main, new RemoteSecurityAdvisoryCollection([
+            $this->remoteAdvisory('GHSA-0001', 'acme/forms', null, $source),
+            $this->remoteAdvisory('GHSA-0002', 'acme/actions', null, $source),
+        ]));
+        $this->runRepositoryWorker($main, new RemoteSecurityAdvisoryCollection([
+            $this->remoteAdvisory('GHSA-0002', 'acme/actions', null, $source),
+        ]));
+
+        $this->getEM()->clear();
+        $repo = $this->getEM()->getRepository(SecurityAdvisory::class);
+        $this->assertSame([], $repo->findByPackageName('acme/forms'));
+        $this->assertCount(1, $repo->findByPackageName('acme/actions'));
+
+        // withdrawing the last advisory leaves an empty list, which must still clean up
+        $this->runRepositoryWorker($main, new RemoteSecurityAdvisoryCollection([]));
+
+        $this->getEM()->clear();
+        $this->assertSame([], $repo->findByPackageName('acme/actions'));
+    }
+
+    public function testRepositoryFetchLeavesOtherRepositoriesAlone(): void
+    {
+        $main = self::createPackage('acme/acme', 'https://github.com/acme/monorepo', 'github.com/1');
+        $forms = self::createPackage('acme/forms', 'https://github.com/acme/forms', 'github.com/2');
+        $this->store($main, $forms);
+
+        $this->runRepositoryWorker($main, new RemoteSecurityAdvisoryCollection([
+            $this->remoteAdvisory('GHSA-0001', 'acme/forms', null, GitHubRepositorySecurityAdvisoriesSource::getSourceName('acme/monorepo')),
+        ]));
+
+        // the split repository publishes nothing itself
+        $this->runRepositoryWorker($forms, new RemoteSecurityAdvisoryCollection([]));
+
+        $this->getEM()->clear();
+        $this->assertCount(1, $this->getEM()->getRepository(SecurityAdvisory::class)->findByPackageName('acme/forms'));
+    }
+
+    public function testFailedRepositoryFetchKeepsTheAdvisories(): void
+    {
+        $main = self::createPackage('acme/acme', 'https://github.com/acme/monorepo', 'github.com/1');
+        $this->store($main);
+
+        $this->runRepositoryWorker($main, new RemoteSecurityAdvisoryCollection([
+            $this->remoteAdvisory('GHSA-0001', 'acme/forms', null, GitHubRepositorySecurityAdvisoriesSource::getSourceName('acme/monorepo')),
+        ]));
+        $this->runRepositoryWorker($main, null, Job::STATUS_ERRORED);
+
+        $this->getEM()->clear();
+        $this->assertCount(1, $this->getEM()->getRepository(SecurityAdvisory::class)->findByPackageName('acme/forms'));
+    }
+
+    public function testRepositoryAndGlobalCopiesOfAnAdvisoryAreMerged(): void
+    {
+        $main = self::createPackage('acme/acme', 'https://github.com/acme/monorepo', 'github.com/1');
+        $this->store($main);
+        $repositorySource = GitHubRepositorySecurityAdvisoriesSource::getSourceName('acme/monorepo');
+
+        $this->runRepositoryWorker($main, new RemoteSecurityAdvisoryCollection([
+            $this->remoteAdvisory('GHSA-0001', 'acme/forms', null, $repositorySource),
+        ]));
+
+        // the global database lists it days later, by then with a CVE
+        $this->runWorkerWithSource(new RemoteSecurityAdvisoryCollection([
+            $this->remoteAdvisory('GHSA-0001', 'acme/forms', 'CVE-2026-0001'),
+        ]));
+
+        $this->getEM()->clear();
+        $repo = $this->getEM()->getRepository(SecurityAdvisory::class);
+        $advisories = $repo->findByPackageName('acme/forms');
+        $this->assertCount(1, $advisories);
+        $this->assertSame(GitHubSecurityAdvisoriesSource::SOURCE_NAME, $advisories[0]->getSource());
+        $this->assertSame('CVE-2026-0001', $advisories[0]->getCve());
+        $this->assertNotNull($advisories[0]->findSecurityAdvisorySource($repositorySource));
+
+        // the repository withdraws it: the global copy remains
+        $this->runRepositoryWorker($main, new RemoteSecurityAdvisoryCollection([]));
+
+        $this->getEM()->clear();
+        $this->assertCount(1, $repo->findByPackageName('acme/forms'));
+    }
+
+    /**
+     * @return list<string> the vendors the source was allowed to import advisories for
+     */
+    private function runRepositoryWorker(Package $package, ?RemoteSecurityAdvisoryCollection $collection, string $expectedStatus = Job::STATUS_COMPLETED): array
+    {
+        $doctrine = static::getContainer()->get(ManagerRegistry::class);
+        \assert($doctrine instanceof ManagerRegistry);
+
+        $allowedVendors = [];
+        $repositorySource = $this->createStub(GitHubRepositorySecurityAdvisoriesSource::class);
+        $repositorySource->method('getAdvisories')->willReturnCallback(static function (string $repository, array $vendors) use ($collection, &$allowedVendors) {
+            $allowedVendors = $vendors;
+
+            return $collection;
+        });
+
+        $worker = new SecurityAdvisoryWorker(
+            new Locker($doctrine),
+            new NullLogger(),
+            $doctrine,
+            [],
+            new SecurityAdvisoryResolver(),
+            new SecurityAdvisoryUpdateListener($doctrine, $this->createStub(Client::class)),
+            $repositorySource,
+        );
+
+        $job = new Job('repository-advisory-job', 'security:repository-advisory', ['id' => $package->getId()]);
+        $result = $worker->process($job, SignalHandler::create());
+
+        $this->assertSame($expectedStatus, $result['status']);
+        sort($allowedVendors);
+
+        return $allowedVendors;
+    }
+
     private function runWorkerWithSource(RemoteSecurityAdvisoryCollection $collection): void
     {
         $doctrine = static::getContainer()->get(ManagerRegistry::class);
@@ -97,6 +247,7 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
             [GitHubSecurityAdvisoriesSource::SOURCE_NAME => $source],
             new SecurityAdvisoryResolver(),
             new SecurityAdvisoryUpdateListener($doctrine, $this->createStub(Client::class)),
+            $this->createStub(GitHubRepositorySecurityAdvisoriesSource::class),
         );
 
         $job = new Job('advisory-job', 'security:advisory', ['source' => GitHubSecurityAdvisoriesSource::SOURCE_NAME]);
@@ -105,11 +256,11 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
         $this->assertSame(Job::STATUS_COMPLETED, $result['status']);
     }
 
-    private function remoteAdvisory(string $remoteId, string $packageName, string $cve): RemoteSecurityAdvisory
+    private function remoteAdvisory(string $remoteId, string $packageName, ?string $cve, string $source = GitHubSecurityAdvisoriesSource::SOURCE_NAME): RemoteSecurityAdvisory
     {
         return new RemoteSecurityAdvisory(
             $remoteId,
-            'Advisory '.$cve,
+            'Advisory '.($cve ?? $remoteId),
             $packageName,
             '^1.0',
             'https://example.org/'.$remoteId,
@@ -117,7 +268,7 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
             new \DateTimeImmutable('2024-01-01 00:00:00'),
             null,
             [],
-            GitHubSecurityAdvisoriesSource::SOURCE_NAME,
+            $source,
             null,
         );
     }

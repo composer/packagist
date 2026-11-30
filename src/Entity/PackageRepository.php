@@ -75,6 +75,28 @@ class PackageRepository extends ServiceEntityRepository
     }
 
     /**
+     * Vendors of the packages built from the same repository as the given one. Packagist only lets
+     * maintainers of a vendor add packages to it, so these are the packages that repository speaks for.
+     *
+     * @return list<string>
+     */
+    public function getVendorsSharingRepository(Package $package): array
+    {
+        $vendors = [$package->getVendor()];
+        if (null !== $package->getRemoteId()) {
+            $vendors = [
+                ...$vendors,
+                ...$this->getEntityManager()->getConnection()->fetchFirstColumn(
+                    'SELECT DISTINCT vendor FROM package WHERE remoteId = :remoteId',
+                    ['remoteId' => $package->getRemoteId()],
+                ),
+            ];
+        }
+
+        return array_values(array_unique(array_map(strtolower(...), $vendors)));
+    }
+
+    /**
      * @return array<Package>
      */
     public function findProviders(string $name): array
