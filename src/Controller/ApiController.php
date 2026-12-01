@@ -348,16 +348,9 @@ class ApiController extends Controller
     }
 
     #[Route(path: '/api/packages/{package}/versions/{version}', name: 'api_delete_package_version', requirements: ['package' => Package::PACKAGE_NAME_REGEX, 'version' => '.+'], defaults: ['_format' => 'json'], methods: ['DELETE'])]
-    public function deletePackageVersionAction(Request $request, #[MapEntity(mapping: ['package' => 'name'])] Package $package, string $version, StatsDClient $statsd): Response
+    #[IsGranted(PackageActions::DeleteVersion->value, subject: 'package')]
+    public function deletePackageVersionAction(#[MapEntity(mapping: ['package' => 'name'])] Package $package, string $version, StatsDClient $statsd, #[CurrentUser] User $user): Response
     {
-        $user = $this->findUser($request);
-        if (!$user) {
-            return new JsonResponse(['status' => 'error', 'message' => 'Missing or invalid username/apiToken in request'], 401, ['WWW-Authenticate' => 'Bearer']);
-        }
-        if (!$package->isMaintainer($user)) {
-            return new JsonResponse(['status' => 'error', 'message' => 'You are not allowed to delete versions of this package'], 403);
-        }
-
         $statsd->increment('delete_package_version_api');
 
         try {

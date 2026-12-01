@@ -1232,10 +1232,13 @@ class ApiControllerTest extends IntegrationTestCase
         $this->store($user, $other, $package, $version);
 
         $this->client->request('DELETE', '/api/packages/test/pkg/versions/1.0.0');
-        self::assertResponseStatusCodeSame(401);
+        self::assertResponseStatusCodeSame(406);
+
+        $this->client->request('DELETE', '/api/packages/test/pkg/versions/1.0.0', server: ['HTTP_AUTHORIZATION' => 'Bearer test:wrong-token']);
+        self::assertResponseStatusCodeSame(406);
 
         $this->client->request('DELETE', '/api/packages/test/pkg/versions/1.0.0', server: ['HTTP_AUTHORIZATION' => 'Bearer test:safe-api-token']);
-        self::assertResponseStatusCodeSame(401, 'the safe token must not allow deletions');
+        self::assertResponseStatusCodeSame(403, 'the safe token must not allow deletions');
 
         $this->client->request('DELETE', '/api/packages/test/pkg/versions/1.0.0', server: ['HTTP_AUTHORIZATION' => 'Bearer other:other-token']);
         self::assertResponseStatusCodeSame(403);

@@ -618,7 +618,7 @@ DELETE https://{{ packagist_host }}/api/packages/[package name]/versions/[versio
 <code>
 HTTP/1.1 204 No Content
 </code></pre>
-    <p>A <code>401</code> is returned for missing or invalid credentials, <code>403</code> if you do not maintain the package, and <code>404</code> if the package or version does not exist or the version was already deleted.</p>
+    <p>A <code>406</code> is returned for missing or invalid credentials, <code>403</code> if you do not maintain the package or used your safe API token, and <code>404</code> if the package or version does not exist or the version was already deleted.</p>
     <p>Working example:<br/>
         <code>curl -X DELETE -H'Authorization: Bearer {{ app.user.username|default('USERNAME') }}:********' 'https://{{ packagist_host }}/api/packages/monolog/monolog/versions/1.0.0'</code>
     </p>
