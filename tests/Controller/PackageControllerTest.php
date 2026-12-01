@@ -930,6 +930,43 @@ class PackageControllerTest extends IntegrationTestCase
         self::assertStringContainsString('noindex', (string) $auditLink->attr('rel'));
     }
 
+    #[DataProvider('provideAliasRedirects')]
+    public function testViewPackageAliasRedirects(string $url, string $expectedLocation): void
+    {
+        $this->client->request('GET', $url);
+        self::assertResponseRedirects($expectedLocation);
+    }
+
+    /**
+     * @return iterable<array{string, string}>
+     */
+    public static function provideAliasRedirects(): iterable
+    {
+        yield ['/p/test/pkg', '/packages/test/pkg'];
+        yield ['/p/test', '/packages/test/'];
+        yield ['/packages/test/pkg/', '/packages/test/pkg'];
+        yield ['/packages/test.dot/pkg.dot/', '/packages/test.dot/pkg.dot'];
+    }
+
+    #[DataProvider('provideDotSegmentAliases')]
+    public function testViewPackageAliasRejectsDotSegments(string $url): void
+    {
+        $this->client->request('GET', $url);
+        self::assertResponseStatusCodeSame(404);
+    }
+
+    /**
+     * @return iterable<array{string}>
+     */
+    public static function provideDotSegmentAliases(): iterable
+    {
+        yield ['/packages/test/../'];
+        yield ['/packages/test/./'];
+        yield ['/packages/../test/'];
+        yield ['/p/../test'];
+        yield ['/p/..'];
+    }
+
     public function testEdit(): void
     {
         $user = self::createUser();

@@ -450,11 +450,16 @@ class PackageController extends Controller
         if ($format === 'json' || (!$format && str_ends_with($name, '.json'))) {
             throw new NotFoundHttpException('Package not found');
         }
-        if (!str_contains(trim($name, '/'), '/')) {
+        $name = trim($name, '/');
+        // the URL generator returns an empty URL for dot segments in prod instead of throwing
+        if (array_intersect(explode('/', $name), ['.', '..'])) {
+            throw new NotFoundHttpException('Package not found');
+        }
+        if (!str_contains($name, '/')) {
             return $this->redirectToRoute('view_vendor', ['vendor' => $name, '_format' => $format]);
         }
 
-        return $this->redirectToRoute('view_package', ['name' => trim($name, '/'), '_format' => $format]);
+        return $this->redirectToRoute('view_package', ['name' => $name, '_format' => $format]);
     }
 
     #[Route(path: '/providers/{name}.{_format}', name: 'view_providers', requirements: ['name' => '[A-Za-z0-9/_.-]+?', '_format' => '(json)'], defaults: ['_format' => 'html'], methods: ['GET'])]
