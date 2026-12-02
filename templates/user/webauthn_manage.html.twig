@@ -17,7 +17,7 @@
     {% endif %}
 
     {% set hardware_verification_blocked = needs_hardware_verification and 'verified' not in credential_trust %}
-    {% set show_general_confirmation = not can_manage_keys and (not hardware_verification_blocked or user.totpAuthenticationEnabled or 'regular' in credential_trust) %}
+    {% set show_general_confirmation = not can_manage_keys and not needs_hardware_verification_for_all and (not hardware_verification_blocked or user.totpAuthenticationEnabled or 'regular' in credential_trust) %}
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mt-4 mb-3">
         <div>
             <h4 class="h6 mb-0">Registered keys</h4>
@@ -55,7 +55,7 @@
         </p>
     {% elseif needs_hardware_verification %}
         <form class="mb-3" action="{{ webauthn_verification_url }}" method="post" data-webauthn="verify" data-options="{{ path('user_webauthn_verify_options', {hardware: 1}) }}">
-            <p class="mb-2">To add or remove a verified hardware key, confirm with one already enrolled on your account. If you have lost all of them, <a href="{{ path('support_contact') }}#lost-totp">request a support reset</a>.</p>
+            <p class="mb-2">{{ needs_hardware_verification_for_all ? 'Advanced Account Protection is on. To change your passkeys and security keys' : 'To add or remove a verified hardware key' }}, confirm with one already enrolled on your account. If you have lost all of them, <a href="{{ path('support_contact') }}#lost-totp">request a support reset</a>.</p>
             <input type="hidden" name="_token" value="{{ csrf_token('webauthn') }}">
             <button class="btn btn-sm btn-secondary" type="submit">Confirm with verified hardware key</button>
             {{ include('user/_webauthn_error.html.twig') }}

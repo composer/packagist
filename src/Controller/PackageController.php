@@ -48,6 +48,8 @@ use App\Model\MaintainerChangeException;
 use App\Model\PackageManager;
 use App\Model\ProviderManager;
 use App\Package\PackageListCache;
+use App\Security\AdvancedAccountProtection\AdvancedAccountProtection;
+use App\Security\Voter\AdminActions;
 use App\Security\Voter\PackageActions;
 use App\SecurityAdvisory\GitHubSecurityAdvisoriesSource;
 use App\Service\GitHubUserMigrationWorker;
@@ -312,6 +314,7 @@ class PackageController extends Controller
         return new JsonResponse(['actions' => array_values($actions), 'timestamp' => $now]);
     }
 
+    #[IsGranted(PackageActions::Create->value)]
     #[Route(path: '/packages/submit', name: 'submit')]
     public function submitPackageAction(Request $req, GitHubUserMigrationWorker $githubUserMigrationWorker, RouterInterface $router, LoggerInterface $logger, MailerInterface $mailer, string $mailFromEmail, #[CurrentUser] User $user): Response
     {
@@ -364,6 +367,7 @@ class PackageController extends Controller
         return $this->render('package/submit_package.html.twig', ['form' => $form, 'page' => 'submit']);
     }
 
+    #[IsGranted(PackageActions::Create->value)]
     #[Route(path: '/packages/fetch-info', name: 'submit.fetch_info', defaults: ['_format' => 'json'])]
     public function fetchInfoAction(Request $req, RouterInterface $router, #[CurrentUser] User $user): JsonResponse
     {
@@ -527,7 +531,7 @@ class PackageController extends Controller
         ]);
     }
 
-    #[IsGranted('ROLE_DISABLE_PACKAGES')]
+    #[IsGranted(AdminActions::FreezePackage->value)]
     #[Route(path: '/package/{name}/unfreeze', name: 'unfreeze_package', requirements: ['name' => Package::PACKAGE_NAME_REGEX], defaults: ['_format' => 'html'], methods: ['POST'])]
     public function unfreezePackageAction(Request $req, string $name): Response
     {
@@ -545,7 +549,7 @@ class PackageController extends Controller
         return $this->redirectToRoute('view_package', ['name' => $package->getName()]);
     }
 
-    #[IsGranted('ROLE_DISABLE_PACKAGES')]
+    #[IsGranted(AdminActions::FreezePackage->value)]
     #[Route(path: '/package/{name}/freeze', name: 'freeze_package', requirements: ['name' => Package::PACKAGE_NAME_REGEX], defaults: ['_format' => 'html'], methods: ['POST'])]
     public function freezePackageAction(Request $req, string $name, #[CurrentUser] User $user): Response
     {
@@ -579,7 +583,7 @@ class PackageController extends Controller
     }
 
     #[Route(path: '/packages/{name}.{_format}', name: 'view_package', requirements: ['name' => Package::LENIENT_PACKAGE_NAME_REGEX, '_format' => '(json)'], defaults: ['_format' => 'html'], methods: ['GET'])]
-    public function viewPackageAction(Request $req, string $name, CsrfTokenManagerInterface $csrfTokenManager, LoggerInterface $logger, #[CurrentUser] ?User $user = null): Response
+    public function viewPackageAction(Request $req, string $name, CsrfTokenManagerInterface $csrfTokenManager, LoggerInterface $logger, AdvancedAccountProtection $advancedAccountProtection, #[CurrentUser] ?User $user = null): Response
     {
         if (!Killswitch::isEnabled(Killswitch::PAGES_ENABLED)) {
             return new Response('This page is temporarily disabled, please come back later.', Response::HTTP_BAD_GATEWAY);
@@ -838,13 +842,13 @@ class PackageController extends Controller
             // is not free - createView() on the remove-maintainer form materialises an EntityType
             // choice list with a DB query - so visitors who cannot see a form must not pay for it.
             $maintainerCount = $package->getMaintainers()->count();
-            $data['addMaintainerForm'] = $maintainerCount < Package::MAX_MAINTAINERS && $this->isGranted(PackageActions::AddMaintainer->value, $package)
+            $data['addMaintainerForm'] = $maintainerCount < Package::MAX_MAINTAINERS && $advancedAccountProtection->isGrantedOrConfirmable(PackageActions::AddMaintainer->value, $package)
                 ? $this->createAddMaintainerForm($package)->createView() : null;
-            $data['removeMaintainerForm'] = $maintainerCount > 1 && $this->isGranted(PackageActions::RemoveMaintainer->value, $package)
+            $data['removeMaintainerForm'] = $maintainerCount > 1 && $advancedAccountProtection->isGrantedOrConfirmable(PackageActions::RemoveMaintainer->value, $package)
                 ? $this->createRemoveMaintainerForm($package)->createView() : null;
-            $data['transferPackageForm'] = $this->isGranted(PackageActions::TransferPackage->value, $package)
+            $data['transferPackageForm'] = $advancedAccountProtection->isGrantedOrConfirmable(PackageActions::TransferPackage->value, $package)
                 ? $this->createTransferPackageForm($package)->createView() : null;
-            $data['deleteForm'] = $this->isGranted(PackageActions::Delete->value, $package)
+            $data['deleteForm'] = $advancedAccountProtection->isGrantedOrConfirmable(PackageActions::Delete->value, $package)
                 ? $this->createDeletePackageForm($package)->createView() : null;
         } else {
             $data['hasVersionSecurityAdvisories'] = [];
@@ -858,12 +862,12 @@ class PackageController extends Controller
         // (delete, recover, admin-delete, hide) are gated independently by voter grants on the
         // template side; collapsing the token to one value avoids generating and shipping four
         // separate tokens to the page.
-        $data['canDeleteVersion'] = $this->isGranted(PackageActions::DeleteVersion->value, $package);
+        $data['canDeleteVersion'] = $advancedAccountProtection->isGrantedOrConfirmable(PackageActions::DeleteVersion->value, $package);
         // The admin-delete reason prompt is only meaningful when the actor is not a maintainer of
         // this package — for admin-maintainers, the basic delete flow already attributes the action
         // to them as a maintainer.
-        $data['canAdminDeleteVersion'] = !$package->isMaintainer($user) && $this->isGranted(PackageActions::AdminDeleteVersion->value, $package);
-        $data['canHideVersion'] = $this->isGranted(PackageActions::HideVersion->value, $package);
+        $data['canAdminDeleteVersion'] = !$package->isMaintainer($user) && $advancedAccountProtection->isGrantedOrConfirmable(PackageActions::AdminDeleteVersion->value, $package);
+        $data['canHideVersion'] = $advancedAccountProtection->isGrantedOrConfirmable(PackageActions::HideVersion->value, $package);
         if ($data['canDeleteVersion'] || $data['canAdminDeleteVersion'] || $data['canHideVersion']) {
             $data['manageVersionsCsrfToken'] = $csrfTokenManager->getToken('manage_versions');
         }

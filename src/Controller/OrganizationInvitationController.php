@@ -20,6 +20,7 @@ use App\Form\Type\InvitationConfirmType;
 use App\Organization\Domain\Exception\OrganizationException;
 use App\Organization\Domain\Slug;
 use App\Organization\InvitationManager;
+use App\Security\Voter\AccountActions;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
@@ -60,6 +61,7 @@ class OrganizationInvitationController extends Controller
         ]);
     }
 
+    #[IsGranted(AccountActions::AcceptOrganizationInvitation->value)]
     #[Route(path: '/organizations/{organization}/invitations/{invitation}/{token}/accept', name: 'organization_invitation_accept', methods: ['POST'], requirements: ['organization' => Slug::PATTERN, 'invitation' => Requirement::ULID, 'token' => '[a-f0-9]{64}'])]
     public function accept(Request $request, Organization $organization, OrganizationInvitation $invitation, string $token, #[CurrentUser] User $user): Response
     {
@@ -79,6 +81,7 @@ class OrganizationInvitationController extends Controller
         return $this->redirectToRoute('organization_invitation_show', ['organization' => $organization->slug, 'invitation' => $invitation->id->toBase32(), 'token' => $token]);
     }
 
+    #[IsGranted(AccountActions::DeclineOrganizationInvitation->value)]
     #[Route(path: '/organizations/{organization}/invitations/{invitation}/{token}/decline', name: 'organization_invitation_decline', methods: ['POST'], requirements: ['organization' => Slug::PATTERN, 'invitation' => Requirement::ULID, 'token' => '[a-f0-9]{64}'])]
     public function decline(Request $request, Organization $organization, OrganizationInvitation $invitation, string $token, #[CurrentUser] User $user): Response
     {

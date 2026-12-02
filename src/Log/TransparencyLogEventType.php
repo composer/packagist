@@ -48,6 +48,8 @@ enum TransparencyLogEventType: string implements LogEventType
     case WebAuthnCredentialDisabled = 'webauthn_credential_disabled';
     case TotpAuthenticationActivated = 'totp_activated';
     case TotpAuthenticationDeactivated = 'totp_deactivated';
+    case AdvancedAccountProtectionEnabled = 'advanced_account_protection_enabled';
+    case AdvancedAccountProtectionDisabled = 'advanced_account_protection_disabled';
     case PasswordReset = 'password_reset';
     case PasswordChanged = 'password_changed';
     case EmailChanged = 'email_changed';
@@ -84,6 +86,8 @@ enum TransparencyLogEventType: string implements LogEventType
             AuditLogEventType::WebAuthnCredentialDisabled => self::WebAuthnCredentialDisabled,
             AuditLogEventType::TotpAuthenticationActivated => self::TotpAuthenticationActivated,
             AuditLogEventType::TotpAuthenticationDeactivated => self::TotpAuthenticationDeactivated,
+            AuditLogEventType::AdvancedAccountProtectionEnabled => self::AdvancedAccountProtectionEnabled,
+            AuditLogEventType::AdvancedAccountProtectionDisabled => self::AdvancedAccountProtectionDisabled,
             AuditLogEventType::PasswordReset => self::PasswordReset,
             AuditLogEventType::PasswordChanged => self::PasswordChanged,
             AuditLogEventType::EmailChanged => self::EmailChanged,
@@ -131,6 +135,7 @@ enum TransparencyLogEventType: string implements LogEventType
     {
         return match ($this) {
             self::WebAuthnCredentialAdded, self::WebAuthnCredentialDeleted, self::WebAuthnCredentialDisabled, self::TotpAuthenticationActivated, self::TotpAuthenticationDeactivated,
+            self::AdvancedAccountProtectionEnabled, self::AdvancedAccountProtectionDisabled,
             self::PasswordReset, self::PasswordChanged,
             self::EmailChanged, self::GitHubLinkedWithUser, self::GitHubDisconnectedFromUser => true,
             default => false,
@@ -149,6 +154,7 @@ enum TransparencyLogEventType: string implements LogEventType
             self::VersionSoftDeleted, self::VersionRecovered => 'version',
             self::WebAuthnCredentialAdded, self::WebAuthnCredentialDeleted, self::WebAuthnCredentialDisabled,
             self::TotpAuthenticationActivated, self::TotpAuthenticationDeactivated,
+            self::AdvancedAccountProtectionEnabled, self::AdvancedAccountProtectionDisabled,
             self::PasswordReset, self::PasswordChanged, self::EmailChanged,
             self::GitHubLinkedWithUser, self::GitHubDisconnectedFromUser => 'security',
         };
@@ -172,7 +178,7 @@ enum TransparencyLogEventType: string implements LogEventType
      */
     public static function temporarilyHiddenTypes(): array
     {
-        return [self::TotpAuthenticationActivated, self::TotpAuthenticationDeactivated, self::WebAuthnCredentialAdded, self::WebAuthnCredentialDeleted, self::WebAuthnCredentialDisabled];
+        return [self::TotpAuthenticationActivated, self::TotpAuthenticationDeactivated, self::WebAuthnCredentialAdded, self::WebAuthnCredentialDeleted, self::WebAuthnCredentialDisabled, self::AdvancedAccountProtectionEnabled, self::AdvancedAccountProtectionDisabled];
     }
 
     /**

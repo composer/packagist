@@ -32,6 +32,7 @@ use App\Form\Type\PackageTransferSupportType;
 use App\Form\Type\PackageUnfreezeSupportType;
 use App\Form\Type\PackageUrlChangeSupportType;
 use App\Form\Type\VendorClaimSupportType;
+use App\Security\Voter\AccountActions;
 use App\Support\Attributes\AccountDeletionAttributes;
 use App\Support\Attributes\LostTotpAttributes;
 use App\Support\Attributes\PackageDeletionAttributes;
@@ -231,7 +232,7 @@ class SupportController extends Controller
         ]);
     }
 
-    #[IsGranted('ROLE_USER')]
+    #[IsGranted(AccountActions::ContactSupport->value)]
     #[Route(path: '/contact/package-transfer', name: 'support_package_transfer', methods: ['GET', 'POST'])]
     public function packageTransfer(Request $req, #[CurrentUser] User $user): Response
     {
@@ -253,7 +254,7 @@ class SupportController extends Controller
         ]);
     }
 
-    #[IsGranted('ROLE_USER')]
+    #[IsGranted(AccountActions::ContactSupport->value)]
     #[Route(path: '/contact/vendor-claim', name: 'support_vendor_claim', methods: ['GET', 'POST'])]
     public function vendorClaim(Request $req, #[CurrentUser] User $user, PackageRepository $packageRepo): Response
     {
@@ -287,7 +288,7 @@ class SupportController extends Controller
         ]);
     }
 
-    #[IsGranted('ROLE_USER')]
+    #[IsGranted(AccountActions::ContactSupport->value)]
     #[Route(path: '/contact/delete-account', name: 'support_delete_account', methods: ['GET', 'POST'])]
     public function deleteAccount(Request $req, #[CurrentUser] User $user): Response
     {
@@ -321,7 +322,7 @@ class SupportController extends Controller
         ]);
     }
 
-    #[IsGranted('ROLE_USER')]
+    #[IsGranted(AccountActions::ContactSupport->value)]
     #[Route(path: '/contact/unfreeze-package', name: 'support_unfreeze_package', methods: ['GET', 'POST'])]
     public function unfreezePackage(Request $req, #[CurrentUser] User $user, PackageRepository $packageRepo): Response
     {
@@ -367,7 +368,7 @@ class SupportController extends Controller
         ]);
     }
 
-    #[IsGranted('ROLE_USER')]
+    #[IsGranted(AccountActions::ContactSupport->value)]
     #[Route(path: '/contact/package-url-change', name: 'support_package_url_change', methods: ['GET', 'POST'])]
     public function packageUrlChange(Request $req, #[CurrentUser] User $user): Response
     {
@@ -415,7 +416,7 @@ class SupportController extends Controller
         ]);
     }
 
-    #[IsGranted('ROLE_USER')]
+    #[IsGranted(AccountActions::ContactSupport->value)]
     #[Route(path: '/contact/delete-packages', name: 'support_delete_packages', methods: ['GET', 'POST'])]
     public function deletePackages(Request $req, #[CurrentUser] User $user): Response
     {

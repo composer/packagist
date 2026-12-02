@@ -1,0 +1,22 @@
+{% extends 'user/security_layout.html.twig' %}
+
+{% block title %}Confirm your identity - {{ parent() }}{% endblock %}
+
+{% block security_content %}
+    <h3>Confirm your identity</h3>
+    {% if has_authenticator %}
+        <p>Advanced Account Protection requires a recent confirmation for this action. Currently, that is a verified hardware security key, and the confirmation is valid for 10 minutes.</p>
+        <form class="mb-3" action="{{ verification_url }}" method="post" data-webauthn="verify" data-options="{{ path('user_webauthn_verify_options', {hardware: 1}) }}">
+            <input type="hidden" name="_token" value="{{ csrf_token('webauthn') }}">
+            <button class="btn btn-primary" type="submit">Confirm with hardware security key</button>
+            {{ include('user/_webauthn_error.html.twig') }}
+        </form>
+    {% else %}
+        {% if can_add_hardware_key %}
+            <p class="alert alert-warning">Your account has no usable verified hardware security key. <a href="{{ path('user_webauthn_manage') }}">Add one</a>, or <a href="{{ path('support_contact') }}#lost-totp">request a support reset</a> if you have lost all of them.</p>
+        {% else %}
+            <p class="alert alert-warning">Your hardware security keys can no longer confirm, so a new one cannot be added either. To recover, <a href="{{ path('support_contact') }}#lost-totp">request a support reset</a>.</p>
+        {% endif %}
+    {% endif %}
+    <a href="{{ path('advanced_account_protection') }}">Advanced Account Protection settings</a>
+{% endblock %}

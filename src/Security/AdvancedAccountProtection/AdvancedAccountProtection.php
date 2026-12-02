@@ -1,0 +1,231 @@
+<?php declare(strict_types=1);
+
+/*
+ * This file is part of Packagist.
+ *
+ * (c) Jordi Boggiano <j.boggiano@seld.be>
+ *     Nils Adermann <naderman@naderman.de>
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
+namespace App\Security\AdvancedAccountProtection;
+
+use App\Entity\AuditRecord;
+use App\Entity\User;
+use App\Entity\WebAuthnCredential;
+use App\Event\SecondFactorRemovedEvent;
+use App\Security\SecondFactorManager;
+use App\Security\SecondFactorProofStore;
+use App\Security\UserNotifier;
+use App\Security\Voter\AdvancedAccountProtectionVoter;
+use App\Security\WebAuthn\AttestationPolicy;
+use App\Security\WebAuthn\AttestationRejectedException;
+use App\Security\WebAuthn\CredentialType;
+use App\Security\WebAuthn\FidoMetadataUnavailableException;
+use Doctrine\ORM\EntityManagerInterface;
+use Psr\Clock\ClockInterface;
+use Symfony\Bundle\SecurityBundle\Security;
+use Symfony\Component\Security\Core\Authorization\AccessDecision;
+use Symfony\Component\Security\Core\Authorization\Voter\Vote;
+use Symfony\Component\Security\Core\Authorization\Voter\VoterInterface;
+use Symfony\Component\Security\Core\Exception\BadCredentialsException;
+use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
+use Symfony\Contracts\Service\ResetInterface;
+use Twig\Attribute\AsTwigFunction;
+
+/**
+ * Advanced Account Protection: on a protected account every sensitive action requires a recent
+ * confirmation ({@see SecondFactorProofStore::RECENT_AUTHENTICATION_LIFETIME}) with an authenticator
+ * the mode accepts. Which authenticators qualify is decided here and nowhere else.
+ */
+class AdvancedAccountProtection implements ResetInterface
+{
+    public const string CONFIRMATION_REQUIRED = 'Advanced Account Protection requires a recent confirmation for this action.';
+
+    /**
+     * Attestation results of the current request, as one page asks about the same keys several times.
+     *
+     * @var \WeakMap<WebAuthnCredential, bool|null>
+     */
+    private \WeakMap $attestations;
+
+    public function __construct(
+        private Security $security,
+        private SecondFactorProofStore $proofs,
+        private SecondFactorManager $secondFactors,
+        private EntityManagerInterface $em,
+        private EventDispatcherInterface $eventDispatcher,
+        private UserNotifier $notifier,
+        private ClockInterface $clock,
+        private AttestationPolicy $attestation,
+    ) {
+        $this->attestations = new \WeakMap();
+    }
+
+    public function reset(): void
+    {
+        $this->attestations = new \WeakMap();
+    }
+
+    /**
+     * Whether sensitive actions of the account are refused until it confirms with a qualifying authenticator.
+     */
+    public function requiresConfirmation(User $user): bool
+    {
+        return $user->hasAdvancedAccountProtection() && !$this->hasRecentConfirmation($user);
+    }
+
+    /**
+     * For showing an action: also true when only a recent confirmation is missing, so the action
+     * stays on the page and following it leads to the confirmation. Authorize the action itself
+     * with isGranted().
+     */
+    #[AsTwigFunction(name: 'is_granted_or_confirmable')]
+    public function isGrantedOrConfirmable(mixed $attribute, mixed $subject = null): bool
+    {
+        $decision = new AccessDecision();
+        if ($this->security->isGranted($attribute, $subject, $decision)) {
+            return true;
+        }
+
+        // This veto comes from the last voter and the unanimous strategy stops at the first denial, so
+        // when it is there every other voter has voted without denying. If one of them granted the
+        // action, a confirmation is all that is missing.
+        return AdvancedAccountProtectionVoter::vetoed($decision)
+            && array_any($decision->votes, static fn (Vote $vote): bool => $vote->result === VoterInterface::ACCESS_GRANTED);
+    }
+
+    /**
+     * The authenticators that satisfy the mode. For now, only verified hardware security keys that
+     * current FIDO metadata does not reject.
+     *
+     * @return list<WebAuthnCredential>
+     */
+    public function getQualifyingAuthenticators(User $user): array
+    {
+        return array_values(array_filter($user->getWebAuthnCredentials(), fn (WebAuthnCredential $key): bool => $this->canConfirm($key) !== false));
+    }
+
+    public function hasRecentConfirmation(User $user): bool
+    {
+        // Only verified hardware keys record this proof, see SecondFactorProofStore::recordWebAuthn()
+        return $this->proofs->hasRecentProof($user, SecondFactorProofStore::HARDWARE_KEY);
+    }
+
+    public function canEnable(User $user): bool
+    {
+        return !$user->hasAdvancedAccountProtection() && $this->getQualifyingAuthenticators($user) !== [];
+    }
+
+    /**
+     * Whether removing the credential would leave a protected account without another key that can
+     * confirm right now.
+     */
+    public function isLastQualifyingAuthenticator(WebAuthnCredential $credential): bool
+    {
+        $user = $credential->user;
+
+        return $user->hasAdvancedAccountProtection()
+            && $this->canConfirm($credential) !== false
+            && !array_any($user->getWebAuthnCredentials(), fn (WebAuthnCredential $key): bool => $key !== $credential && $this->canConfirm($key) === true);
+    }
+
+    /**
+     * Turns the mode on. Removes the authenticator app and backup code, and signs out all other
+     * sessions, which also forgets trusted devices and the current session's second-factor proofs.
+     */
+    public function enable(User $user): void
+    {
+        $totpRemoved = $this->secondFactors->withAccountLock($user, function () use ($user): bool {
+            if ($user->hasAdvancedAccountProtection()) {
+                throw new BadCredentialsException('Advanced Account Protection is already turned on.');
+            }
+            if ($this->getQualifyingAuthenticators($user) === []) {
+                throw new BadCredentialsException('Your account has no authenticator that Advanced Account Protection accepts.');
+            }
+            // Turning it on removes the other second factors, so a key must verify now, not just possibly
+            if (!array_any($user->getWebAuthnCredentials(), fn (WebAuthnCredential $key): bool => $this->canConfirm($key) === true)) {
+                throw new BadCredentialsException('Hardware security key verification is temporarily unavailable. Try again later.');
+            }
+            if (!$this->hasRecentConfirmation($user)) {
+                throw new BadCredentialsException('Confirm your identity before turning on Advanced Account Protection.');
+            }
+
+            return $this->em->wrapInTransaction(function () use ($user): bool {
+                $totpRemoved = $user->isTotpAuthenticationEnabled();
+                if ($totpRemoved) {
+                    $user->setTotpSecret(null);
+                    $this->eventDispatcher->dispatch(new SecondFactorRemovedEvent($user));
+                    $this->em->persist(AuditRecord::totpAuthenticationDeactivated($user, $user, 'Advanced Account Protection turned on'));
+                }
+
+                $user->invalidateAllBackupCodes();
+                $user->enableAdvancedAccountProtection($this->clock->now());
+                $user->invalidateAllSessions();
+                $this->em->persist(AuditRecord::advancedAccountProtectionEnabled($user));
+                $this->em->flush();
+
+                return $totpRemoved;
+            });
+        });
+
+        $this->notifier->notifyChange(
+            $user->getEmail(),
+            reason: 'Advanced Account Protection was turned on. Sensitive actions now require a recent confirmation.'
+                .($totpRemoved ? ' Your authenticator app and backup code were removed.' : ' Your backup code was removed.'),
+            subject: 'Advanced Account Protection turned on for your Packagist.org account',
+            username: $user->getUsername(),
+        );
+    }
+
+    public function disable(User $user): void
+    {
+        $this->secondFactors->withAccountLock($user, function () use ($user): void {
+            if (!$user->hasAdvancedAccountProtection()) {
+                throw new BadCredentialsException('Advanced Account Protection is already turned off.');
+            }
+            if (!$this->hasRecentConfirmation($user)) {
+                throw new BadCredentialsException('Confirm your identity before turning off Advanced Account Protection.');
+            }
+
+            $user->disableAdvancedAccountProtection();
+            $this->em->persist(AuditRecord::advancedAccountProtectionDisabled($user));
+            $this->em->flush();
+        });
+
+        $this->notifier->notifyChange(
+            $user->getEmail(),
+            reason: 'Advanced Account Protection was turned off. If you did not do this, contact support immediately.',
+            subject: 'Advanced Account Protection turned off for your Packagist.org account',
+            username: $user->getUsername(),
+        );
+    }
+
+    /**
+     * Confirming with a key checks its attestation against current FIDO metadata again, see
+     * WebAuthnManager::authenticate(). Null while that metadata is unavailable.
+     */
+    private function canConfirm(WebAuthnCredential $key): ?bool
+    {
+        if ($key->credentialType !== CredentialType::VerifiedHardware || $key->disabledAt !== null) {
+            return false;
+        }
+
+        if ($this->attestations->offsetExists($key)) {
+            return $this->attestations[$key];
+        }
+
+        try {
+            $this->attestation->verify($key->toCredentialRecord(), $key->credentialType->credentialRequirements(), $key->credentialType->authenticatorRequirements());
+            $confirms = true;
+        } catch (AttestationRejectedException) {
+            $confirms = false;
+        } catch (FidoMetadataUnavailableException) {
+            $confirms = null;
+        }
+
+        return $this->attestations[$key] = $confirms;
+    }
+}

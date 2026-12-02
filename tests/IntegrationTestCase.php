@@ -12,6 +12,11 @@
 
 namespace App\Tests;
 
+use App\Entity\User;
+use App\Entity\WebAuthnCredential;
+use App\Security\SecondFactorProofs;
+use App\Security\SecondFactorProofStore;
+use App\Security\WebAuthn\CredentialType;
 use App\Tests\Fixtures\Fixtures;
 use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
@@ -19,7 +24,11 @@ use Doctrine\Persistence\ManagerRegistry;
 use Predis\Client;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
+use Symfony\Component\Clock\Clock;
 use Symfony\Component\DomCrawler\Crawler;
+use Symfony\Component\Uid\Uuid;
+use Webauthn\CredentialRecord;
+use Webauthn\TrustPath\EmptyTrustPath;
 
 class IntegrationTestCase extends WebTestCase
 {
@@ -119,6 +128,37 @@ class IntegrationTestCase extends WebTestCase
             $matching,
             $formCrawler->html()."\nShould find an error message within the form: '$message'",
         );
+    }
+
+    protected function addHardwareKey(User $user, string $name = 'Hardware key'): WebAuthnCredential
+    {
+        $credential = new WebAuthnCredential($user, CredentialRecord::create(
+            random_bytes(16), 'public-key', [], 'none', EmptyTrustPath::create(), Uuid::v4(), 'public-key', $user->getWebAuthnUserHandle(), 0,
+        ));
+        $credential->recordAttestation(CredentialType::VerifiedHardware, $name);
+        $credential->rename($name);
+        $user->addWebAuthnCredential($credential);
+        $this->store($credential, $user);
+
+        return $credential;
+    }
+
+    /**
+     * Records a second-factor authentication in the client's session, as signing in or confirming with
+     * a key would. With $hardware, it counts as an Advanced Account Protection confirmation.
+     */
+    protected function proveRecentConfirmation(User $user, int $age = 0, bool $hardware = true): void
+    {
+        $at = Clock::get()->now()->getTimestamp() - $age;
+        $proofs = new SecondFactorProofs($user->getId(), $user->getSessionBuster())->withVerification(SecondFactorProofStore::WEBAUTHN, $at);
+        if ($hardware) {
+            $proofs = $proofs->withVerification(SecondFactorProofStore::HARDWARE_KEY, $at);
+        }
+
+        $session = $this->client->getSession();
+        self::assertNotNull($session);
+        $session->set(new \ReflectionClassConstant(SecondFactorProofStore::class, 'SESSION_KEY')->getValue(), $proofs);
+        $session->save();
     }
 
     /**

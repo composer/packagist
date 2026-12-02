@@ -18,6 +18,7 @@ use App\Entity\PackageRepository;
 use App\Entity\Vendor;
 use App\Model\DownloadManager;
 use App\Model\FavoriteManager;
+use App\Security\Voter\AdminActions;
 use App\Service\Spam\SpamClassifier;
 use Composer\Pcre\Preg;
 use Pagerfanta\Adapter\FixedAdapter;
@@ -111,6 +112,7 @@ class SpamController extends Controller
         return $scores;
     }
 
+    #[IsGranted(AdminActions::MarkPackageNotSpam->value)]
     #[Route(path: '/admin/spam/nospam', name: 'mark_nospam', defaults: ['_format' => 'html'], methods: ['POST'])]
     public function markSafeAction(Request $req): RedirectResponse
     {

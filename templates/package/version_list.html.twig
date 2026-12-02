@@ -65,7 +65,7 @@
 
                 {% set canRecover = false %}
                 {% if softDeleted and canDeleteVersion|default(false) %}
-                    {% if reason is null or reason.isRecoverableByMaintainer() or is_granted(enum('App\\Security\\Voter\\PackageActions').AdminDeleteVersion.value, package) %}
+                    {% if reason is null or reason.isRecoverableByMaintainer() or is_granted_or_confirmable(enum('App\\Security\\Voter\\PackageActions').AdminDeleteVersion.value, package) %}
                         {% set canRecover = true %}
                     {% endif %}
                 {% endif %}

@@ -16,6 +16,7 @@ use App\Entity\User;
 use App\Entity\WebAuthnCredential;
 use App\Security\SecondFactorProofStore;
 use App\Security\TwoFactorAuthRateLimiter;
+use App\Security\Voter\AccountActions;
 use App\Security\Voter\SecondFactorVoter;
 use App\Security\Voter\WebAuthnVoter;
 use App\Security\WebAuthn\AttestationPolicy;
@@ -79,6 +80,7 @@ class WebAuthnController extends Controller
             'can_manage_keys' => $this->canManageKeys($user),
             'needs_hardware_verification' => $this->webAuthn->needsHardwareVerification($user, CredentialType::VerifiedHardware),
             'can_enroll_keys' => $this->isGranted(WebAuthnVoter::ENROLL),
+            'needs_hardware_verification_for_all' => $this->webAuthn->needsHardwareVerification($user, CredentialType::Regular),
             'has_return_to' => $request->query->has('return_to'),
             'totp_verification_url' => $this->generateUrl('user_verify_totp', ['return_to' => $returnUrl]),
             'webauthn_verification_url' => $this->generateUrl('user_webauthn_verify', ['return_to' => $returnUrl]),
@@ -90,6 +92,7 @@ class WebAuthnController extends Controller
     }
 
     #[IsGranted(WebAuthnVoter::ENROLL)]
+    #[IsGranted(AccountActions::ManagePasskeys->value)]
     #[Route('/profile/security/keys/options', name: 'user_webauthn_register_options', methods: ['POST'])]
     public function registrationOptions(Request $request, #[CurrentUser] User $user): JsonResponse
     {
@@ -121,6 +124,7 @@ class WebAuthnController extends Controller
     }
 
     #[IsGranted(WebAuthnVoter::ENROLL)]
+    #[IsGranted(AccountActions::ManagePasskeys->value)]
     #[Route('/profile/security/keys/register', name: 'user_webauthn_register', methods: ['POST'])]
     public function register(Request $request, #[CurrentUser] User $user): Response
     {
@@ -169,7 +173,7 @@ class WebAuthnController extends Controller
         return $this->render('user/webauthn_remove.html.twig', ['user' => $user, 'credential' => $credential]);
     }
 
-    #[IsGranted('ROLE_USER')]
+    #[IsGranted(AccountActions::ManagePasskeys->value)]
     #[Route('/profile/security/keys/{id}/edit', name: 'user_webauthn_edit', methods: ['POST'])]
     public function edit(Request $request, #[CurrentUser] User $user, string $id): Response
     {
@@ -204,7 +208,7 @@ class WebAuthnController extends Controller
         return $this->redirectToRoute('user_webauthn_manage');
     }
 
-    #[IsGranted('ROLE_USER')]
+    #[IsGranted(AccountActions::ConfirmIdentity->value)]
     #[Route('/profile/security/keys/verify/options', name: 'user_webauthn_verify_options', methods: ['POST'])]
     public function verificationOptions(Request $request, #[CurrentUser] User $user): JsonResponse
     {
@@ -217,7 +221,7 @@ class WebAuthnController extends Controller
         }
     }
 
-    #[IsGranted('ROLE_USER')]
+    #[IsGranted(AccountActions::ConfirmIdentity->value)]
     #[Route('/profile/security/keys/verify', name: 'user_webauthn_verify', methods: ['POST'])]
     public function verify(Request $request, #[CurrentUser] User $user, SecondFactorProofStore $proofs): Response
     {
@@ -275,6 +279,11 @@ class WebAuthnController extends Controller
 
     private function canManageKeys(User $user): bool
     {
+        // Protected accounts need the hardware confirmation for any passkey change, see WebAuthnManager::needsHardwareVerification()
+        if ($this->webAuthn->needsHardwareVerification($user, CredentialType::Regular)) {
+            return false;
+        }
+
         if (!$user->hasSecondFactorAuthenticationEnabled()) {
             return $this->isGranted('IS_AUTHENTICATED_FULLY');
         }

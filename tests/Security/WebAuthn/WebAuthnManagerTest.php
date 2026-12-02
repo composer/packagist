@@ -15,6 +15,7 @@ namespace App\Tests\Security\WebAuthn;
 use App\Entity\User;
 use App\Entity\UserRepository;
 use App\Entity\WebAuthnCredential;
+use App\Security\AdvancedAccountProtection\AdvancedAccountProtection;
 use App\Security\SecondFactorManager;
 use App\Security\SecondFactorProofStore;
 use App\Security\UserNotifier;
@@ -29,6 +30,7 @@ use Cose\Algorithm\Signature\ECDSA\ES256;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
+use Symfony\Bundle\SecurityBundle\Security;
 use Symfony\Component\Clock\NativeClock;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\HttpFoundation\Request;
@@ -201,9 +203,10 @@ class WebAuthnManagerTest extends TestCase
             $em,
             $notifier,
             $events,
-            new SecondFactorManager($events, $em, $requests, $notifier, $locker, $users, new RoleHierarchy([])),
-            new AttestationPolicy($this->createStub(FidoMetadataRepository::class)),
-            new SecondFactorProofStore($requests, new NativeClock()),
+            $secondFactors = new SecondFactorManager($events, $em, $requests, $notifier, $locker, $users, new RoleHierarchy([])),
+            $attestation = new AttestationPolicy($this->createStub(FidoMetadataRepository::class)),
+            $proofs = new SecondFactorProofStore($requests, new NativeClock()),
+            new AdvancedAccountProtection($this->createStub(Security::class), $proofs, $secondFactors, $em, $events, $notifier, new NativeClock(), $attestation),
             'packagist.wip',
         );
     }

@@ -44,7 +44,9 @@ class WebAuthnVoter extends Voter
         }
 
         // When releasing ROLE_BETA_MFA: remove this voter, restore ROLE_USER on enrollment endpoints, show the tab and card to all users
+        // A protected account must always be able to replace its keys, for example after a support reset
         return ($attribute === self::VIEW && $user->getWebAuthnCredentials() !== [])
+            || $user->hasAdvancedAccountProtection()
             || $this->accessDecisionManager->decide($token, ['ROLE_BETA_MFA']);
     }
 }

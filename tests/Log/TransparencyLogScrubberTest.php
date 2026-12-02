@@ -525,6 +525,18 @@ class TransparencyLogScrubberTest extends TestCase
             ['user' => self::MAINTAINER, 'actor' => self::ADMIN],
         ];
 
+        yield 'advanced_account_protection_enabled' => [
+            AuditLogEventType::AdvancedAccountProtectionEnabled,
+            AuditRecord::advancedAccountProtectionEnabled($maintainer),
+            ['user' => self::MAINTAINER, 'actor' => self::MAINTAINER],
+        ];
+
+        yield 'advanced_account_protection_disabled' => [
+            AuditLogEventType::AdvancedAccountProtectionDisabled,
+            AuditRecord::advancedAccountProtectionDisabled($maintainer),
+            ['user' => self::MAINTAINER, 'actor' => self::MAINTAINER],
+        ];
+
         yield 'password_reset' => [
             AuditLogEventType::PasswordReset,
             AuditRecord::passwordReset($maintainer, $maintainer),

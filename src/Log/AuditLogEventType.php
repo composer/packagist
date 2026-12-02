@@ -54,6 +54,8 @@ enum AuditLogEventType: string implements LogEventType
     case WebAuthnCredentialDisabled = 'webauthn_credential_disabled';
     case TotpAuthenticationActivated = 'totp_activated';
     case TotpAuthenticationDeactivated = 'totp_deactivated';
+    case AdvancedAccountProtectionEnabled = 'advanced_account_protection_enabled';
+    case AdvancedAccountProtectionDisabled = 'advanced_account_protection_disabled';
 
     // filterlist
     case FilterListEntryAdded = 'filter_list_entry_added';
@@ -122,7 +124,8 @@ enum AuditLogEventType: string implements LogEventType
             self::PasswordResetRequested, self::PasswordReset, self::PasswordChanged,
             self::EmailChanged, self::UsernameChanged, self::GitHubLinkedWithUser,
             self::GitHubDisconnectedFromUser, self::TotpAuthenticationActivated,
-            self::TotpAuthenticationDeactivated, self::WebAuthnCredentialAdded, self::WebAuthnCredentialRenamed, self::WebAuthnCredentialDeleted, self::WebAuthnCredentialDisabled => 'user',
+            self::TotpAuthenticationDeactivated, self::WebAuthnCredentialAdded, self::WebAuthnCredentialRenamed, self::WebAuthnCredentialDeleted, self::WebAuthnCredentialDisabled,
+            self::AdvancedAccountProtectionEnabled, self::AdvancedAccountProtectionDisabled => 'user',
             self::FilterListEntryAdded, self::FilterListEntryDeleted,
             self::FilterListEntryDisabled, self::FilterListEntryEnabled,
             self::FilterListEntryEdited => 'filterlist',

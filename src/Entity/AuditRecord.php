@@ -617,6 +617,16 @@ class AuditRecord
         );
     }
 
+    public static function advancedAccountProtectionEnabled(User $user): self
+    {
+        return new self(AuditLogEventType::AdvancedAccountProtectionEnabled, ['user' => self::getUserData($user), 'actor' => self::getUserData($user)], actorId: $user->getId(), userId: $user->getId());
+    }
+
+    public static function advancedAccountProtectionDisabled(User $user): self
+    {
+        return new self(AuditLogEventType::AdvancedAccountProtectionDisabled, ['user' => self::getUserData($user), 'actor' => self::getUserData($user)], actorId: $user->getId(), userId: $user->getId());
+    }
+
     public static function passwordReset(User $user, User $actor): self
     {
         return new self(type: AuditLogEventType::PasswordReset, attributes: ['user' => self::getUserData($user), 'actor' => self::getUserData($actor)], actorId: $user->getId(), userId: $user->getId());

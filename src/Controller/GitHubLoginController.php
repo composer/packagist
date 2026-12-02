@@ -15,6 +15,7 @@ namespace App\Controller;
 use App\Entity\AuditRecord;
 use App\Entity\User;
 use App\Security\UserNotifier;
+use App\Security\Voter\AccountActions;
 use App\Service\Scheduler;
 use KnpU\OAuth2ClientBundle\Client\ClientRegistry;
 use KnpU\OAuth2ClientBundle\Client\Provider\GithubClient;
@@ -28,12 +29,14 @@ use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 use Symfony\Component\Security\Csrf\CsrfTokenManagerInterface;
 use Symfony\Component\Security\Http\Attribute\CurrentUser;
+use Symfony\Component\Security\Http\Attribute\IsGranted;
 
 class GitHubLoginController extends Controller
 {
     /**
      * Link to this controller to start the "connect" process
      */
+    #[IsGranted(AccountActions::ConnectGitHub->value)]
     #[Route(path: '/connect/github', name: 'connect_github_start')]
     public function connect(ClientRegistry $clientRegistry): RedirectResponse
     {
@@ -73,6 +76,7 @@ class GitHubLoginController extends Controller
      * because this is the "redirect_route" you configured
      * in config/packages/knpu_oauth2_client.yaml
      */
+    #[IsGranted(AccountActions::ConnectGitHub->value)]
     #[Route(path: '/connect/github/check', name: 'connect_github_check')]
     public function connectCheck(ClientRegistry $clientRegistry, Scheduler $scheduler, UserNotifier $userNotifier, #[CurrentUser] User $user): RedirectResponse
     {
@@ -139,6 +143,7 @@ class GitHubLoginController extends Controller
     {
     }
 
+    #[IsGranted(AccountActions::DisconnectGitHub->value)]
     #[Route(path: '/oauth/github/disconnect', name: 'user_github_disconnect', methods: ['POST'])]
     public function disconnect(Request $req, CsrfTokenManagerInterface $csrfTokenManager, UserNotifier $userNotifier, #[CurrentUser] User $user): RedirectResponse
     {

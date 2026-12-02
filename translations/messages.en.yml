@@ -24,6 +24,7 @@ menu:
     security_overview: Overview
     authenticator_app: Authenticator app
     passkeys_security_keys: Passkeys and security keys
+    advanced_account_protection: Advanced Account Protection
     security_audit_log: Audit log
     my_packages: My packages
     my_organizations: My organizations
@@ -247,6 +248,8 @@ log:
         webauthn_credential_disabled: Hardware security key disabled by FIDO metadata
         totp_activated: Authenticator app enabled
         totp_deactivated: Authenticator app removed
+        advanced_account_protection_enabled: Advanced Account Protection turned on
+        advanced_account_protection_disabled: Advanced Account Protection turned off
         password_reset: Password reset
         password_changed: Password changed
         email_changed: Email address changed
