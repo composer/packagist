@@ -17,7 +17,6 @@ use App\Entity\FilterListEntry;
 use App\Entity\Package;
 use App\Entity\PackageFreezeReason;
 use App\Entity\SecurityAdvisory;
-use App\Entity\Version;
 use App\FilterList\Dump\FilterListDumperProvider;
 use App\FilterList\FilterLists;
 use App\FilterList\FilterSources;
@@ -30,7 +29,6 @@ use App\Service\CdnClient;
 use App\Service\Locker;
 use App\Service\ReplicaClient;
 use App\Tests\IntegrationTestCase;
-use Composer\Semver\VersionParser;
 use Doctrine\DBAL\DriverManager;
 use Doctrine\Persistence\ManagerRegistry;
 use Graze\DogStatsD\Client as StatsDClient;
@@ -107,8 +105,11 @@ class V2DumperTest extends IntegrationTestCase
     public function testDumpPackageMetadata(): void
     {
         $package = self::createPackage('acme/package', 'https://example.com/acme/package');
-        $version = $this->createVersion($package, '1.0.0');
-        $devVersion = $this->createVersion($package, 'dev-main');
+        // distinct createdAt/updatedAt so published-time can prove stable uses createdAt, dev uses updatedAt
+        $createdAt = new \DateTimeImmutable('2024-01-01 12:00:00');
+        $updatedAt = new \DateTimeImmutable('2024-02-02 12:00:00');
+        $version = self::createVersion($package, '1.0.0', createdAt: $createdAt, updatedAt: $updatedAt);
+        $devVersion = self::createVersion($package, 'dev-main', createdAt: $createdAt, updatedAt: $updatedAt);
         $this->store($package, $version, $devVersion);
 
         $this->dumper->dump([$package->getId()], force: true);
@@ -144,7 +145,7 @@ class V2DumperTest extends IntegrationTestCase
     public function testDumpSecurityAdvisories(): void
     {
         $package = self::createPackage('acme/package', 'https://example.com/acme/package');
-        $version = $this->createVersion($package, '1.0.0');
+        $version = self::createVersion($package, '1.0.0');
         $this->store($package, $version);
 
         $remote = new RemoteSecurityAdvisory(
@@ -178,7 +179,7 @@ class V2DumperTest extends IntegrationTestCase
     public function testDumpFilterEntries(): void
     {
         $package = self::createPackage('acme/package', 'https://example.com/acme/package');
-        $version = $this->createVersion($package, '1.0.0');
+        $version = self::createVersion($package, '1.0.0');
         $this->store($package, $version);
 
         $remote = new RemoteFilterListEntry(
@@ -211,7 +212,7 @@ class V2DumperTest extends IntegrationTestCase
     {
         $package = self::createPackage('acme/package', 'https://example.com/acme/package');
         $package->freeze(PackageFreezeReason::Spam);
-        $version = $this->createVersion($package, '1.0.0');
+        $version = self::createVersion($package, '1.0.0');
         $this->store($package, $version);
 
         $this->dumper->dump([$package->getId()], force: true);
@@ -224,7 +225,7 @@ class V2DumperTest extends IntegrationTestCase
     {
         $package = self::createPackage('acme/malware-pkg', 'https://example.com/acme/malware-pkg');
         $package->freeze(PackageFreezeReason::Malware);
-        $version = $this->createVersion($package, '1.0.0');
+        $version = self::createVersion($package, '1.0.0');
         $this->store($package, $version);
 
         $this->dumper->dump([$package->getId()], force: true);
@@ -236,7 +237,7 @@ class V2DumperTest extends IntegrationTestCase
     {
         $package = self::createPackage('acme/temp-pkg', 'https://example.com/acme/temp-pkg');
         $package->freeze(PackageFreezeReason::Temporary);
-        $version = $this->createVersion($package, '1.0.0');
+        $version = self::createVersion($package, '1.0.0');
         $this->store($package, $version);
 
         $this->dumper->dump([$package->getId()], force: true);
@@ -248,8 +249,8 @@ class V2DumperTest extends IntegrationTestCase
     public function testSoftDeletedVersionIsExcludedFromMetadata(): void
     {
         $package = self::createPackage('acme/pkg-sd', 'https://example.com/acme/pkg-sd');
-        $kept = $this->createVersion($package, '1.0.0');
-        $deleted = $this->createVersion($package, '1.1.0');
+        $kept = self::createVersion($package, '1.0.0');
+        $deleted = self::createVersion($package, '1.1.0');
         $deleted->setSoftDeletedAt(new \DateTimeImmutable());
         $deleted->setDeletionReason(VersionDeletionReason::DeletedByMaintainer);
         $this->store($package, $kept, $deleted);
@@ -288,7 +289,7 @@ class V2DumperTest extends IntegrationTestCase
         $this->rebuildDumper($cdnClient, $this->recordingStatsd($increments));
 
         $package = self::createPackage('acme/package', 'https://example.com/acme/package');
-        $this->store($package, $this->createVersion($package, '1.0.0'));
+        $this->store($package, self::createVersion($package, '1.0.0'));
 
         $this->dumper->dump([$package->getId()], force: true);
 
@@ -311,7 +312,7 @@ class V2DumperTest extends IntegrationTestCase
 
         $broken = self::createPackage('acme/broken', 'https://example.com/acme/broken');
         $healthy = self::createPackage('acme/healthy', 'https://example.com/acme/healthy');
-        $this->store($broken, $this->createVersion($broken, '1.0.0'), $healthy, $this->createVersion($healthy, '1.0.0'));
+        $this->store($broken, self::createVersion($broken, '1.0.0'), $healthy, self::createVersion($healthy, '1.0.0'));
         $this->requestDumpAt($broken->getId(), '-1 minute');
         $this->requestDumpAt($healthy->getId(), '-1 minute');
 
@@ -345,7 +346,7 @@ class V2DumperTest extends IntegrationTestCase
         $ids = [];
         foreach (['acme/first', 'acme/second', 'acme/third'] as $name) {
             $package = self::createPackage($name, 'https://example.com/'.$name);
-            $this->store($package, $this->createVersion($package, '1.0.0'));
+            $this->store($package, self::createVersion($package, '1.0.0'));
             $this->requestDumpAt($package->getId(), '-1 minute');
             $ids[] = $package->getId();
         }
@@ -475,7 +476,7 @@ class V2DumperTest extends IntegrationTestCase
     {
         $this->primeBuildDir();
         $package = self::createPackage('acme/package', 'https://example.com/acme/package');
-        $this->store($package, $this->createVersion($package, '1.0.0'));
+        $this->store($package, self::createVersion($package, '1.0.0'));
         $packageId = $package->getId();
         $this->requestDumpAt($packageId, '-1 minute');
 
@@ -493,7 +494,7 @@ class V2DumperTest extends IntegrationTestCase
         // which costs one content comparison rather than risking a lost change.
         $this->primeBuildDir();
         $package = self::createPackage('acme/package', 'https://example.com/acme/package');
-        $this->store($package, $this->createVersion($package, '1.0.0'));
+        $this->store($package, self::createVersion($package, '1.0.0'));
         $packageId = $package->getId();
         $this->requestDumpAt($packageId, '-1 minute');
 
@@ -520,7 +521,7 @@ class V2DumperTest extends IntegrationTestCase
         // upload, which happens exactly in that window, and assert the package stays stale.
         $this->primeBuildDir();
         $package = self::createPackage('acme/package', 'https://example.com/acme/package');
-        $this->store($package, $this->createVersion($package, '1.0.0'));
+        $this->store($package, self::createVersion($package, '1.0.0'));
         $packageId = $package->getId();
         // Unambiguously in the past, so the run below clears it and only the mid-run mark can keep the
         // package stale. markForDump() here would land in the dumper's $dumpTime second, which the >=
@@ -547,7 +548,7 @@ class V2DumperTest extends IntegrationTestCase
         // The deliberate force path is covered by testForceDumpRewritesUnchangedContent().
         $this->primeBuildDir();
         $package = self::createPackage('acme/package', 'https://example.com/acme/package');
-        $this->store($package, $this->createVersion($package, '1.0.0'));
+        $this->store($package, self::createVersion($package, '1.0.0'));
         $packageId = $package->getId();
         $this->requestDumpAt($packageId, '-1 minute');
 
@@ -580,7 +581,7 @@ class V2DumperTest extends IntegrationTestCase
         $this->primeBuildDir();
 
         $package = self::createPackage('acme/package', 'https://example.com/acme/package');
-        $this->store($package, $this->createVersion($package, '1.0.0'));
+        $this->store($package, self::createVersion($package, '1.0.0'));
         $packageId = $package->getId();
 
         $this->requestDumpAt($packageId, '-1 minute');
@@ -590,7 +591,7 @@ class V2DumperTest extends IntegrationTestCase
         // content changes with nothing marking it, which is exactly the gap being hunted
         $reloaded = self::getEM()->getRepository(Package::class)->find($packageId);
         self::assertInstanceOf(Package::class, $reloaded);
-        $this->store($this->createVersion($reloaded, '2.0.0'));
+        $this->store(self::createVersion($reloaded, '2.0.0'));
         $this->dumper->dump([$packageId]);
 
         $gaps = self::gapRecords($records);
@@ -627,7 +628,7 @@ class V2DumperTest extends IntegrationTestCase
         $this->primeBuildDir();
 
         $package = self::createPackage('acme/package', 'https://example.com/acme/package');
-        $version = $this->createVersion($package, '1.0.0');
+        $version = self::createVersion($package, '1.0.0');
         $version->setLicense(['MIT', 'BSD-3-Clause']);
         $this->store($package, $version);
         $packageId = $package->getId();
@@ -694,7 +695,7 @@ class V2DumperTest extends IntegrationTestCase
         $this->primeBuildDir();
 
         $package = self::createPackage('acme/package', 'https://example.com/acme/package');
-        $this->store($package, $this->createVersion($package, '1.0.0'));
+        $this->store($package, self::createVersion($package, '1.0.0'));
 
         $this->dumper->dump([$package->getId()], force: true);
 
@@ -708,7 +709,7 @@ class V2DumperTest extends IntegrationTestCase
         // manual update button and for unfreeze, where nothing about the content has changed.
         $this->primeBuildDir();
         $package = self::createPackage('acme/package', 'https://example.com/acme/package');
-        $this->store($package, $this->createVersion($package, '1.0.0'));
+        $this->store($package, self::createVersion($package, '1.0.0'));
         $packageId = $package->getId();
         $this->requestDumpAt($packageId, '-1 minute');
 
@@ -789,8 +790,7 @@ class V2DumperTest extends IntegrationTestCase
             $package = self::createPackage($name, 'https://example.com/'.$name);
             $versions = [];
             foreach ($order as $version) {
-                $versions[] = $v = $this->createVersion($package, $version);
-                $v->setReleasedAt($released);
+                $versions[] = self::createVersion($package, $version, releasedAt: $released);
             }
             $this->store($package, ...$versions);
             $ids[] = $package->getId();
@@ -873,7 +873,7 @@ class V2DumperTest extends IntegrationTestCase
     private function storeMarkedPackage(string $name): int
     {
         $package = self::createPackage($name, 'https://example.com/'.$name);
-        $this->store($package, $this->createVersion($package, '1.0.0'));
+        $this->store($package, self::createVersion($package, '1.0.0'));
         $this->requestDumpAt($package->getId(), '-1 minute');
 
         return $package->getId();
@@ -969,26 +969,5 @@ class V2DumperTest extends IntegrationTestCase
     private static function tagsOf(array $increments, string $metric): array
     {
         return array_values(array_map(static fn (array $call): array => $call[1], array_filter($increments, static fn (array $call): bool => $call[0] === $metric)));
-    }
-
-    private function createVersion(Package $package, string $version): Version
-    {
-        $versionParser = new VersionParser();
-        $isDev = VersionParser::parseStability($version) === 'dev';
-        $v = new Version();
-        $v->setName($package->getName());
-        $v->setVersion($version);
-        $v->setNormalizedVersion($isDev ? $version : $versionParser->normalize($version));
-        $v->setLicense(['MIT']);
-        $v->setAutoload([]);
-        $v->setDevelopment($isDev);
-        $v->setPackage($package);
-        $package->getVersions()->add($v);
-        $v->setReleasedAt(new \DateTimeImmutable());
-        // distinct createdAt/updatedAt so published-time can prove stable uses createdAt, dev uses updatedAt
-        $v->setCreatedAt(new \DateTimeImmutable('2024-01-01 12:00:00'));
-        $v->setUpdatedAt(new \DateTimeImmutable('2024-02-02 12:00:00'));
-
-        return $v;
     }
 }

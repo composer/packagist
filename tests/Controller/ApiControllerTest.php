@@ -27,7 +27,6 @@ use App\SecurityAdvisory\RemoteSecurityAdvisory;
 use App\SecurityAdvisory\Severity;
 use App\Service\Scheduler;
 use App\Tests\IntegrationTestCase;
-use Composer\Package\Version\VersionParser;
 use Doctrine\DBAL\DriverManager;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Depends;
@@ -178,8 +177,8 @@ class ApiControllerTest extends IntegrationTestCase
         $user = self::createUser();
         $package = self::createPackage('test/'.bin2hex(random_bytes(10)), 'https://github.com/acme/widget', maintainers: [$user]);
         $package->setDumpedAtV2(new \DateTimeImmutable('-1 hour'));
-        $devVersion = self::createDevVersion($package, $version, $normalizedVersion);
-        $this->store($user, $package, $devVersion, self::createDevVersion($package, 'dev-main', 'dev-main', isDefaultBranch: true));
+        $devVersion = self::createVersion($package, $version, $normalizedVersion);
+        $this->store($user, $package, $devVersion, self::createVersion($package, 'dev-main', defaultBranch: true));
         $versionId = $devVersion->getId();
 
         $scheduler = $this->createMock(Scheduler::class);
@@ -205,10 +204,10 @@ class ApiControllerTest extends IntegrationTestCase
         $user = self::createUser();
         $package = self::createPackage('test/'.bin2hex(random_bytes(10)), 'https://github.com/acme/widget', maintainers: [$user]);
         $package->setDumpedAtV2(new \DateTimeImmutable('-1 hour'));
-        $devVersion = self::createDevVersion($package, 'dev-feature', 'dev-feature');
+        $devVersion = self::createVersion($package, 'dev-feature');
         $devVersion->setSoftDeletedAt(new \DateTimeImmutable('-2 hours'));
         $devVersion->setDeletionReason(VersionDeletionReason::AutoDeletedMissing);
-        $this->store($user, $package, $devVersion, self::createDevVersion($package, 'dev-main', 'dev-main', isDefaultBranch: true));
+        $this->store($user, $package, $devVersion, self::createVersion($package, 'dev-main', defaultBranch: true));
         $versionId = $devVersion->getId();
 
         $scheduler = $this->createMock(Scheduler::class);
@@ -234,10 +233,10 @@ class ApiControllerTest extends IntegrationTestCase
     {
         $user = self::createUser();
         $package = self::createPackage('test/'.bin2hex(random_bytes(10)), 'https://github.com/acme/widget', maintainers: [$user]);
-        $devVersion = self::createDevVersion($package, 'dev-feature', 'dev-feature');
+        $devVersion = self::createVersion($package, 'dev-feature');
         $devVersion->setSoftDeletedAt(new \DateTimeImmutable('-2 hours'));
         $devVersion->setDeletionReason($reason);
-        $this->store($user, $package, $devVersion, self::createDevVersion($package, 'dev-main', 'dev-main', isDefaultBranch: true));
+        $this->store($user, $package, $devVersion, self::createVersion($package, 'dev-main', defaultBranch: true));
         $versionId = $devVersion->getId();
 
         $scheduler = $this->createMock(Scheduler::class);
@@ -276,7 +275,7 @@ class ApiControllerTest extends IntegrationTestCase
     {
         $user = self::createUser();
         $package = self::createPackage('test/'.bin2hex(random_bytes(10)), 'https://github.com/acme/widget', maintainers: [$user]);
-        $devVersion = self::createDevVersion($package, 'dev-feature', 'dev-feature');
+        $devVersion = self::createVersion($package, 'dev-feature');
         $this->store($user, $package, $devVersion);
         $versionId = $devVersion->getId();
 
@@ -306,8 +305,7 @@ class ApiControllerTest extends IntegrationTestCase
     {
         $user = self::createUser();
         $package = self::createPackage('test/'.bin2hex(random_bytes(10)), 'https://github.com/acme/widget', maintainers: [$user]);
-        $devVersion = self::createDevVersion($package, 'dev-main', 'dev-main');
-        $devVersion->setIsDefaultBranch(true);
+        $devVersion = self::createVersion($package, 'dev-main', defaultBranch: true);
         $this->store($user, $package, $devVersion);
         $versionId = $devVersion->getId();
 
@@ -336,7 +334,7 @@ class ApiControllerTest extends IntegrationTestCase
     {
         $user = self::createUser();
         $package = self::createPackage('test/'.bin2hex(random_bytes(10)), 'https://github.com/acme/widget', maintainers: [$user]);
-        $devVersion = self::createDevVersion($package, 'dev-feature', 'dev-feature');
+        $devVersion = self::createVersion($package, 'dev-feature');
         $this->store($user, $package, $devVersion);
         $versionId = $devVersion->getId();
 
@@ -363,28 +361,12 @@ class ApiControllerTest extends IntegrationTestCase
         $this->client->request('POST', '/api/github?username=test&apiToken=api-token', ['payload' => json_encode($payload, \JSON_THROW_ON_ERROR)], [], ['HTTP_X-GitHub-Event' => $event]);
     }
 
-    private static function createDevVersion(Package $package, string $version, string $normalizedVersion, bool $isDefaultBranch = false): Version
-    {
-        $devVersion = new Version();
-        $devVersion->setPackage($package);
-        $devVersion->setName($package->getName());
-        $devVersion->setVersion($version);
-        $devVersion->setNormalizedVersion($normalizedVersion);
-        $devVersion->setDevelopment(true);
-        $devVersion->setIsDefaultBranch($isDefaultBranch);
-        $devVersion->setLicense([]);
-        $devVersion->setAutoload([]);
-        $package->getVersions()->add($devVersion);
-
-        return $devVersion;
-    }
-
     public function testGithubHookBranchDeletionWithoutALiveDefaultBranchSchedulesAnUpdate(): void
     {
         $user = self::createUser();
         $package = self::createPackage('test/'.bin2hex(random_bytes(10)), 'https://github.com/acme/widget', maintainers: [$user]);
-        $devVersion = self::createDevVersion($package, 'dev-feature', 'dev-feature');
-        $hiddenMain = self::createDevVersion($package, 'dev-main', 'dev-main', isDefaultBranch: true);
+        $devVersion = self::createVersion($package, 'dev-feature');
+        $hiddenMain = self::createVersion($package, 'dev-main', defaultBranch: true);
         $hiddenMain->setSoftDeletedAt(new \DateTimeImmutable('-2 hours'));
         $hiddenMain->setDeletionReason(VersionDeletionReason::Hidden);
         $this->store($user, $package, $devVersion, $hiddenMain);
@@ -408,8 +390,8 @@ class ApiControllerTest extends IntegrationTestCase
     {
         $user = self::createUser();
         $package = self::createPackage('test/'.bin2hex(random_bytes(10)), 'https://github.com/acme/widget', maintainers: [$user]);
-        $devVersion = self::createDevVersion($package, 'dev-release', 'dev-release');
-        $this->store($user, $package, $devVersion, self::createDevVersion($package, 'dev-main', 'dev-main', isDefaultBranch: true));
+        $devVersion = self::createVersion($package, 'dev-release');
+        $this->store($user, $package, $devVersion, self::createVersion($package, 'dev-main', defaultBranch: true));
         $versionId = $devVersion->getId();
 
         $scheduler = $this->createMock(Scheduler::class);
@@ -430,8 +412,8 @@ class ApiControllerTest extends IntegrationTestCase
     {
         $user = self::createUser();
         $package = self::createPackage('test/'.bin2hex(random_bytes(10)), 'https://github.com/acme/widget', maintainers: [$user]);
-        $devVersion = self::createDevVersion($package, 'dev-feature', 'dev-feature');
-        $this->store($user, $package, $devVersion, self::createDevVersion($package, 'dev-main', 'dev-main', isDefaultBranch: true));
+        $devVersion = self::createVersion($package, 'dev-feature');
+        $this->store($user, $package, $devVersion, self::createVersion($package, 'dev-main', defaultBranch: true));
         $versionId = $devVersion->getId();
 
         $scheduler = $this->createMock(Scheduler::class);
@@ -455,8 +437,8 @@ class ApiControllerTest extends IntegrationTestCase
     {
         $user = self::createUser();
         $package = self::createPackage('test/'.bin2hex(random_bytes(10)), 'https://github.com/acme/widget', maintainers: [$user]);
-        $devVersion = self::createDevVersion($package, 'dev-feature', 'dev-feature');
-        $this->store($user, $package, $devVersion, self::createDevVersion($package, 'dev-main', 'dev-main', isDefaultBranch: true));
+        $devVersion = self::createVersion($package, 'dev-feature');
+        $this->store($user, $package, $devVersion, self::createVersion($package, 'dev-main', defaultBranch: true));
         $versionId = $devVersion->getId();
 
         $scheduler = $this->createMock(Scheduler::class);
@@ -1190,7 +1172,7 @@ class ApiControllerTest extends IntegrationTestCase
     {
         $user = self::createUser();
         $package = self::createPackage('test/pkg', 'https://github.com/test/pkg', maintainers: [$user]);
-        $version = $this->createVersion($package, '1.0.0');
+        $version = self::createVersion($package, '1.0.0');
         $this->store($user, $package, $version);
 
         $this->client->request('DELETE', '/api/packages/test/pkg/versions/v1.0.0', server: ['HTTP_AUTHORIZATION' => 'Bearer test:api-token']);
@@ -1212,7 +1194,7 @@ class ApiControllerTest extends IntegrationTestCase
     {
         $user = self::createUser();
         $package = self::createPackage('test/pkg', 'https://github.com/test/pkg', maintainers: [$user]);
-        $version = $this->createVersion($package, 'dev-feature/foo');
+        $version = self::createVersion($package, 'dev-feature/foo');
         $this->store($user, $package, $version);
         $versionId = $version->getId();
 
@@ -1228,7 +1210,7 @@ class ApiControllerTest extends IntegrationTestCase
         $user = self::createUser();
         $other = self::createUser('other', 'other@example.org', apiToken: 'other-token', safeApiToken: 'other-safe-token', githubId: '54321');
         $package = self::createPackage('test/pkg', 'https://github.com/test/pkg', maintainers: [$user]);
-        $version = $this->createVersion($package, '1.0.0');
+        $version = self::createVersion($package, '1.0.0');
         $this->store($user, $other, $package, $version);
 
         $this->client->request('DELETE', '/api/packages/test/pkg/versions/1.0.0');
@@ -1254,23 +1236,6 @@ class ApiControllerTest extends IntegrationTestCase
 
         self::getEM()->clear();
         self::assertFalse(self::getEM()->getRepository(Version::class)->find($version->getId())?->isSoftDeleted());
-    }
-
-    private function createVersion(Package $package, string $version): Version
-    {
-        $v = new Version();
-        $v->setName($package->getName());
-        $v->setVersion($version);
-        $v->setNormalizedVersion(new VersionParser()->normalize($version));
-        $v->setLicense(['MIT']);
-        $v->setAutoload([]);
-        $v->setDevelopment(str_starts_with($version, 'dev-'));
-        $v->setPackage($package);
-        $package->getVersions()->add($v);
-        $v->setReleasedAt(new \DateTimeImmutable());
-        $v->setUpdatedAt(new \DateTimeImmutable());
-
-        return $v;
     }
 
     /**

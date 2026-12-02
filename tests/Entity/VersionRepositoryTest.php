@@ -46,17 +46,9 @@ class VersionRepositoryTest extends IntegrationTestCase
 
         $package = self::createPackage('vendor/package', 'https://github.com/vendor/package');
 
-        $version = new Version();
-        $version->setPackage($package);
-        $version->setName($package->getName());
         // Dev versions are the ones legitimately hard-deleted (prune housekeeping, ClearVersions);
         // stable versions are immutable and remove() refuses them (see testRemoveRefusesStableVersion).
-        $version->setVersion('dev-main');
-        $version->setNormalizedVersion('dev-main');
-        $version->setDevelopment(true);
-        $version->setLicense([]);
-        $version->setAutoload([]);
-        $package->getVersions()->add($version);
+        $version = self::createVersion($package, 'dev-main');
 
         $this->store($package, $version);
 
@@ -84,7 +76,7 @@ class VersionRepositoryTest extends IntegrationTestCase
     public function testSoftDeleteMarksReasonAndWritesAudit(): void
     {
         $em = self::getEM();
-        $version = $this->seedStableVersion('vendor/sd', '2.0.0', '2.0.0.0');
+        $version = $this->seedVersion('vendor/sd', '2.0.0');
 
         $this->versionRepository->softDelete($version, VersionDeletionReason::DeletedByMaintainer, null, null, null);
         $em->flush();
@@ -108,7 +100,7 @@ class VersionRepositoryTest extends IntegrationTestCase
     public function testSoftDeletePersistsAdminReasonText(): void
     {
         $em = self::getEM();
-        $version = $this->seedStableVersion('vendor/sd-admin', '2.0.0', '2.0.0.0');
+        $version = $this->seedVersion('vendor/sd-admin', '2.0.0');
 
         $this->versionRepository->softDelete($version, VersionDeletionReason::DeletedByAdmin, 'legal takedown', 'reporter john@example.com, ticket #42', null);
         $em->flush();
@@ -132,7 +124,7 @@ class VersionRepositoryTest extends IntegrationTestCase
     public function testSoftDeleteOfAlreadySoftDeletedVersionRestampsAndSkipsRecrawl(): void
     {
         $em = self::getEM();
-        $version = $this->seedStableVersion('vendor/sd-rehide', '2.0.0', '2.0.0.0');
+        $version = $this->seedVersion('vendor/sd-rehide', '2.0.0');
         $packageId = $version->getPackage()->getId();
 
         $this->versionRepository->softDelete($version, VersionDeletionReason::AutoDeletedMissing, null, null, null);
@@ -178,7 +170,7 @@ class VersionRepositoryTest extends IntegrationTestCase
     public function testRecoverClearsAllSoftDeleteState(): void
     {
         $em = self::getEM();
-        $version = $this->seedStableVersion('vendor/recover', '2.0.0', '2.0.0.0');
+        $version = $this->seedVersion('vendor/recover', '2.0.0');
 
         $this->versionRepository->softDelete($version, VersionDeletionReason::DeletedByAdmin, 'public', 'internal note', null);
         $em->flush();
@@ -205,7 +197,7 @@ class VersionRepositoryTest extends IntegrationTestCase
     public function testGetVersionMetadataForUpdateIncludesNewProjection(): void
     {
         $em = self::getEM();
-        $version = $this->seedStableVersion('vendor/projection', '2.0.0', '2.0.0.0');
+        $version = $this->seedVersion('vendor/projection', '2.0.0');
         $version->setLastBlockedReference('aabbccdd');
         $em->persist($version);
         $em->flush();
@@ -220,7 +212,7 @@ class VersionRepositoryTest extends IntegrationTestCase
 
     public function testRemoveRefusesStableVersion(): void
     {
-        $version = $this->seedStableVersion('vendor/immutable', '2.0.0', '2.0.0.0');
+        $version = $this->seedVersion('vendor/immutable', '2.0.0');
         $versionId = $version->getId();
 
         try {
@@ -237,7 +229,7 @@ class VersionRepositoryTest extends IntegrationTestCase
 
     public function testRemoveAllowsStableVersionWithOptOut(): void
     {
-        $version = $this->seedStableVersion('vendor/wholepkg', '2.0.0', '2.0.0.0');
+        $version = $this->seedVersion('vendor/wholepkg', '2.0.0');
         $versionId = $version->getId();
 
         // allowStable is the whole-package-deletion escape hatch (PackageManager::deletePackage,
@@ -254,15 +246,14 @@ class VersionRepositoryTest extends IntegrationTestCase
         $em = self::getEM();
         $package = self::createPackage('vendor/listpkg', 'https://github.com/vendor/listpkg');
 
-        $stable = $this->buildVersion($package, '1.0.0', '1.0.0.0');
+        // no release date, to cover the NULL releasedAt mapping
+        $stable = self::createVersion($package, '1.0.0', releasedAt: null);
 
-        $dev = $this->buildVersion($package, 'dev-main', 'dev-main');
-        $dev->setDevelopment(true);
-        $dev->setIsDefaultBranch(true);
+        $dev = self::createVersion($package, 'dev-main', defaultBranch: true);
         $dev->setExtra(['branch-alias' => ['dev-main' => '2.x-dev']]);
         $dev->setReleasedAt(new \DateTimeImmutable('2026-01-02 03:04:05'));
 
-        $deleted = $this->buildVersion($package, '0.9.0', '0.9.0.0');
+        $deleted = self::createVersion($package, '0.9.0');
         $deleted->setSoftDeletedAt(new \DateTimeImmutable('2026-02-03 04:05:06'));
         $deleted->setDeletionReason(VersionDeletionReason::DeletedByAdmin);
         $deleted->setDeletionReasonText('bogus release');
@@ -322,11 +313,9 @@ class VersionRepositoryTest extends IntegrationTestCase
 
         $versions = [];
         foreach ([['1.0.0', '1.0.0.0'], ['1.10.0', '1.10.0.0'], ['1.2.0', '1.2.0.0'], ['2.0.0', '2.0.0.0']] as [$v, $normalized]) {
-            $versions[] = $this->buildVersion($package, $v, $normalized);
+            $versions[] = self::createVersion($package, $v, $normalized);
         }
-        $dev = $this->buildVersion($package, 'dev-main', 'dev-main');
-        $dev->setDevelopment(true);
-        $dev->setIsDefaultBranch(true);
+        $dev = self::createVersion($package, 'dev-main', defaultBranch: true);
         $versions[] = $dev;
 
         $this->store($package, ...$versions);
@@ -347,24 +336,9 @@ class VersionRepositoryTest extends IntegrationTestCase
         self::assertSame(['dev-main', '2.0.0', '1.10.0', '1.2.0', '1.0.0'], array_map(static fn (VersionListItem $v): string => $v->getVersion(), $items));
     }
 
-    private function buildVersion(Package $package, string $version, string $normalized): Version
-    {
-        $v = new Version();
-        $v->setPackage($package);
-        $v->setName($package->getName());
-        $v->setVersion($version);
-        $v->setNormalizedVersion($normalized);
-        $v->setDevelopment(false);
-        $v->setLicense([]);
-        $v->setAutoload([]);
-        $package->getVersions()->add($v);
-
-        return $v;
-    }
-
     public function testRemoveMarksThePackageForRedump(): void
     {
-        $version = $this->seedDevVersion('vendor/removed', 'dev-main');
+        $version = $this->seedVersion('vendor/removed', 'dev-main');
         $package = $version->getPackage();
         $this->markPackageAsDumped($package);
 
@@ -379,7 +353,7 @@ class VersionRepositoryTest extends IntegrationTestCase
         // The dominant caller is the Updater prune loop, which hard-purges dev rows a day after they
         // were soft-deleted. Those were already excluded from the dumped metadata, so the purge cannot
         // change a byte and must not trigger a full re-dump — this is routine branch churn.
-        $version = $this->seedDevVersion('vendor/already-gone', 'dev-stale');
+        $version = $this->seedVersion('vendor/already-gone', 'dev-stale');
         $version->setSoftDeletedAt(new \DateTimeImmutable('-2 days'));
         $version->setDeletionReason(VersionDeletionReason::AutoDeletedMissing);
         $package = $version->getPackage();
@@ -397,7 +371,7 @@ class VersionRepositoryTest extends IntegrationTestCase
     {
         // Pulling a version is the security path: it must not depend on a crawl succeeding, nor on the
         // job's force_dump surviving Scheduler dedup.
-        $version = $this->seedStableVersion('vendor/sd-dump', '2.0.0', '2.0.0.0');
+        $version = $this->seedVersion('vendor/sd-dump', '2.0.0');
         $package = $version->getPackage();
         $this->markPackageAsDumped($package);
 
@@ -415,7 +389,7 @@ class VersionRepositoryTest extends IntegrationTestCase
     public function testSoftDeleteOnAFrozenPackageMarksForRedump(): void
     {
         // frozen packages are skipped by the Updater entirely, so no job is scheduled for them
-        $version = $this->seedStableVersion('vendor/sd-frozen', '2.0.0', '2.0.0.0');
+        $version = $this->seedVersion('vendor/sd-frozen', '2.0.0');
         $package = $version->getPackage();
         $package->freeze(PackageFreezeReason::Spam);
         $this->store($package);
@@ -435,7 +409,7 @@ class VersionRepositoryTest extends IntegrationTestCase
     {
         // An admin hiding an already soft-deleted version only rewrites the reason, and the dumped
         // metadata never contained the version in the first place, so no bytes change.
-        $version = $this->seedStableVersion('vendor/sd-rehide-dump', '2.0.0', '2.0.0.0');
+        $version = $this->seedVersion('vendor/sd-rehide-dump', '2.0.0');
         $package = $version->getPackage();
 
         $this->versionRepository->softDelete($version, VersionDeletionReason::AutoDeletedMissing, null, null, null);
@@ -450,7 +424,7 @@ class VersionRepositoryTest extends IntegrationTestCase
 
     public function testRecoverMarksForRedumpDirectly(): void
     {
-        $version = $this->seedStableVersion('vendor/recover-dump', '2.0.0', '2.0.0.0');
+        $version = $this->seedVersion('vendor/recover-dump', '2.0.0');
         $package = $version->getPackage();
 
         $this->versionRepository->softDelete($version, VersionDeletionReason::DeletedByAdmin, null, null, null);
@@ -473,39 +447,10 @@ class VersionRepositoryTest extends IntegrationTestCase
         self::assertFalse($package->isDumpRequested());
     }
 
-    private function seedDevVersion(string $packageName, string $version): Version
+    private function seedVersion(string $packageName, string $version): Version
     {
         $package = self::createPackage($packageName, 'https://github.com/'.$packageName);
-
-        $v = new Version();
-        $v->setPackage($package);
-        $v->setName($package->getName());
-        $v->setVersion($version);
-        $v->setNormalizedVersion($version);
-        $v->setDevelopment(true);
-        $v->setLicense([]);
-        $v->setAutoload([]);
-        $package->getVersions()->add($v);
-
-        $this->store($package, $v);
-
-        return $v;
-    }
-
-    private function seedStableVersion(string $packageName, string $version, string $normalized): Version
-    {
-        $package = self::createPackage($packageName, 'https://github.com/'.$packageName);
-
-        $v = new Version();
-        $v->setPackage($package);
-        $v->setName($package->getName());
-        $v->setVersion($version);
-        $v->setNormalizedVersion($normalized);
-        $v->setDevelopment(false);
-        $v->setLicense([]);
-        $v->setAutoload([]);
-        $package->getVersions()->add($v);
-
+        $v = self::createVersion($package, $version);
         $this->store($package, $v);
 
         return $v;
@@ -515,15 +460,7 @@ class VersionRepositoryTest extends IntegrationTestCase
     {
         $em = self::getEM();
         $package = self::createPackage('vendor/package', 'https://github.com/vendor/package');
-        $version = new Version();
-        $version->setPackage($package);
-        $version->setName($package->getName());
-        $version->setVersion('1.0.0');
-        $version->setNormalizedVersion('1.0.0.0');
-        $version->setDevelopment(false);
-        $version->setLicense([]);
-        $version->setAutoload([]);
-        $package->getVersions()->add($version);
+        $version = self::createVersion($package, '1.0.0');
         $this->store($package, $version);
 
         // deliberately not alphabetical, so a name-ordered index cannot pass for insertion order

@@ -34,7 +34,6 @@ use App\Package\PackageListCache;
 use App\Service\Spam\FeatureExtractor;
 use App\Service\Spam\SpamClassifier;
 use App\Tests\IntegrationTestCase;
-use Composer\Package\Version\VersionParser;
 use Doctrine\DBAL\Driver\Exception as DriverExceptionInterface;
 use Doctrine\DBAL\Exception\ConnectionLost;
 use Doctrine\DBAL\Exception\DriverException;
@@ -151,15 +150,7 @@ class PackageControllerTest extends IntegrationTestCase
     public function testVersionListMakesTheWholeVersionNumberCellALink(): void
     {
         $package = self::createPackage('test/pkg', 'https://example.com/test/pkg');
-        $version = new Version();
-        $version->setPackage($package);
-        $version->setName($package->getName());
-        $version->setVersion('1.0.0');
-        $version->setNormalizedVersion('1.0.0.0');
-        $version->setDevelopment(false);
-        $version->setLicense(['MIT']);
-        $version->setAutoload([]);
-        $package->getVersions()->add($version);
+        $version = self::createVersion($package, '1.0.0');
         $this->store($package, $version);
 
         $crawler = $this->client->request('GET', '/packages/test/pkg');
@@ -1321,7 +1312,7 @@ class PackageControllerTest extends IntegrationTestCase
         $maintainer = self::createUser('owner', 'owner@example.org');
         $admin = self::createUser('admin', 'admin@example.org', roles: ['ROLE_ADMIN']);
         $package = self::createPackage('test/pkg', 'https://example.com/test/pkg', maintainers: [$maintainer]);
-        $version = $this->createStableVersion($package, '1.0.0');
+        $version = self::createVersion($package, '1.0.0');
         if ($reason !== null) {
             $version->setSoftDeletedAt(new \DateTimeImmutable());
             $version->setDeletionReason(VersionDeletionReason::from($reason));
@@ -1348,11 +1339,11 @@ class PackageControllerTest extends IntegrationTestCase
         $maintainer = self::createUser('owner', 'owner@example.org');
         $package = self::createPackage('test/pkg', 'https://example.com/test/pkg', maintainers: [$maintainer]);
 
-        $hidden = $this->createStableVersion($package, '1.0.0');
+        $hidden = self::createVersion($package, '1.0.0');
         $hidden->setSoftDeletedAt(new \DateTimeImmutable());
         $hidden->setDeletionReason(VersionDeletionReason::Hidden);
 
-        $visibleVersion = $this->createStableVersion($package, '1.1.0');
+        $visibleVersion = self::createVersion($package, '1.1.0');
 
         $this->store($maintainer, $package, $hidden, $visibleVersion);
 
@@ -1389,14 +1380,14 @@ class PackageControllerTest extends IntegrationTestCase
         $admin = self::createUser('admin', 'admin@example.org', roles: ['ROLE_ADMIN']);
         $package = self::createPackage('test/pkg', 'https://example.com/test/pkg', maintainers: [$maintainer]);
 
-        $target = $this->createStableVersion($package, '1.0.0');
+        $target = self::createVersion($package, '1.0.0');
         if ($reason !== null) {
             $target->setSoftDeletedAt($removedAt);
             $target->setDeletionReason($reason);
         }
         // A never-deleted version always renders a hide form, giving us a valid CSRF token even in
         // the cases where the target row must not offer one.
-        $live = $this->createStableVersion($package, '1.1.0');
+        $live = self::createVersion($package, '1.1.0');
 
         $this->store($maintainer, $admin, $package, $target, $live);
         $targetId = $target->getId();
@@ -1443,7 +1434,7 @@ class PackageControllerTest extends IntegrationTestCase
     {
         $maintainer = self::createUser('owner', 'owner@example.org');
         $package = self::createPackage('test/pkg', 'https://example.com/test/pkg', maintainers: [$maintainer]);
-        $version = $this->createStableVersion($package, '1.0.0');
+        $version = self::createVersion($package, '1.0.0');
         $version->setSoftDeletedAt(new \DateTimeImmutable());
         $version->setDeletionReason(VersionDeletionReason::AutoDeletedMissing);
         $this->store($maintainer, $package, $version);
@@ -1601,7 +1592,7 @@ class PackageControllerTest extends IntegrationTestCase
         $package = self::createPackage('test/pkg', 'https://example.org/pkg', maintainers: [$maintainer]);
         $package->setUpdatedAt(new \DateTimeImmutable());
         $package->setCrawledAt(new \DateTimeImmutable());
-        $version = $this->createStableVersion($package, '1.0.0');
+        $version = self::createVersion($package, '1.0.0');
         $this->store($admin, $maintainer, $package, $version);
 
         $crawler = $this->client->request('GET', '/packages/test/pkg');
@@ -1626,7 +1617,7 @@ class PackageControllerTest extends IntegrationTestCase
         $admin = self::createUser('admin', 'admin@example.org', roles: ['ROLE_UPDATE_PACKAGES']);
         $package = self::createPackage('test/pkg', 'https://example.org/pkg');
         $package->setCrawledAt(new \DateTimeImmutable());
-        $version = $this->createStableVersion($package, '1.0.0');
+        $version = self::createVersion($package, '1.0.0');
         $this->store($admin, $package, $version);
 
         $this->client->loginUser($admin);
@@ -1644,9 +1635,9 @@ class PackageControllerTest extends IntegrationTestCase
 
         $versions = [];
         for ($i = 0; $i < 25; $i++) {
-            $versions[] = $this->createStableVersion($package, '1.0.'.$i);
+            $versions[] = self::createVersion($package, '1.0.'.$i);
         }
-        $pulled = $this->createStableVersion($package, '2.0.0');
+        $pulled = self::createVersion($package, '2.0.0');
         $pulled->setSoftDeletedAt(new \DateTimeImmutable('2026-02-03 04:05:06'));
         $pulled->setDeletionReason(VersionDeletionReason::DeletedByMaintainer);
         $versions[] = $pulled;
@@ -1709,8 +1700,8 @@ class PackageControllerTest extends IntegrationTestCase
     {
         $package = self::createPackage('test/pkg', 'https://example.org/pkg');
         $package->setCrawledAt(new \DateTimeImmutable());
-        $live = $this->createStableVersion($package, '1.0.0');
-        $deleted = $this->createStableVersion($package, '1.0.1');
+        $live = self::createVersion($package, '1.0.0');
+        $deleted = self::createVersion($package, '1.0.1');
         $deleted->setSoftDeletedAt(new \DateTimeImmutable('-1 day'));
         $deleted->setDeletionReason(VersionDeletionReason::DeletedByMaintainer);
         $liveEntry = FilterListEntry::fromRemote(new RemoteFilterListEntry('test/pkg', '1.0.0', FilterLists::MALWARE, 'https://example.com/test/pkg', 'malware', FilterSources::AIKIDO));
@@ -1733,8 +1724,8 @@ class PackageControllerTest extends IntegrationTestCase
     {
         $package = self::createPackage('test/pkg', 'https://example.org/pkg');
         $package->setCrawledAt(new \DateTimeImmutable());
-        $clean = $this->createStableVersion($package, '1.0.0');
-        $flagged = $this->createStableVersion($package, '1.0.1');
+        $clean = self::createVersion($package, '1.0.0');
+        $flagged = self::createVersion($package, '1.0.1');
         if (null !== $deletedAt) {
             $flagged->setSoftDeletedAt($deletedAt);
             $flagged->setDeletionReason($reason);
@@ -1755,8 +1746,8 @@ class PackageControllerTest extends IntegrationTestCase
         $package = self::createPackage('test/pkg', 'https://example.org/pkg');
         $package->setCrawledAt(new \DateTimeImmutable());
 
-        $visible = $this->createStableVersion($package, '1.0.0');
-        $hidden = $this->createStableVersion($package, '1.1.0');
+        $visible = self::createVersion($package, '1.0.0');
+        $hidden = self::createVersion($package, '1.1.0');
         $hidden->setSoftDeletedAt(new \DateTimeImmutable());
         $hidden->setDeletionReason(VersionDeletionReason::Hidden);
 
@@ -1782,7 +1773,7 @@ class PackageControllerTest extends IntegrationTestCase
     {
         $package = self::createPackage('test/pkg', 'https://example.org/pkg');
         $package->setCrawledAt(new \DateTimeImmutable());
-        $version = $this->createStableVersion($package, '1.0.0');
+        $version = self::createVersion($package, '1.0.0');
         $this->store($package, $version);
 
         $this->client->request('GET', '/packages/test/pkg/stats.json');
@@ -1798,18 +1789,16 @@ class PackageControllerTest extends IntegrationTestCase
         $package = self::createPackage('test/pkg', 'https://example.org/pkg');
         $package->setCrawledAt(new \DateTimeImmutable());
 
-        $counted = $this->createStableVersion($package, '1.0.0');
+        $counted = self::createVersion($package, '1.0.0');
         $counted->setReleasedAt(new \DateTimeImmutable('2024-03-10'));
-        $alsoCounted = $this->createStableVersion($package, '1.0.1');
+        $alsoCounted = self::createVersion($package, '1.0.1');
         $alsoCounted->setReleasedAt(new \DateTimeImmutable('2024-03-20'));
-        $softDeleted = $this->createStableVersion($package, '1.1.0');
+        $softDeleted = self::createVersion($package, '1.1.0');
         $softDeleted->setReleasedAt(new \DateTimeImmutable('2024-04-05'));
         $softDeleted->setSoftDeletedAt(new \DateTimeImmutable());
-        $preStats = $this->createStableVersion($package, '0.9.0');
+        $preStats = self::createVersion($package, '0.9.0');
         $preStats->setReleasedAt(new \DateTimeImmutable('2005-01-01'));
-        $dev = $this->createStableVersion($package, 'dev-main');
-        $dev->setDevelopment(true);
-        $dev->setReleasedAt(new \DateTimeImmutable('2024-05-01'));
+        $dev = self::createVersion($package, 'dev-main', releasedAt: new \DateTimeImmutable('2024-05-01'));
 
         $this->store($package, $counted, $alsoCounted, $softDeleted, $preStats, $dev);
 
@@ -1903,7 +1892,7 @@ class PackageControllerTest extends IntegrationTestCase
 
         $other = self::createPackage('other/pkg', 'https://example.org/other');
         $other->setCrawledAt(new \DateTimeImmutable());
-        $otherVersion = $this->createStableVersion($other, '9.0.0');
+        $otherVersion = self::createVersion($other, '9.0.0');
         $this->store($other, $otherVersion);
         $this->store($this->createDownload($other, $otherVersion->getId(), Download::TYPE_VERSION, ['20260101' => 500]));
 
@@ -1985,7 +1974,7 @@ class PackageControllerTest extends IntegrationTestCase
     public function testMajorVersionStatsValuesAreAlwaysAJsonObject(): void
     {
         $package = $this->createPackageWithDownloads();
-        $zero = $this->createStableVersion($package, '0.9.0');
+        $zero = self::createVersion($package, '0.9.0');
         $this->store($zero);
         $this->store($this->createDownload($package, $zero->getId(), Download::TYPE_VERSION, ['20260101' => 4]));
 
@@ -2022,9 +2011,8 @@ class PackageControllerTest extends IntegrationTestCase
 
         $versions = [];
         foreach (['1.0.0', '1.1.0', '1.2.0', '2.0.0', '3.0.0', '1.9.x-dev'] as $version) {
-            $versions[$version] = $this->createStableVersion($package, $version);
+            $versions[$version] = self::createVersion($package, $version);
         }
-        $versions['1.9.x-dev']->setDevelopment(true);
 
         $this->store($package, ...array_values($versions));
 
@@ -2098,23 +2086,6 @@ class PackageControllerTest extends IntegrationTestCase
         }
 
         return $job;
-    }
-
-    private function createStableVersion(Package $package, string $version): Version
-    {
-        $v = new Version();
-        $v->setName($package->getName());
-        $v->setVersion($version);
-        $v->setNormalizedVersion(new VersionParser()->normalize($version));
-        $v->setLicense(['MIT']);
-        $v->setAutoload([]);
-        $v->setDevelopment(false);
-        $v->setPackage($package);
-        $package->getVersions()->add($v);
-        $v->setReleasedAt(new \DateTimeImmutable());
-        $v->setUpdatedAt(new \DateTimeImmutable());
-
-        return $v;
     }
 
     /**

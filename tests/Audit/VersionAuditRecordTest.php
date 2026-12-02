@@ -71,16 +71,12 @@ class VersionAuditRecordTest extends KernelTestCase
 
         $package = self::createPackage('composer/composer', 'https://github.com/composer/composer');
 
-        $version = new Version();
-        $version->setPackage($package);
-        $version->setName($package->getName());
-        $version->setVersion('1.0.0');
-        $version->setNormalizedVersion('1.0.0.0');
-        $version->setDevelopment(false);
-        $version->setLicense([]);
-        $version->setAutoload([]);
-        $version->setDist(['reference' => 'dist-ref', 'type' => 'zip', 'url' => 'https://example.org/dist.zip']);
-        $version->setSource(['reference' => 'source-ref', 'type' => 'git', 'url' => 'https://example.org/dist.git']);
+        $version = self::createVersion(
+            $package,
+            '1.0.0',
+            source: ['reference' => 'source-ref', 'type' => 'git', 'url' => 'https://example.org/dist.git'],
+            dist: ['reference' => 'dist-ref', 'type' => 'zip', 'url' => 'https://example.org/dist.zip'],
+        );
 
         $link = new RequireLink();
         $link->setVersion($version);

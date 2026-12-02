@@ -18,7 +18,6 @@ use App\Entity\PackageFreezeReason;
 use App\Entity\PackageRepository;
 use App\Entity\ProvideLink;
 use App\Entity\Suggester;
-use App\Entity\Version;
 use App\Tests\IntegrationTestCase;
 use Doctrine\Persistence\ManagerRegistry;
 use Predis\Client;
@@ -580,15 +579,7 @@ class PackageRepositoryTest extends IntegrationTestCase
     {
         $package = self::createPackage($name, 'https://github.com/'.$name);
 
-        $version = new Version();
-        $version->setPackage($package);
-        $version->setName($name);
-        $version->setVersion('dev-main');
-        $version->setNormalizedVersion('dev-main');
-        $version->setDevelopment($development);
-        $version->setLicense([]);
-        $version->setAutoload([]);
-        $package->getVersions()->add($version);
+        $version = self::createVersion($package, 'dev-main', development: $development);
 
         $link = new ProvideLink();
         $link->setVersion($version);
