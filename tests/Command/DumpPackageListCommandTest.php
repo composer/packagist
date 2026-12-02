@@ -16,7 +16,6 @@ use App\Command\DumpPackageListCommand;
 use App\Entity\PackageFreezeReason;
 use App\Entity\PackageRepository;
 use App\Entity\ProvideLink;
-use App\Entity\Version;
 use App\Model\ProviderManager;
 use App\Package\PackageListCache;
 use App\Service\Locker;

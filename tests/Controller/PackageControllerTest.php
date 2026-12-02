@@ -1798,9 +1798,7 @@ class PackageControllerTest extends IntegrationTestCase
         $softDeleted->setSoftDeletedAt(new \DateTimeImmutable());
         $preStats = self::createVersion($package, '0.9.0');
         $preStats->setReleasedAt(new \DateTimeImmutable('2005-01-01'));
-        $dev = self::createVersion($package, 'dev-main');
-        $dev->setDevelopment(true);
-        $dev->setReleasedAt(new \DateTimeImmutable('2024-05-01'));
+        $dev = self::createVersion($package, 'dev-main', releasedAt: new \DateTimeImmutable('2024-05-01'));
 
         $this->store($package, $counted, $alsoCounted, $softDeleted, $preStats, $dev);
 
@@ -2015,7 +2013,6 @@ class PackageControllerTest extends IntegrationTestCase
         foreach (['1.0.0', '1.1.0', '1.2.0', '2.0.0', '3.0.0', '1.9.x-dev'] as $version) {
             $versions[$version] = self::createVersion($package, $version);
         }
-        $versions['1.9.x-dev']->setDevelopment(true);
 
         $this->store($package, ...array_values($versions));
 

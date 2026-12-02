@@ -14,7 +14,6 @@ namespace App\Tests\Command;
 
 use App\Command\ProjectTransparencyLogCommand;
 use App\Entity\AuditRecord;
-use App\Entity\Version;
 use App\Tests\IntegrationTestCase;
 use Doctrine\DBAL\Connection;
 use Symfony\Component\Console\Tester\CommandTester;

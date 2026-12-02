@@ -246,7 +246,8 @@ class VersionRepositoryTest extends IntegrationTestCase
         $em = self::getEM();
         $package = self::createPackage('vendor/listpkg', 'https://github.com/vendor/listpkg');
 
-        $stable = self::createVersion($package, '1.0.0');
+        // no release date, to cover the NULL releasedAt mapping
+        $stable = self::createVersion($package, '1.0.0', releasedAt: null);
 
         $dev = self::createVersion($package, 'dev-main', defaultBranch: true);
         $dev->setExtra(['branch-alias' => ['dev-main' => '2.x-dev']]);

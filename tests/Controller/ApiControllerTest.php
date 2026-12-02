@@ -305,8 +305,7 @@ class ApiControllerTest extends IntegrationTestCase
     {
         $user = self::createUser();
         $package = self::createPackage('test/'.bin2hex(random_bytes(10)), 'https://github.com/acme/widget', maintainers: [$user]);
-        $devVersion = self::createVersion($package, 'dev-main');
-        $devVersion->setIsDefaultBranch(true);
+        $devVersion = self::createVersion($package, 'dev-main', defaultBranch: true);
         $this->store($user, $package, $devVersion);
         $versionId = $devVersion->getId();
 
