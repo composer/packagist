@@ -1189,7 +1189,7 @@ class ApiControllerTest extends IntegrationTestCase
     public function testDeletePackageVersionSoftDeletesStableVersions(): void
     {
         $user = self::createUser();
-        $package = self::createPackage('test/pkg', 'https://github.com/composer/composer', maintainers: [$user]);
+        $package = self::createPackage('test/pkg', 'https://github.com/test/pkg', maintainers: [$user]);
         $version = $this->createVersion($package, '1.0.0');
         $this->store($user, $package, $version);
 
@@ -1211,7 +1211,7 @@ class ApiControllerTest extends IntegrationTestCase
     public function testDeletePackageVersionRemovesDevVersions(): void
     {
         $user = self::createUser();
-        $package = self::createPackage('test/pkg', 'https://github.com/composer/composer', maintainers: [$user]);
+        $package = self::createPackage('test/pkg', 'https://github.com/test/pkg', maintainers: [$user]);
         $version = $this->createVersion($package, 'dev-feature/foo');
         $this->store($user, $package, $version);
         $versionId = $version->getId();
@@ -1227,7 +1227,7 @@ class ApiControllerTest extends IntegrationTestCase
     {
         $user = self::createUser();
         $other = self::createUser('other', 'other@example.org', apiToken: 'other-token', safeApiToken: 'other-safe-token', githubId: '54321');
-        $package = self::createPackage('test/pkg', 'https://github.com/composer/composer', maintainers: [$user]);
+        $package = self::createPackage('test/pkg', 'https://github.com/test/pkg', maintainers: [$user]);
         $version = $this->createVersion($package, '1.0.0');
         $this->store($user, $other, $package, $version);
 
