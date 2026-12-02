@@ -16,7 +16,6 @@ use App\Command\IndexPackagesCommand;
 use App\Entity\Package;
 use App\Entity\ProvideLink;
 use App\Entity\Tag;
-use App\Entity\Version;
 use App\Model\DownloadManager;
 use App\Model\FavoriteManager;
 use App\Search\PackageIndex;
@@ -109,15 +108,7 @@ class IndexPackagesCommandTest extends IntegrationTestCase
     {
         $package = self::createPackage($name, 'https://github.com/'.$name);
 
-        $version = new Version();
-        $version->setPackage($package);
-        $version->setName($name);
-        $version->setVersion('dev-main');
-        $version->setNormalizedVersion('dev-main');
-        $version->setDevelopment($development);
-        $version->setLicense([]);
-        $version->setAutoload([]);
-        $package->getVersions()->add($version);
+        $version = self::createVersion($package, 'dev-main', development: $development);
 
         $stored = [$package, $version];
         foreach ($tags as $tag) {

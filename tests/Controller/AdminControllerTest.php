@@ -29,22 +29,12 @@ class AdminControllerTest extends IntegrationTestCase
         $autoPkg = self::createPackage('vendor/autopkg', 'https://example.org/autopkg');
         $this->store($admin, $adminPkg, $maintPkg, $autoPkg);
 
-        $version = static function (Package $package): Version {
-            $v = new Version();
-            $v->setPackage($package);
-            $v->setName($package->getName());
-            $v->setVersion('1.0.0');
-            $v->setNormalizedVersion('1.0.0.0');
-
-            return $v;
-        };
-
         $repo = self::getEM()->getRepository(AuditRecord::class);
         // Admin takedown — should appear.
-        $repo->insert(AuditRecord::versionSoftDeleted($version($adminPkg), VersionDeletionReason::Hidden, null, null, $admin));
+        $repo->insert(AuditRecord::versionSoftDeleted(self::createVersion($adminPkg, '1.0.0'), VersionDeletionReason::Hidden, null, null, $admin));
         // Maintainer pull and the Updater's auto missing-version handling — must not appear.
-        $repo->insert(AuditRecord::versionSoftDeleted($version($maintPkg), VersionDeletionReason::DeletedByMaintainer, null, null, null));
-        $repo->insert(AuditRecord::versionRecovered($version($autoPkg), VersionDeletionReason::AutoDeletedMissing, null));
+        $repo->insert(AuditRecord::versionSoftDeleted(self::createVersion($maintPkg, '1.0.0'), VersionDeletionReason::DeletedByMaintainer, null, null, null));
+        $repo->insert(AuditRecord::versionRecovered(self::createVersion($autoPkg, '1.0.0'), VersionDeletionReason::AutoDeletedMissing, null));
 
         $this->client->loginUser($admin);
         $feed = $this->client->request('GET', '/admin/')->filter('.audit-log-table')->text();

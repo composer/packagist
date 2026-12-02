@@ -1,4 +1,4 @@
-<?php
+<?php declare(strict_types=1);
 
 namespace App\Tests\Fixtures;
 
@@ -9,8 +9,10 @@ use App\Entity\OrganizationTeam;
 use App\Entity\OrganizationTeamMember;
 use App\Entity\Package;
 use App\Entity\User;
+use App\Entity\Version;
 use App\Organization\Domain\Organization as OrganizationAggregate;
 use App\Organization\Domain\OrganizationTeamKind;
+use Composer\Package\Version\VersionParser;
 use Symfony\Component\Uid\Ulid;
 
 trait Fixtures
@@ -100,6 +102,48 @@ trait Fixtures
         }
 
         return $package;
+    }
+
+    /**
+     * Creates a Version attached to the package (not persisted). The normalized version and dev flag
+     * are derived from $version unless given.
+     *
+     * @param array<string>             $license
+     * @param array<string, mixed>      $autoload
+     * @param array<string, mixed>|null $source
+     * @param array<string, mixed>|null $dist
+     */
+    protected static function createVersion(
+        Package $package,
+        string $version,
+        ?string $normalizedVersion = null,
+        ?bool $development = null,
+        bool $defaultBranch = false,
+        array $license = [],
+        array $autoload = [],
+        ?array $source = null,
+        ?array $dist = null,
+        ?\DateTimeImmutable $releasedAt = new \DateTimeImmutable(),
+        \DateTimeImmutable $createdAt = new \DateTimeImmutable(),
+        \DateTimeImmutable $updatedAt = new \DateTimeImmutable(),
+    ): Version {
+        $v = new Version();
+        $v->setPackage($package);
+        $v->setName($package->getName());
+        $v->setVersion($version);
+        $v->setNormalizedVersion($normalizedVersion ?? new VersionParser()->normalize($version));
+        $v->setDevelopment($development ?? VersionParser::parseStability($version) === 'dev');
+        $v->setIsDefaultBranch($defaultBranch);
+        $v->setLicense($license);
+        $v->setAutoload($autoload);
+        $v->setSource($source);
+        $v->setDist($dist);
+        $v->setReleasedAt($releasedAt);
+        $v->setCreatedAt($createdAt);
+        $v->setUpdatedAt($updatedAt);
+        $package->getVersions()->add($v);
+
+        return $v;
     }
 
     /**

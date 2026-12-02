@@ -185,16 +185,8 @@ class DumpPackageListCommandTest extends IntegrationTestCase
     {
         $package = self::createPackage($packageName, 'https://example.org/'.$packageName);
 
-        $version = new Version();
-        $version->setPackage($package);
-        $version->setName($package->getName());
-        $version->setVersion('dev-main');
-        $version->setNormalizedVersion('dev-main');
         // getProvidedNames() only reads dev versions
-        $version->setDevelopment(true);
-        $version->setLicense([]);
-        $version->setAutoload([]);
-        $package->getVersions()->add($version);
+        $version = self::createVersion($package, 'dev-main');
 
         $provide = new ProvideLink();
         $provide->setVersion($version);

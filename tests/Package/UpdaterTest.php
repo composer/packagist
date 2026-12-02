@@ -12,7 +12,6 @@
 
 namespace App\Tests\Package;
 
-use App\Log\AuditLogEventType;
 use App\Audit\VersionDeletionReason;
 use App\Entity\AuditRecord;
 use App\Entity\Dependent;
@@ -21,7 +20,7 @@ use App\Entity\PackageFreezeReason;
 use App\Entity\PackageReadme;
 use App\Entity\RequireLink;
 use App\Entity\Version;
-use App\Entity\VersionRepository;
+use App\Log\AuditLogEventType;
 use App\Model\PackageManager;
 use App\Model\ProviderManager;
 use App\Model\VersionIdCache;
@@ -190,7 +189,7 @@ class UpdaterTest extends IntegrationTestCase
     {
         $package = self::createPackage('test/gh', 'https://github.com/test/gh');
         $this->store($package);
-        $version = $this->seedDevVersion($package, 'dev-main', 'dev-main', 'aaaa');
+        $version = $this->seedVersion($package, 'dev-main', 'aaaa');
         $version->setIsDefaultBranch(true);
         $this->getEM()->persist(new PackageReadme($package, 'Old readme'));
         $this->getEM()->flush();
@@ -219,7 +218,7 @@ class UpdaterTest extends IntegrationTestCase
         $package->setGitHubForks(3);
         $package->setGitHubOpenIssues(7);
         $this->store($package);
-        $version = $this->seedDevVersion($package, 'dev-main', 'dev-main', 'aaaa');
+        $version = $this->seedVersion($package, 'dev-main', 'aaaa');
         $version->setIsDefaultBranch(true);
         $this->getEM()->flush();
 
@@ -705,7 +704,7 @@ class UpdaterTest extends IntegrationTestCase
 
     public function testStableVersionWithUnchangedRefStaysSkipped(): void
     {
-        $this->seedStableVersion($this->package, '1.0.0', '1.0.0.0', 'abcdef1234567890');
+        $this->seedVersion($this->package, '1.0.0', 'abcdef1234567890');
 
         $upstream = $this->buildCompletePackage('test/pkg', '1.0.0', '1.0.0.0', 'abcdef1234567890');
         $this->repositoryMock = $this->createStub(VcsRepository::class);
@@ -724,7 +723,7 @@ class UpdaterTest extends IntegrationTestCase
 
     public function testStableVersionWithChangedRefIsBlockedAndAudited(): void
     {
-        $this->seedStableVersion($this->package, '1.0.0', '1.0.0.0', 'abcdef1234567890');
+        $this->seedVersion($this->package, '1.0.0', 'abcdef1234567890');
 
         $upstream = $this->buildCompletePackage('test/pkg', '1.0.0', '1.0.0.0', '9999999999999999');
         $this->repositoryMock = $this->createStub(VcsRepository::class);
@@ -756,7 +755,7 @@ class UpdaterTest extends IntegrationTestCase
 
     public function testStableBlockedTwiceWithSameRefDoesNotDuplicateAudit(): void
     {
-        $version = $this->seedStableVersion($this->package, '1.0.0', '1.0.0.0', 'abcdef1234567890');
+        $version = $this->seedVersion($this->package, '1.0.0', 'abcdef1234567890');
         $version->setLastBlockedReference('9999999999999999');
         self::getEM()->persist($version);
         self::getEM()->flush();
@@ -777,7 +776,7 @@ class UpdaterTest extends IntegrationTestCase
 
     public function testStableRevertClearsLastBlockedReference(): void
     {
-        $version = $this->seedStableVersion($this->package, '1.0.0', '1.0.0.0', 'abcdef1234567890');
+        $version = $this->seedVersion($this->package, '1.0.0', 'abcdef1234567890');
         $version->setLastBlockedReference('9999999999999999');
         self::getEM()->persist($version);
         self::getEM()->flush();
@@ -804,7 +803,7 @@ class UpdaterTest extends IntegrationTestCase
 
     public function testIntentionallySoftDeletedStableIsNotRecreated(): void
     {
-        $version = $this->seedStableVersion($this->package, '1.0.0', '1.0.0.0', 'abcdef1234567890');
+        $version = $this->seedVersion($this->package, '1.0.0', 'abcdef1234567890');
         $version->setSoftDeletedAt(new \DateTimeImmutable('-2 hours'));
         $version->setDeletionReason(VersionDeletionReason::DeletedByMaintainer);
         self::getEM()->persist($version);
@@ -843,7 +842,7 @@ class UpdaterTest extends IntegrationTestCase
 
     public function testAutoSoftDeletedDevVersionIsRecoveredWhenBranchReappearsWithNewRef(): void
     {
-        $existing = $this->seedDevVersion($this->package, 'dev-main', 'dev-main', 'oldref1234567890');
+        $existing = $this->seedVersion($this->package, 'dev-main', 'oldref1234567890');
         $existing->setSoftDeletedAt(new \DateTimeImmutable('-2 hours'));
         $existing->setDeletionReason(VersionDeletionReason::AutoDeletedMissing);
         self::getEM()->persist($existing);
@@ -868,7 +867,7 @@ class UpdaterTest extends IntegrationTestCase
     public function testDefaultBranchMissingUpstreamLosesItsFlagAndRegainsItWhenBack(): void
     {
         $em = self::getEM();
-        $master = $this->seedDevVersion($this->package, 'dev-master', 'dev-master', 'aaaa');
+        $master = $this->seedVersion($this->package, 'dev-master', 'aaaa');
         $master->setIsDefaultBranch(true);
         $em->flush();
         $masterId = $master->getId();
@@ -916,11 +915,11 @@ class UpdaterTest extends IntegrationTestCase
         // Seed three rows: an active stable, a maintainer-soft-deleted stable, and a dev branch.
         // DELETE_BEFORE must wipe only the dev row, leave both stable rows untouched, and the
         // post-loop prune must not crash on the survivors after $em->refresh($package).
-        $this->seedStableVersion($this->package, '1.0.0', '1.0.0.0', 'abcdef1234567890');
-        $softDeleted = $this->seedStableVersion($this->package, '1.1.0', '1.1.0.0', '1234567890abcdef');
+        $this->seedVersion($this->package, '1.0.0', 'abcdef1234567890');
+        $softDeleted = $this->seedVersion($this->package, '1.1.0', '1234567890abcdef');
         $softDeleted->setSoftDeletedAt(new \DateTimeImmutable('-2 hours'));
         $softDeleted->setDeletionReason(VersionDeletionReason::DeletedByMaintainer);
-        $this->seedDevVersion($this->package, 'dev-main', 'dev-main', 'devref1234567890');
+        $this->seedVersion($this->package, 'dev-main', 'devref1234567890');
         self::getEM()->persist($softDeleted);
         self::getEM()->flush();
 
@@ -965,7 +964,7 @@ class UpdaterTest extends IntegrationTestCase
         // Previously $versionId defaulted to false on the skip path, so the first such version
         // pinned $dependentSuggesterSource to false and updateDependentSuggesters() never ran.
         $em = self::getEM();
-        $version = $this->seedStableVersion($this->package, '1.0.0', '1.0.0.0', 'abcdef1234567890');
+        $version = $this->seedVersion($this->package, '1.0.0', 'abcdef1234567890');
         $link = new RequireLink();
         $link->setVersion($version);
         $link->setPackageName('composer/semver');
@@ -992,7 +991,7 @@ class UpdaterTest extends IntegrationTestCase
         $ref = str_repeat('a', 40);
         $shasum = str_repeat('b', 64);
 
-        $version = $this->seedStableVersion($this->package, '1.0.0', '1.0.0.0', $ref);
+        $version = $this->seedVersion($this->package, '1.0.0', $ref);
         $version->setSource(['type' => 'git', 'url' => 'https://old.example.com/test/pkg.git', 'reference' => $ref]);
         $version->setDist(['type' => 'zip', 'url' => 'https://old.example.com/dist/'.$ref, 'reference' => $ref, 'shasum' => $shasum]);
         $em->persist($version);
@@ -1043,7 +1042,7 @@ class UpdaterTest extends IntegrationTestCase
         $ref = str_repeat('a', 40);
         $shasum = str_repeat('b', 64);
 
-        $version = $this->seedStableVersion($this->package, '1.0.0', '1.0.0.0', $ref);
+        $version = $this->seedVersion($this->package, '1.0.0', $ref);
         $version->setSource(['type' => 'git', 'url' => 'https://old.example.com/test/pkg.git', 'reference' => $ref]);
         $version->setDist(['type' => 'zip', 'url' => 'https://old.example.com/dist/'.$ref, 'reference' => $ref, 'shasum' => $shasum]);
         $em->persist($version);
@@ -1079,7 +1078,7 @@ class UpdaterTest extends IntegrationTestCase
 
     public function testAutoSoftDeletedDevVersionIsRecoveredWhenBranchReappearsWithUnchangedRef(): void
     {
-        $existing = $this->seedDevVersion($this->package, 'dev-main', 'dev-main', 'sameref1234567890');
+        $existing = $this->seedVersion($this->package, 'dev-main', 'sameref1234567890');
         $existing->setSoftDeletedAt(new \DateTimeImmutable('-2 hours'));
         $existing->setDeletionReason(VersionDeletionReason::AutoDeletedMissing);
         self::getEM()->persist($existing);
@@ -1106,8 +1105,8 @@ class UpdaterTest extends IntegrationTestCase
         $em = self::getEM();
         // Two active stable versions. Upstream will drop 1.0.0 but keep 1.1.0 around so the version
         // list is never empty (and the recover SQL always has a non-empty id set to work with).
-        $gone = $this->seedStableVersion($this->package, '1.0.0', '1.0.0.0', 'abcdef1234567890');
-        $kept = $this->seedStableVersion($this->package, '1.1.0', '1.1.0.0', 'fedcba0987654321');
+        $gone = $this->seedVersion($this->package, '1.0.0', 'abcdef1234567890');
+        $kept = $this->seedVersion($this->package, '1.1.0', 'fedcba0987654321');
         $goneId = $gone->getId();
         $keptId = $kept->getId();
 
@@ -1230,7 +1229,7 @@ class UpdaterTest extends IntegrationTestCase
     public function testDoesNotMarkForDumpOnUnchangedStableRecrawl(): void
     {
         // an existing stable version already present with a reference matching the upstream below
-        $this->seedStableVersion($this->package, '1.0.0', '1.0.0.0', 'abcdef1234567890');
+        $this->seedVersion($this->package, '1.0.0', 'abcdef1234567890');
         $this->markPackageAsDumped();
 
         $this->repositoryMock = $this->createStub(VcsRepository::class);
@@ -1250,7 +1249,7 @@ class UpdaterTest extends IntegrationTestCase
     {
         // The manual update button schedules with force_dump, which must republish the files even
         // though nothing changed — that is what busts the CDN cache and can unstick replication.
-        $this->seedStableVersion($this->package, '1.0.0', '1.0.0.0', 'abcdef1234567890');
+        $this->seedVersion($this->package, '1.0.0', 'abcdef1234567890');
         $this->markPackageAsDumped();
 
         $this->repositoryMock = $this->createStub(VcsRepository::class);
@@ -1270,7 +1269,7 @@ class UpdaterTest extends IntegrationTestCase
     {
         // The stable path short-circuits at the immutability gate, so it never reaches the dev flow —
         // cover a dev branch whose reference has not moved separately.
-        $this->seedDevVersion($this->package, 'dev-main', 'dev-main', 'devref1234567890');
+        $this->seedVersion($this->package, 'dev-main', 'devref1234567890');
         $this->markPackageAsDumped();
 
         $this->repositoryMock = $this->createStub(VcsRepository::class);
@@ -1290,8 +1289,8 @@ class UpdaterTest extends IntegrationTestCase
     {
         // 1.1.0 stays put at an unchanged ref so it contributes no marking of its own; only 1.0.0
         // vanishing (and so being auto-soft-deleted out of the dump) should mark the package.
-        $this->seedStableVersion($this->package, '1.0.0', '1.0.0.0', 'abcdef1234567890');
-        $this->seedStableVersion($this->package, '1.1.0', '1.1.0.0', 'fedcba0987654321');
+        $this->seedVersion($this->package, '1.0.0', 'abcdef1234567890');
+        $this->seedVersion($this->package, '1.1.0', 'fedcba0987654321');
         $this->markPackageAsDumped();
 
         $this->repositoryMock = $this->createStub(VcsRepository::class);
@@ -1308,7 +1307,7 @@ class UpdaterTest extends IntegrationTestCase
 
     public function testMarksForDumpWhenAnAutoSoftDeletedVersionReappears(): void
     {
-        $existing = $this->seedDevVersion($this->package, 'dev-main', 'dev-main', 'sameref1234567890');
+        $existing = $this->seedVersion($this->package, 'dev-main', 'sameref1234567890');
         $existing->setSoftDeletedAt(new \DateTimeImmutable('-2 hours'));
         $existing->setDeletionReason(VersionDeletionReason::AutoDeletedMissing);
         self::getEM()->persist($existing);
@@ -1331,7 +1330,7 @@ class UpdaterTest extends IntegrationTestCase
     public function testAbandonedReplacementMismatchConvergesInsteadOfRebuildingEveryCrawl(): void
     {
         $em = self::getEM();
-        $existing = $this->seedDevVersion($this->package, 'dev-main', 'dev-main', 'devref1234567890');
+        $existing = $this->seedVersion($this->package, 'dev-main', 'devref1234567890');
         $existing->setIsDefaultBranch(true);
         $em->persist($existing);
         $versionId = $existing->getId();
@@ -1383,10 +1382,10 @@ class UpdaterTest extends IntegrationTestCase
     public function testAbandonmentDeclaredOnANonDefaultBranchDoesNotRebuildItOnEveryCrawl(): void
     {
         $em = self::getEM();
-        $default = $this->seedDevVersion($this->package, 'dev-main', 'dev-main', 'devref1234567890');
+        $default = $this->seedVersion($this->package, 'dev-main', 'devref1234567890');
         $default->setIsDefaultBranch(true);
         $em->persist($default);
-        $legacy = $this->seedDevVersion($this->package, 'dev-legacy', 'dev-legacy', 'legacyref12345678');
+        $legacy = $this->seedVersion($this->package, 'dev-legacy', 'legacyref12345678');
         $legacyId = $legacy->getId();
         // a distinctly old timestamp, so a rebuild during the crawl cannot hide in the same second
         $legacyUpdatedAt = new \DateTimeImmutable('2026-01-01 00:00:00');
@@ -1423,7 +1422,7 @@ class UpdaterTest extends IntegrationTestCase
     public function testAReplacementThatNeedsSanitizingStillConverges(): void
     {
         $em = self::getEM();
-        $existing = $this->seedDevVersion($this->package, 'dev-main', 'dev-main', 'devref1234567890');
+        $existing = $this->seedVersion($this->package, 'dev-main', 'devref1234567890');
         $existing->setIsDefaultBranch(true);
         $em->persist($existing);
         $versionId = $existing->getId();
@@ -1471,7 +1470,7 @@ class UpdaterTest extends IntegrationTestCase
     public function testAnOverlongReplacementIsCappedAndStillConverges(): void
     {
         $em = self::getEM();
-        $existing = $this->seedDevVersion($this->package, 'dev-main', 'dev-main', 'devref1234567890');
+        $existing = $this->seedVersion($this->package, 'dev-main', 'devref1234567890');
         $existing->setIsDefaultBranch(true);
         $em->persist($existing);
         $versionId = $existing->getId();
@@ -1536,32 +1535,13 @@ class UpdaterTest extends IntegrationTestCase
         return $driver;
     }
 
-    private function seedStableVersion(Package $package, string $prettyVersion, string $normalizedVersion, ?string $sourceRef): Version
+    private function seedVersion(Package $package, string $prettyVersion, string $sourceRef): Version
     {
-        return $this->seedVersion($package, $prettyVersion, $normalizedVersion, $sourceRef, false);
-    }
-
-    private function seedDevVersion(Package $package, string $prettyVersion, string $normalizedVersion, ?string $sourceRef): Version
-    {
-        return $this->seedVersion($package, $prettyVersion, $normalizedVersion, $sourceRef, true);
-    }
-
-    private function seedVersion(Package $package, string $prettyVersion, string $normalizedVersion, ?string $sourceRef, bool $isDev): Version
-    {
-        $em = self::getEM();
-        $v = new Version();
-        $v->setPackage($package);
-        $v->setName($package->getName());
-        $v->setVersion($prettyVersion);
-        $v->setNormalizedVersion($normalizedVersion);
-        $v->setDevelopment($isDev);
-        $v->setLicense([]);
-        $v->setAutoload([]);
-        if ($sourceRef !== null) {
-            $v->setSource(['type' => 'git', 'url' => 'https://example.com/test/pkg', 'reference' => $sourceRef]);
-        }
-        $em->persist($v);
-        $em->flush();
+        $v = self::createVersion($package, $prettyVersion, source: ['type' => 'git', 'url' => 'https://example.com/test/pkg', 'reference' => $sourceRef]);
+        // the Updater detaches the versions it flushes, which only works while the package's collection is
+        // unloaded as in a real crawl; a detached version left in it fails the final flush
+        $package->getVersions()->removeElement($v);
+        $this->store($v);
 
         return $v;
     }

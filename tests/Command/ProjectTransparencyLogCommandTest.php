@@ -123,18 +123,14 @@ class ProjectTransparencyLogCommandTest extends IntegrationTestCase
 
         $package = self::createPackage('acme/versioned', 'https://github.com/acme/versioned');
 
-        $version = new Version();
-        $version->setPackage($package);
-        $version->setName($package->getName());
-        $version->setVersion('1.2.3');
-        $version->setNormalizedVersion('1.2.3.0');
-        $version->setDevelopment(false);
-        $version->setLicense([]);
-        $version->setAutoload([]);
+        $version = self::createVersion(
+            $package,
+            '1.2.3',
+            source: ['type' => 'git', 'url' => 'https://github.com/acme/versioned.git', 'reference' => 'source-ref'],
+            dist: ['type' => 'zip', 'url' => 'https://example.org/dist.zip', 'reference' => 'dist-ref', 'shasum' => 'dist-shasum'],
+        );
         $version->setDescription('a versioned widget');
         $version->setAuthors([['name' => 'Jane Doe', 'email' => 'jane@example.org']]);
-        $version->setSource(['type' => 'git', 'url' => 'https://github.com/acme/versioned.git', 'reference' => 'source-ref']);
-        $version->setDist(['type' => 'zip', 'url' => 'https://example.org/dist.zip', 'reference' => 'dist-ref', 'shasum' => 'dist-shasum']);
 
         $em->persist($package);
         $em->persist($version);
