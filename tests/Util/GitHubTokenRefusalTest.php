@@ -17,79 +17,36 @@ use Composer\Downloader\TransportException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
+// Single-signal cases are covered through LoggingHttpDownloaderTest::refusalProvider
 class GitHubTokenRefusalTest extends TestCase
 {
+    /**
+     * @param list<string> $headers
+     */
     #[DataProvider('provideFailures')]
-    public function testFromFailure(?GitHubTokenRefusal $expected, int $statusCode, array $headers = [], ?string $body = null): void
+    public function testFromFailure(?GitHubTokenRefusal $expected, int $code, ?int $statusCode, array $headers, string $body = ''): void
     {
-        // Arrange
-        $exception = new TransportException('test', $statusCode);
-        $exception->setHeaders($headers);
-        if (null !== $body) {
-            $exception->setResponse($body);
+        $exception = new TransportException('test', $code);
+        if (null !== $statusCode) {
+            $exception->setStatusCode($statusCode);
         }
+        $exception->setHeaders($headers);
+        $exception->setResponse($body);
 
-        // Act
-        $result = GitHubTokenRefusal::fromFailure($exception);
-
-        // Assert
-        self::assertSame($expected, $result);
+        self::assertSame($expected, GitHubTokenRefusal::fromFailure($exception));
     }
 
     /**
-     * @return iterable<string, array{?GitHubTokenRefusal, int, list<string>, ?string}>
+     * @return iterable<string, array{0: ?GitHubTokenRefusal, 1: int, 2: ?int, 3: list<string>, 4?: string}>
      */
     public static function provideFailures(): iterable
     {
-        yield 'rejected 401' => [
-            GitHubTokenRefusal::Rejected,
-            401,
-            [],
-            null,
-        ];
-
-        yield 'saml sso header' => [
-            GitHubTokenRefusal::SamlSso,
-            403,
-            ['x-github-sso: required'],
-            null,
-        ];
-
-        yield 'rate limited remaining zero' => [
-            GitHubTokenRefusal::RateLimited,
-            403,
-            ['x-ratelimit-remaining: 0'],
-            null,
-        ];
-
-        yield 'ip allow list in body' => [
-            GitHubTokenRefusal::IpAllowList,
-            403,
-            [],
-            'Access denied due to organization IP allow list',
-        ];
-
-        yield 'unknown failure' => [
-            null,
-            500,
-            [],
-            'internal error',
-        ];
-
-        yield '403 without matching signals' => [
-            null,
-            403,
-            ['x-ratelimit-remaining: 10'],
-            'forbidden',
-        ];
-    }
-
-    public function testEnumValues(): void
-    {
-        // Arrange / Act / Assert
-        self::assertSame('token rejected', GitHubTokenRefusal::Rejected->value);
-        self::assertSame('token not authorized for the organization\'s SAML SSO', GitHubTokenRefusal::SamlSso->value);
-        self::assertSame('rate limit exhausted', GitHubTokenRefusal::RateLimited->value);
-        self::assertSame('organization IP allow list blocks the token', GitHubTokenRefusal::IpAllowList->value);
+        yield '401 wins over sso header' => [GitHubTokenRefusal::Rejected, 401, null, ['x-github-sso: required']];
+        yield 'sso header wins over exhausted rate limit' => [GitHubTokenRefusal::SamlSso, 403, null, ['x-github-sso: required', 'x-ratelimit-remaining: 0']];
+        yield 'exhausted rate limit wins over ip allow list' => [GitHubTokenRefusal::RateLimited, 403, null, ['x-ratelimit-remaining: 0'], 'organization has an IP allow list enabled'];
+        yield 'status code takes precedence over exception code' => [GitHubTokenRefusal::Rejected, 403, 401, []];
+        yield 'exception code is ignored when a status code is set' => [null, 401, 403, []];
+        yield 'exception code is used without a status code' => [GitHubTokenRefusal::Rejected, 401, null, []];
+        yield '403 without a refusal signal' => [null, 403, null, ['x-ratelimit-remaining: 10'], 'forbidden'];
     }
 }

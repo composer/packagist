@@ -18,43 +18,19 @@ use PHPUnit\Framework\TestCase;
 
 class IpAddressTest extends TestCase
 {
-    public function testStringToBinaryWithNull(): void
+    public function testNullPassesThrough(): void
     {
-        // Arrange
-        $value = null;
-
-        // Act
-        $result = IpAddress::stringToBinary($value);
-
-        // Assert
-        self::assertNull($result);
-    }
-
-    public function testBinaryToStringWithNull(): void
-    {
-        // Arrange
-        $value = null;
-
-        // Act
-        $result = IpAddress::binaryToString($value);
-
-        // Assert
-        self::assertNull($result);
+        self::assertNull(IpAddress::stringToBinary(null));
+        self::assertNull(IpAddress::binaryToString(null));
     }
 
     #[DataProvider('provideValidIps')]
     public function testRoundTrip(string $ip): void
     {
-        // Arrange
-        // (ip provided)
-
-        // Act
         $binary = IpAddress::stringToBinary($ip);
-        $restored = IpAddress::binaryToString($binary);
 
-        // Assert
         self::assertNotNull($binary);
-        self::assertSame($ip, $restored);
+        self::assertSame($ip, IpAddress::binaryToString($binary));
     }
 
     /**
@@ -71,25 +47,17 @@ class IpAddressTest extends TestCase
 
     public function testStringToBinaryThrowsOnInvalid(): void
     {
-        // Arrange
-        $invalid = 'not-an-ip';
-
-        // Act & Assert
         $this->expectException(\InvalidArgumentException::class);
-        $this->expectExceptionMessage('Invalid IP address: not-an-ip');
+        $this->expectExceptionMessageIsOrContains('Invalid IP address: not-an-ip');
 
-        IpAddress::stringToBinary($invalid);
+        IpAddress::stringToBinary('not-an-ip');
     }
 
     public function testBinaryToStringThrowsOnInvalid(): void
     {
-        // Arrange
-        $invalidBinary = 'not-binary-ip';
-
-        // Act & Assert
         $this->expectException(\InvalidArgumentException::class);
-        $this->expectExceptionMessage('Invalid binary IP address stored in database');
+        $this->expectExceptionMessageIsOrContains('Invalid binary IP address stored in database');
 
-        IpAddress::binaryToString($invalidBinary);
+        IpAddress::binaryToString('not-binary-ip');
     }
 }
