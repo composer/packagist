@@ -2107,44 +2107,7 @@ class PackageController extends Controller
         $data['securityAdvisories'] = $securityAdvisories;
         $data['count'] = \count($securityAdvisories);
 
-        $package = null !== $this->getUser() ? $this->getEM()->getRepository(Package::class)->findOneBy(['name' => $name]) : null;
-        if (null !== $package && $package->isGitHub()) {
-            $data['package'] = $package;
-            $data['canCheckAdvisories'] = $this->isGranted(PackageActions::Update->value, $package) || !$package->wereAdvisoriesCheckedInTheLastHour();
-        }
-
         return $this->render('package/security_advisories.html.twig', $data);
-    }
-
-    #[IsGranted('ROLE_USER')]
-    #[Route(path: '/packages/{name}/advisories/check', name: 'check_package_advisories', requirements: ['name' => Package::PACKAGE_NAME_REGEX], methods: ['POST'])]
-    public function checkSecurityAdvisoriesAction(Request $req, string $name): Response
-    {
-        if (!$this->isCsrfTokenValid('check_advisories', $req->request->getString('token'))) {
-            throw new BadRequestHttpException('Invalid CSRF token');
-        }
-
-        $package = $this->getPackageByName($req, $name);
-        if ($package instanceof Response) {
-            return $package;
-        }
-
-        if ($package->isFrozen() && $package->getFreezeReason()?->suppressesPackage()) {
-            throw new NotFoundHttpException('This package has been frozen');
-        }
-
-        if (!$package->isGitHub()) {
-            $this->addFlash('error', 'Advisories can only be fetched for packages hosted on GitHub.');
-        } elseif (!$this->isGranted(PackageActions::Update->value, $package) && $package->wereAdvisoriesCheckedInTheLastHour()) {
-            $this->addFlash('error', 'The advisories of this package were already checked in the last hour.');
-        } else {
-            $package->markAdvisoriesChecked();
-            $this->getEM()->flush();
-            $this->scheduler->scheduleRepositorySecurityAdvisories($package);
-            $this->addFlash('success', 'The advisories published in the GitHub repository will be fetched shortly.');
-        }
-
-        return $this->redirectToRoute('view_package_advisories', ['name' => $package->getName()]);
     }
 
     #[Route(path: '/security-advisories/', name: 'security_advisories')]

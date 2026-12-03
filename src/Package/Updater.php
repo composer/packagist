@@ -34,6 +34,8 @@ use App\HtmlSanitizer\ReadmeLinkSanitizer;
 use App\Model\PackageManager;
 use App\Model\ProviderManager;
 use App\Model\VersionIdCache;
+use App\SecurityAdvisory\GitHubRepositorySecurityAdvisoriesSource;
+use App\Service\Scheduler;
 use App\Service\VersionCache;
 use App\Util\DoctrineTrait;
 use cebe\markdown\GithubMarkdown;
@@ -160,6 +162,7 @@ class Updater
         private EventDispatcherInterface $eventDispatcher,
         private PackageManager $packageManager,
         private LoggerInterface $logger,
+        private Scheduler $scheduler,
     ) {
         ErrorHandler::register();
     }
@@ -1143,6 +1146,8 @@ class Updater
             $package->setGitHubOpenIssues((int) $repoData['open_issues_count']);
         }
 
+        $this->checkRepositoryAdvisories($httpDownloader, $package, $owner.'/'.$repo);
+
         if (!$refreshReadme) {
             return;
         }
@@ -1161,6 +1166,43 @@ class Updater
         // The content of all readmes, regardless of file type,
         // is returned as HTML by GitHub API
         $this->updatePackageReadme($package, $this->prepareReadme($readme, 'github.com', $owner, $repo));
+    }
+
+    /**
+     * Advisories published in the repository can take days to reach the GitHub Advisory Database, so
+     * every update checks with one request whether they changed, and schedules a full fetch if so.
+     */
+    private function checkRepositoryAdvisories(HttpDownloader $httpDownloader, Package $package, string $repository): void
+    {
+        if (null === GitHubRepositorySecurityAdvisoriesSource::getRepositoryId($package->getRemoteId())) {
+            return;
+        }
+
+        try {
+            $opts = ['http' => ['header' => ['Accept: application/vnd.github+json', 'X-GitHub-Api-Version: 2022-11-28']]];
+            $advisories = $httpDownloader->get(GitHubRepositorySecurityAdvisoriesSource::getListUrl($repository, changeCheck: true), $opts)->decodeJson();
+        } catch (\Exception $e) {
+            $this->logger->info('Could not check the GitHub repository advisories', ['package' => $package->getName(), 'exception' => $e]);
+
+            return;
+        }
+        if (!\is_array($advisories) || !array_is_list($advisories)) {
+            return;
+        }
+
+        $changeKey = GitHubRepositorySecurityAdvisoriesSource::getChangeKey($advisories);
+        if ($changeKey === $package->getRepositoryAdvisoriesChangeKey()) {
+            return;
+        }
+
+        // nothing to fetch for a repository that never had an advisory
+        if ('' === $changeKey && null === $package->getRepositoryAdvisoriesChangeKey()) {
+            $package->setRepositoryAdvisoriesChangeKey('');
+
+            return;
+        }
+
+        $this->scheduler->scheduleRepositorySecurityAdvisories($package);
     }
 
     private function updateGitLabInfo(HttpDownloader $httpDownloader, IOInterface $io, Package $package, string $owner, string $repo, VcsDriverInterface $driver, bool $refreshReadme): void

@@ -140,12 +140,6 @@
                                             <input type="hidden" name="update" value="1" />
                                             <input class="dropdown-item" type="submit" value="Update" />
                                         </form></li>
-                                        {% if package.isGitHub() %}
-                                            <li><form action="{{ path('check_package_advisories', {name: package.name}) }}" method="POST">
-                                                <input type="hidden" name="token" value="{{ csrf_token('check_advisories') }}" />
-                                                <input class="dropdown-item" type="submit" value="Fetch advisories" />
-                                            </form></li>
-                                        {% endif %}
                                     {% endif %}
                                     {% if is_granted('edit', package) %}
                                         <li><form action="{{ path("edit_package", {name: package.name}) }}">

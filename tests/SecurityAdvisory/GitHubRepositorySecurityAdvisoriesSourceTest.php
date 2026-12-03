@@ -28,7 +28,7 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
     {
         $client = new MockHttpClient(function (string $method, string $url) {
             $this->assertSame('GET', $method);
-            $this->assertSame('https://api.github.com/repos/acme/monorepo/security-advisories?state=published&per_page=100', $url);
+            $this->assertSame('https://api.github.com/repos/acme/monorepo/security-advisories?sort=updated&direction=desc&per_page=100', $url);
 
             return $this->jsonResponse([
                 $this->advisory('GHSA-aaaa-aaaa-aaaa', 'CVE-2026-0001', [
@@ -39,7 +39,7 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
             ]);
         });
 
-        $collection = $this->createSource($client)->getAdvisories('acme/monorepo', 123, ['acme']);
+        $collection = $this->createSource($client)->getAdvisories('acme/monorepo', 123, ['acme'])['advisories'] ?? null;
 
         $this->assertNotNull($collection);
         $this->assertSame(['acme/forms', 'acme/actions'], $collection->getPackageNames());
@@ -70,7 +70,7 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
             ]),
         ]));
 
-        $collection = $this->createSource($client)->getAdvisories('acme/monorepo', 123, ['ACME']);
+        $collection = $this->createSource($client)->getAdvisories('acme/monorepo', 123, ['ACME'])['advisories'] ?? null;
 
         $this->assertNotNull($collection);
         $this->assertSame(['acme/forms'], $collection->getPackageNames());
@@ -83,7 +83,7 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
             $this->advisory('GHSA-aaaa-aaaa-aaaa', 'CVE-2024-36611', [['composer', 'acme/forms', '< 1.0']]),
         ]));
 
-        $collection = $this->createSource($client)->getAdvisories('acme/monorepo', 123, ['acme']);
+        $collection = $this->createSource($client)->getAdvisories('acme/monorepo', 123, ['acme'])['advisories'] ?? null;
 
         $this->assertNotNull($collection);
         $this->assertSame([], $collection->getPackageNames());
@@ -97,7 +97,7 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
             $this->jsonResponse([$this->advisory('GHSA-bbbb-bbbb-bbbb', null, [['composer', 'acme/forms', '< 2.0']])]),
         ]);
 
-        $collection = $this->createSource($client)->getAdvisories('acme/monorepo', 123, ['acme']);
+        $collection = $this->createSource($client)->getAdvisories('acme/monorepo', 123, ['acme'])['advisories'] ?? null;
 
         $this->assertNotNull($collection);
         $this->assertSame(2, $client->getRequestsCount());
@@ -132,10 +132,28 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
             $this->advisory('GHSA-bbbb-bbbb-bbbb', null, [['composer', 'acme/forms', '< 2.0']]),
         ]));
 
-        $collection = $this->createSource($client)->getAdvisories('acme/monorepo', 123, ['acme']);
+        $collection = $this->createSource($client)->getAdvisories('acme/monorepo', 123, ['acme'])['advisories'] ?? null;
 
         $this->assertNotNull($collection);
         $this->assertSame(['GHSA-bbbb-bbbb-bbbb'], array_map(static fn ($advisory) => $advisory->id, $collection->getAdvisoriesForPackageName('acme/forms')));
+    }
+
+    public function testOnlyImportsPublishedAdvisoriesAndReportsTheLatestPublicChange(): void
+    {
+        $draft = $this->advisory('GHSA-dddd-dddd-dddd', null, [['composer', 'acme/forms', '< 3.0']], 'draft', '2026-12-03T00:00:00Z');
+        $withdrawn = $this->advisory('GHSA-wwww-wwww-wwww', null, [['composer', 'acme/forms', '< 2.0']], 'withdrawn', '2026-12-02T00:00:00Z');
+        $published = $this->advisory('GHSA-pppp-pppp-pppp', null, [['composer', 'acme/forms', '< 1.0']], 'published', '2026-12-01T00:00:00Z');
+        $client = new MockHttpClient($this->jsonResponse([$draft, $withdrawn, $published]));
+
+        $result = $this->createSource($client)->getAdvisories('acme/monorepo', 123, ['acme']);
+
+        $this->assertNotNull($result);
+        $this->assertSame(['GHSA-pppp-pppp-pppp'], array_map(static fn ($advisory) => $advisory->id, $result['advisories']->getAdvisoriesForPackageName('acme/forms')));
+        // the same key the updater computes, so a withdrawal is noticed and the draft is not
+        $this->assertSame('GHSA-wwww-wwww-wwww@2026-12-02T00:00:00Z', $result['changeKey']);
+        $this->assertSame($result['changeKey'], GitHubRepositorySecurityAdvisoriesSource::getChangeKey([$draft, $withdrawn, $published]));
+        $this->assertSame('', GitHubRepositorySecurityAdvisoriesSource::getChangeKey([$draft]));
+        $this->assertSame('', GitHubRepositorySecurityAdvisoriesSource::getChangeKey([]));
     }
 
     public function testSourceNames(): void
@@ -162,7 +180,7 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
      *
      * @return array<string, mixed>
      */
-    private function advisory(string $ghsaId, ?string $cve, array $vulnerabilities): array
+    private function advisory(string $ghsaId, ?string $cve, array $vulnerabilities, string $state = 'published', string $updatedAt = '2026-11-29T10:00:00Z'): array
     {
         return [
             'ghsa_id' => $ghsaId,
@@ -170,7 +188,8 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
             'html_url' => 'https://github.com/acme/monorepo/security/advisories/'.$ghsaId,
             'summary' => 'Advisory '.$ghsaId,
             'severity' => 'high',
-            'state' => 'published',
+            'state' => $state,
+            'updated_at' => $updatedAt,
             'published_at' => '2026-11-28T21:47:45Z',
             'withdrawn_at' => null,
             'vulnerabilities' => array_map(static fn (array $vulnerability) => [
