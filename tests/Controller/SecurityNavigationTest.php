@@ -15,6 +15,7 @@ namespace App\Tests\Controller;
 use App\Entity\User;
 use App\Tests\IntegrationTestCase;
 use App\Tests\Mock\TotpAuthenticatorStub;
+use PHPUnit\Framework\Attributes\TestWith;
 
 class SecurityNavigationTest extends IntegrationTestCase
 {
@@ -66,7 +67,7 @@ class SecurityNavigationTest extends IntegrationTestCase
 
     public function testSecurityNavigationGroupsPasswordAndSecondFactorSettings(): void
     {
-        $this->user->addRole('ROLE_ADMIN');
+        $this->user->addRole('ROLE_BETA_USER');
         self::getEM()->flush();
         $this->client->loginUser($this->user);
 
@@ -164,16 +165,19 @@ class SecurityNavigationTest extends IntegrationTestCase
         self::assertSame(403, $this->client->getResponse()->getStatusCode());
     }
 
-    public function testPasskeysTabIsHiddenForNonAdminsWithoutKeys(): void
+    public function testPasskeysTabIsHiddenForNonBetaUsersWithoutKeys(): void
     {
         $this->client->request('GET', '/profile/security');
         self::assertSelectorNotExists('.security-tabs a[href="/profile/security/keys"]');
         self::assertSelectorNotExists('[aria-labelledby="passkeys-heading"]');
     }
 
-    public function testOverviewOffersPasskeySetupToAdmins(): void
+    #[TestWith(['ROLE_BETA_USER'])]
+    #[TestWith(['ROLE_BETA_MFA'])]
+    #[TestWith(['ROLE_ADMIN'])]
+    public function testOverviewOffersPasskeySetupToBetaUsers(string $role): void
     {
-        $this->user->addRole('ROLE_ADMIN');
+        $this->user->addRole($role);
         self::getEM()->flush();
         $this->client->loginUser($this->user);
 

@@ -14,7 +14,9 @@ namespace App\Tests\Controller;
 
 use App\Entity\AuditRecord;
 use App\Entity\Organization;
+use App\Entity\OrganizationInvitationRepository;
 use App\Entity\OrganizationMember;
+use App\Entity\OrganizationMemberRepository;
 use App\Entity\OrganizationRepository;
 use App\Entity\OrganizationTeam;
 use App\Entity\OrganizationTeamMember;
@@ -23,6 +25,7 @@ use App\Entity\OrganizationTeamRepository;
 use App\Entity\User;
 use App\Log\AuditLogEventType;
 use App\Organization\Domain\OrganizationTeamKind;
+use App\Organization\InvitationManager;
 use App\Organization\OrganizationManager;
 use App\Organization\OrganizationMembershipManager;
 use App\Tests\IntegrationTestCase;
@@ -81,8 +84,8 @@ class OrganizationControllerTest extends IntegrationTestCase
 
     public function testListShowsOnlyOrganizationsOwnedByUser(): void
     {
-        $owner = self::createUser(roles: ['ROLE_ADMIN_ORGS']);
-        $other = self::createUser('other', 'other@example.org', roles: ['ROLE_ADMIN_ORGS']);
+        $owner = self::createUser(roles: ['ROLE_BETA_USER']);
+        $other = self::createUser('other', 'other@example.org', roles: ['ROLE_BETA_USER']);
         $this->store($owner, $other);
 
         $this->persistOrganization('mine', 'Mine Org', owner: $owner);
@@ -95,6 +98,34 @@ class OrganizationControllerTest extends IntegrationTestCase
         $body = $crawler->filter('body')->text();
         self::assertStringContainsString('Mine Org', $body);
         self::assertStringNotContainsString('Their Org', $body);
+    }
+
+    public function testMenuEntryIsHiddenWithoutBetaRole(): void
+    {
+        $user = self::createUser();
+        $this->store($user);
+        $this->persistOrganization('mine', 'Mine Org', owner: $user);
+
+        $this->client->loginUser($user);
+        $crawler = $this->client->request('GET', '/profile/');
+        self::assertResponseIsSuccessful();
+        self::assertCount(0, $crawler->filter('a[href="/organizations"]'));
+
+        // The beta role only hides the entry point, access to organizations is based on membership
+        $crawler = $this->client->request('GET', '/organizations');
+        self::assertResponseIsSuccessful();
+        self::assertStringContainsString('Mine Org', $crawler->filter('body')->text());
+    }
+
+    public function testMenuEntryIsShownToBetaUsers(): void
+    {
+        $user = self::createUser(roles: ['ROLE_BETA_USER']);
+        $this->store($user);
+
+        $this->client->loginUser($user);
+        $crawler = $this->client->request('GET', '/profile/');
+        self::assertResponseIsSuccessful();
+        self::assertGreaterThan(0, $crawler->filter('a[href="/organizations"]')->count());
     }
 
     public function testListShowsOnlyOrganizationsOwnedByAdmin(): void
@@ -765,6 +796,31 @@ class OrganizationControllerTest extends IntegrationTestCase
 
         self::assertResponseIsSuccessful();
         self::assertCount(1, $crawler->selectButton('Leave organization'));
+    }
+
+    public function testMemberWithoutBetaRoleCanLeaveOrganization(): void
+    {
+        $owner = self::createUser('owner', 'owner@example.org');
+        $member = self::createUser('member', 'member@example.org');
+        $this->store($owner, $member);
+        static::getService(OrganizationManager::class)->create($owner, $owner, 'acme', 'ACME Corp', null);
+        $organization = $this->organizations()->findOneBySlug('acme');
+        self::assertNotNull($organization);
+
+        $invitations = static::getService(InvitationManager::class);
+        $invitations->invite($organization, $owner, 'member@example.org', [$organization->allMembersTeamId], null);
+        $pending = static::getService(OrganizationInvitationRepository::class)->findByOrg($organization->id);
+        self::assertCount(1, $pending);
+        $invitations->accept($pending[0], $member, null);
+
+        $this->client->loginUser($member);
+        $crawler = $this->client->request('GET', '/organizations/acme/members/leave');
+        $this->client->submit($crawler->selectButton('Leave organization')->form());
+
+        self::assertResponseRedirects('/organizations');
+        $this->client->followRedirect();
+        self::assertResponseIsSuccessful();
+        self::assertNull(static::getService(OrganizationMemberRepository::class)->findOneByOrgAndUser($organization->id, $member->getId()));
     }
 
     public function testLeaveForbiddenForNonMember(): void

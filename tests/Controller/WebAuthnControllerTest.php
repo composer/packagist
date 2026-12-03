@@ -83,10 +83,11 @@ class WebAuthnControllerTest extends IntegrationTestCase
 
     #[TestWith(['regular'])]
     #[TestWith(['hardware'])]
-    public function testWebAuthnEnrollmentIsDeniedWithoutAdminRole(string $kind): void
+    public function testWebAuthnEnrollmentIsDeniedWithoutBetaRole(string $kind): void
     {
         $user = $this->freshUser();
         $user->removeRole('ROLE_ADMIN');
+        $user->removeRole('ROLE_BETA_USER');
         self::getEM()->flush();
         $this->client->loginUser($user);
 
@@ -99,11 +100,12 @@ class WebAuthnControllerTest extends IntegrationTestCase
         }
     }
 
-    public function testOverviewShowsEnabledPasskeysForNonAdminsWithKeys(): void
+    public function testOverviewShowsEnabledPasskeysForNonBetaUsersWithKeys(): void
     {
         $this->register();
         $user = $this->freshUser();
         $user->removeRole('ROLE_ADMIN');
+        $user->removeRole('ROLE_BETA_USER');
         self::getEM()->flush();
         $this->client->loginUser($user);
 
@@ -700,6 +702,23 @@ class WebAuthnControllerTest extends IntegrationTestCase
         self::assertSame('My key', $audit->attributes['credentialName']);
         self::assertSame('regular', $audit->attributes['credentialType']);
         self::assertNull($audit->attributes['authenticatorDescription']);
+    }
+
+    public function testFirstKeyOfANonAdminBetaUserIssuesABackupCode(): void
+    {
+        $user = $this->freshUser();
+        $user->removeRole('ROLE_ADMIN');
+        $user->addRole('ROLE_BETA_USER');
+        self::getEM()->flush();
+        $this->client->loginUser($user);
+        $crawler = $this->client->request('GET', '/profile/security/keys');
+        self::assertResponseIsSuccessful();
+        $this->csrf = $crawler->filter('form[data-webauthn="register"] input[name="_token"]')->attr('value');
+
+        $this->register();
+
+        self::assertTrue($this->freshUser()->hasSecondFactorAuthenticationEnabled());
+        self::assertNotNull(self::getEM()->getConnection()->fetchOne('SELECT backupCode FROM fos_user WHERE id = ?', [$this->user->getId()]));
     }
 
     public function testNewlyEnrolledKeyRequiresConfirmationBeforeRenaming(): void

@@ -85,8 +85,7 @@ class OrganizationController extends Controller
     #[Route(path: '/organizations', name: 'organization_list', methods: ['GET'])]
     public function list(#[CurrentUser] User $user): Response
     {
-        // Currently organizations are admin-only groundwork: every actor here holds
-        // ROLE_ADMIN_ORGS and sees only the organizations they own.
+        // Even organization moderators only see the organizations they own here.
         return $this->render('organization/list.html.twig', [
             'organizations' => $this->organizationRepo->findByOwner($user),
         ]);
