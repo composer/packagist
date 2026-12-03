@@ -94,10 +94,13 @@ class Scheduler
      */
     public function scheduleRepositorySecurityAdvisories(Package $package): Job
     {
+        // one fetch covers every package of the repository, whichever of them scheduled it
         $pendingJobId = $this->getEM()->getConnection()->fetchOne(
-            'SELECT id FROM job WHERE packageId = :package AND status = :status AND type = :type LIMIT 1',
+            'SELECT j.id FROM job j JOIN package p ON p.id = j.packageId
+            WHERE (p.id = :package OR p.remoteId = :remoteId) AND j.status = :status AND j.type = :type LIMIT 1',
             [
                 'package' => $package->getId(),
+                'remoteId' => $package->getRemoteId(),
                 'type' => 'security:repository-advisory',
                 'status' => Job::STATUS_QUEUED,
             ]
