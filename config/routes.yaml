@@ -12,38 +12,28 @@ controllers:
 
 about:
     path: '/about'
-    controller: 'Symfony\Bundle\FrameworkBundle\Controller\TemplateController'
-    defaults:
-        template: 'about/about.html.twig'
+    template: 'about/about.html.twig'
 
 about_version_immutability:
     path: '/about/version-immutability'
-    controller: 'Symfony\Bundle\FrameworkBundle\Controller\TemplateController'
-    defaults:
-        template: 'about/version_immutability.html.twig'
+    template: 'about/version_immutability.html.twig'
 
 about_composer:
     path: '/about-composer'
-    controller: 'Symfony\Bundle\FrameworkBundle\Controller\RedirectController::urlRedirectAction'
+    redirect_to: 'https://getcomposer.org/'
     defaults:
-        path: 'https://getcomposer.org/'
         permanent: true
 
 api_doc:
     path: '/apidoc'
-    controller: 'Symfony\Bundle\FrameworkBundle\Controller\TemplateController'
-    defaults:
-        template: 'api_doc/index.html.twig'
+    template: 'api_doc/index.html.twig'
 
 mirrors:
     path: '/mirrors'
-    controller: 'Symfony\Bundle\FrameworkBundle\Controller\TemplateController'
-    defaults:
-        template: 'mirrors/index.html.twig'
+    template: 'mirrors/index.html.twig'
 
 change_password_legacy:
     path: '/profile/change-password'
-    controller: 'Symfony\Bundle\FrameworkBundle\Controller\RedirectController::redirectAction'
+    redirect_to_route: 'change_password'
     defaults:
-        route: 'change_password'
         permanent: true
