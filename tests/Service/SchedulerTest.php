@@ -95,4 +95,22 @@ class SchedulerTest extends IntegrationTestCase
             'packageId' => $this->package->getId(),
         ]);
     }
+
+    public function testOneRepositoryAdvisoryFetchIsQueuedPerRepository(): void
+    {
+        $split = self::createPackage('acme/forms', 'https://github.com/acme/monorepo', 'github.com/42');
+        $main = self::createPackage('acme/acme', 'https://github.com/acme/monorepo', 'github.com/42');
+        $other = self::createPackage('acme/other', 'https://github.com/acme/other', 'github.com/43');
+        $unknown = self::createPackage('acme/unknown', 'https://github.com/acme/unknown');
+        $this->store($split, $main, $other, $unknown);
+
+        $pending = $this->scheduler->scheduleRepositorySecurityAdvisories($split);
+        self::assertSame($pending->getId(), $this->scheduler->scheduleRepositorySecurityAdvisories($main)->getId());
+        self::assertNotSame($pending->getId(), $this->scheduler->scheduleRepositorySecurityAdvisories($other)->getId());
+
+        // without a repository id, only the package's own pending fetch counts
+        $unknownJob = $this->scheduler->scheduleRepositorySecurityAdvisories($unknown);
+        self::assertNotSame($pending->getId(), $unknownJob->getId());
+        self::assertSame($unknownJob->getId(), $this->scheduler->scheduleRepositorySecurityAdvisories($unknown)->getId());
+    }
 }
