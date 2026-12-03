@@ -108,25 +108,24 @@ class SecurityAdvisoryWorker
     private function processRepository(int $packageId): array
     {
         $package = $this->doctrine->getRepository(Package::class)->find($packageId);
-        $components = $package?->getGitHubComponents();
-        if (null === $package || null === $components) {
-            return ['status' => Job::STATUS_COMPLETED, 'message' => 'Package is gone or not hosted on GitHub, skipped', 'details' => ''];
+        if (null === $package) {
+            return ['status' => Job::STATUS_COMPLETED, 'message' => 'Package is gone, skipped', 'details' => ''];
         }
         if ($package->isFrozen()) {
             return ['status' => Job::STATUS_COMPLETED, 'message' => 'Package is frozen, skipped', 'details' => ''];
         }
         $repositoryId = GitHubRepositorySecurityAdvisoriesSource::getRepositoryId($package->getRemoteId());
         if (null === $repositoryId) {
-            return ['status' => Job::STATUS_COMPLETED, 'message' => 'The GitHub repository id of the package is not known yet, skipped', 'details' => ''];
+            return ['status' => Job::STATUS_COMPLETED, 'message' => 'Package is not hosted on GitHub or its repository id is not known yet, skipped', 'details' => ''];
         }
 
-        $repository = $components[1].'/'.$components[2];
+        $repository = 'GitHub repository '.$repositoryId.' of '.$package->getName();
         $sourceName = GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME;
         $vendors = $this->doctrine->getRepository(Package::class)->getVendorsSharingRepository($package);
 
-        $fetched = $this->repositorySource->getAdvisories($repository, $vendors);
+        $fetched = $this->repositorySource->getAdvisories($repositoryId, $vendors);
         if (null === $fetched) {
-            return ['status' => Job::STATUS_ERRORED, 'message' => 'Fetching the advisories of '.$repository.' failed, skipped'];
+            return ['status' => Job::STATUS_ERRORED, 'message' => 'Fetching the advisories of the '.$repository.' failed, skipped'];
         }
         $remoteAdvisories = $fetched['advisories'];
 
@@ -151,7 +150,7 @@ class SecurityAdvisoryWorker
 
         return [
             'status' => Job::STATUS_COMPLETED,
-            'message' => 'Fetched the advisories of '.$repository,
+            'message' => 'Fetched the advisories of the '.$repository,
             'details' => \count($packageNames) > 0 ? 'Advisories found for '.implode(', ', $packageNames) : 'No advisories found',
         ];
     }

@@ -451,7 +451,7 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
 
         $allowedVendors = [];
         $repositorySource = $this->createMock(GitHubRepositorySecurityAdvisoriesSource::class);
-        $repositorySource->expects($expectFetch ? $this->once() : $this->never())->method('getAdvisories')->willReturnCallback(static function (string $repository, array $vendors) use ($collection, $withdrawnIds, &$allowedVendors) {
+        $repositorySource->expects($expectFetch ? $this->once() : $this->never())->method('getAdvisories')->willReturnCallback(static function (int $repositoryId, array $vendors) use ($collection, $withdrawnIds, &$allowedVendors) {
             $allowedVendors = $vendors;
             if (null === $collection) {
                 return null;

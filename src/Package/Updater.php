@@ -163,6 +163,7 @@ class Updater
         private PackageManager $packageManager,
         private LoggerInterface $logger,
         private Scheduler $scheduler,
+        private GitHubRepositorySecurityAdvisoriesSource $repositoryAdvisoriesSource,
     ) {
         ErrorHandler::register();
     }
@@ -1151,7 +1152,7 @@ class Updater
             $package->setGitHubOpenIssues((int) $repoData['open_issues_count']);
         }
 
-        $this->checkRepositoryAdvisories($httpDownloader, $package, $owner.'/'.$repo);
+        $this->checkRepositoryAdvisories($package);
 
         if (!$refreshReadme) {
             return;
@@ -1177,25 +1178,18 @@ class Updater
      * Advisories published in the repository can take days to reach the GitHub Advisory Database, so
      * every update checks with one request whether they changed, and schedules a full fetch if so.
      */
-    private function checkRepositoryAdvisories(HttpDownloader $httpDownloader, Package $package, string $repository): void
+    private function checkRepositoryAdvisories(Package $package): void
     {
-        if (null === GitHubRepositorySecurityAdvisoriesSource::getRepositoryId($package->getRemoteId())) {
+        $repositoryId = GitHubRepositorySecurityAdvisoriesSource::getRepositoryId($package->getRemoteId());
+        if (null === $repositoryId) {
             return;
         }
 
-        try {
-            $opts = ['http' => ['header' => ['Accept: application/vnd.github+json', 'X-GitHub-Api-Version: 2022-11-28']]];
-            $advisories = $httpDownloader->get(GitHubRepositorySecurityAdvisoriesSource::getListUrl($repository, changeCheck: true), $opts)->decodeJson();
-        } catch (\Exception $e) {
-            $this->logger->info('Could not check the GitHub repository advisories', ['package' => $package->getName(), 'exception' => $e]);
-
-            return;
-        }
-        if (!\is_array($advisories) || !array_is_list($advisories)) {
+        $changeKey = $this->repositoryAdvisoriesSource->fetchChangeKey($repositoryId);
+        if (null === $changeKey) {
             return;
         }
 
-        $changeKey = GitHubRepositorySecurityAdvisoriesSource::getChangeKey($advisories);
         if ($changeKey === $package->getRepositoryAdvisoriesChangeKey()) {
             return;
         }

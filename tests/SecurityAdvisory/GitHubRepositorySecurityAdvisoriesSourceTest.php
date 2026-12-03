@@ -28,7 +28,7 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
     {
         $client = new MockHttpClient(function (string $method, string $url) {
             $this->assertSame('GET', $method);
-            $this->assertSame('https://api.github.com/repos/acme/monorepo/security-advisories?sort=updated&direction=desc&per_page=100', $url);
+            $this->assertSame('https://api.github.com/repositories/123/security-advisories?sort=updated&direction=desc&per_page=100', $url);
 
             return $this->jsonResponse([
                 $this->advisory('GHSA-aaaa-aaaa-aaaa', 'CVE-2026-0001', [
@@ -39,7 +39,7 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
             ]);
         });
 
-        $collection = $this->createSource($client)->getAdvisories('acme/monorepo', ['acme'])['advisories'] ?? null;
+        $collection = $this->createSource($client)->getAdvisories(123, ['acme'])['advisories'] ?? null;
 
         $this->assertNotNull($collection);
         $this->assertSame(['acme/forms', 'acme/actions'], $collection->getPackageNames());
@@ -70,7 +70,7 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
             ]),
         ]));
 
-        $collection = $this->createSource($client)->getAdvisories('acme/monorepo', ['ACME'])['advisories'] ?? null;
+        $collection = $this->createSource($client)->getAdvisories(123, ['ACME'])['advisories'] ?? null;
 
         $this->assertNotNull($collection);
         $this->assertSame(['acme/forms'], $collection->getPackageNames());
@@ -83,7 +83,7 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
             $this->advisory('GHSA-aaaa-aaaa-aaaa', 'CVE-2024-36611', [['composer', 'acme/forms', '< 1.0']]),
         ]));
 
-        $collection = $this->createSource($client)->getAdvisories('acme/monorepo', ['acme'])['advisories'] ?? null;
+        $collection = $this->createSource($client)->getAdvisories(123, ['acme'])['advisories'] ?? null;
 
         $this->assertNotNull($collection);
         $this->assertSame([], $collection->getPackageNames());
@@ -97,7 +97,7 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
             $this->jsonResponse([$this->advisory('GHSA-bbbb-bbbb-bbbb', null, [['composer', 'acme/forms', '< 2.0']])]),
         ]);
 
-        $collection = $this->createSource($client)->getAdvisories('acme/monorepo', ['acme'])['advisories'] ?? null;
+        $collection = $this->createSource($client)->getAdvisories(123, ['acme'])['advisories'] ?? null;
 
         $this->assertNotNull($collection);
         $this->assertSame(2, $client->getRequestsCount());
@@ -113,14 +113,14 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
         ]);
 
         // a partial list would remove the advisories of the missing pages
-        $this->assertNull($this->createSource($client)->getAdvisories('acme/monorepo', ['acme']));
+        $this->assertNull($this->createSource($client)->getAdvisories(123, ['acme']));
     }
 
     public function testAnUnexpectedResponseFailsTheFetch(): void
     {
         $client = new MockHttpClient($this->jsonResponse(['message' => 'Not Found']));
 
-        $this->assertNull($this->createSource($client)->getAdvisories('acme/monorepo', ['acme']));
+        $this->assertNull($this->createSource($client)->getAdvisories(123, ['acme']));
     }
 
     public function testSkipsAdvisoriesWithAnInvalidDate(): void
@@ -132,7 +132,7 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
             $this->advisory('GHSA-bbbb-bbbb-bbbb', null, [['composer', 'acme/forms', '< 2.0']]),
         ]));
 
-        $collection = $this->createSource($client)->getAdvisories('acme/monorepo', ['acme'])['advisories'] ?? null;
+        $collection = $this->createSource($client)->getAdvisories(123, ['acme'])['advisories'] ?? null;
 
         $this->assertNotNull($collection);
         $this->assertSame(['GHSA-bbbb-bbbb-bbbb'], array_map(static fn ($advisory) => $advisory->id, $collection->getAdvisoriesForPackageName('acme/forms')));
@@ -145,7 +145,7 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
         $published = $this->advisory('GHSA-pppp-pppp-pppp', null, [['composer', 'acme/forms', '< 1.0']], 'published', '2026-12-01T00:00:00Z');
         $client = new MockHttpClient($this->jsonResponse([$draft, $withdrawn, $published]));
 
-        $result = $this->createSource($client)->getAdvisories('acme/monorepo', ['acme']);
+        $result = $this->createSource($client)->getAdvisories(123, ['acme']);
 
         $this->assertNotNull($result);
         $this->assertSame(['GHSA-pppp-pppp-pppp'], array_map(static fn ($advisory) => $advisory->id, $result['advisories']->getAdvisoriesForPackageName('acme/forms')));
@@ -156,6 +156,35 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
         $this->assertSame(['GHSA-dddd-dddd-dddd', 'GHSA-wwww-wwww-wwww', 'GHSA-pppp-pppp-pppp'], $result['listedIds']);
         $this->assertSame('', GitHubRepositorySecurityAdvisoriesSource::getChangeKey([$draft]));
         $this->assertSame('', GitHubRepositorySecurityAdvisoriesSource::getChangeKey([]));
+    }
+
+    public function testTheCheckAndTheFetchAgreeWhenDraftsAreListedFirst(): void
+    {
+        $listing = [];
+        for ($i = 0; $i < 25; ++$i) {
+            $listing[] = $this->advisory(\sprintf('GHSA-dddd-dddd-%04d', $i), null, [['composer', 'acme/forms', '< 3.0']], 'draft', '2026-12-03T00:00:00Z');
+        }
+        $listing[] = $this->advisory('GHSA-pppp-pppp-pppp', null, [['composer', 'acme/forms', '< 1.0']]);
+
+        $client = new MockHttpClient(function (string $method, string $url) use ($listing) {
+            $this->assertSame('https://api.github.com/repositories/123/security-advisories?sort=updated&direction=desc&per_page=20', $url);
+
+            return $this->jsonResponse(\array_slice($listing, 0, 20));
+        });
+        $checkedKey = $this->createSource($client)->fetchChangeKey(123);
+
+        $result = $this->createSource(new MockHttpClient($this->jsonResponse($listing)))->getAdvisories(123, ['acme']);
+
+        $this->assertNotNull($result);
+        $this->assertSame($checkedKey, $result['changeKey']);
+        $this->assertCount(1, $result['advisories']->getAdvisoriesForPackageName('acme/forms'));
+    }
+
+    public function testAFailedCheckReturnsNull(): void
+    {
+        $this->assertNull($this->createSource(new MockHttpClient(new MockResponse('', ['http_code' => 500])))->fetchChangeKey(123));
+        $this->assertNull($this->createSource(new MockHttpClient($this->jsonResponse(['message' => 'Not Found'])))->fetchChangeKey(123));
+        $this->assertSame('', $this->createSource(new MockHttpClient($this->jsonResponse([])))->fetchChangeKey(123));
     }
 
     public function testRepositoryIds(): void

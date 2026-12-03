@@ -34,7 +34,7 @@ class GitHubRepositorySecurityAdvisoriesSource
 
     private const MAX_PAGES = 20;
 
-    /** Enough to see past the drafts a maintainer's token may list before the latest public change */
+    /** Enough to see past the drafts listed before the latest public change, on repositories where the token can see drafts */
     private const CHANGE_CHECK_PAGE_SIZE = 20;
 
     public function __construct(
@@ -60,11 +60,11 @@ class GitHubRepositorySecurityAdvisoriesSource
 
     /**
      * Lists a repository's advisories, latest change first, in every state the token can see: withdrawn ones
-     * must be seen to be removed.
+     * must be seen to be removed. The id rather than the name pins the repository the package was vetted for.
      */
-    public static function getListUrl(string $repository, bool $changeCheck = false): string
+    public static function getListUrl(int $repositoryId, bool $changeCheck = false): string
     {
-        return 'https://api.github.com/repos/'.$repository.'/security-advisories?sort=updated&direction=desc&per_page='.($changeCheck ? self::CHANGE_CHECK_PAGE_SIZE : 100);
+        return 'https://api.github.com/repositories/'.$repositoryId.'/security-advisories?sort=updated&direction=desc&per_page='.($changeCheck ? self::CHANGE_CHECK_PAGE_SIZE : 100);
     }
 
     /**
@@ -90,23 +90,41 @@ class GitHubRepositorySecurityAdvisoriesSource
     }
 
     /**
+     * One request telling whether the advisories changed since {@see getAdvisories()} returned the stored key
+     *
+     * @return string|null null if the check failed
+     */
+    public function fetchChangeKey(int $repositoryId): ?string
+    {
+        try {
+            $advisories = $this->httpClient->request('GET', self::getListUrl($repositoryId, changeCheck: true), ['headers' => $this->getHeaders()])->toArray();
+        } catch (ExceptionInterface $e) {
+            $this->logger->warning('Failed to check GitHub repository advisories for changes.', ['repository' => $repositoryId, 'exception' => $e]);
+
+            return null;
+        }
+        if (!array_is_list($advisories)) {
+            $this->logger->warning('Unexpected GitHub repository advisories response.', ['repository' => $repositoryId]);
+
+            return null;
+        }
+
+        return self::getChangeKey($advisories);
+    }
+
+    /**
      * listedIds holds every GHSA id the repository lists, in any state: the result is authoritative for those only
      *
-     * @param string       $repository     owner/name of the GitHub repository
      * @param list<string> $allowedVendors only advisories for packages of these vendors are returned, as a
      *                                     repository must not publish advisories for packages it does not own
      *
      * @return array{advisories: RemoteSecurityAdvisoryCollection, changeKey: string, listedIds: list<string>}|null null if the advisories could not be fetched completely
      */
-    public function getAdvisories(string $repository, array $allowedVendors): ?array
+    public function getAdvisories(int $repositoryId, array $allowedVendors): ?array
     {
         $sourceName = self::SOURCE_NAME;
         $allowedVendors = array_map(strtolower(...), $allowedVendors);
-
-        $headers = ['Accept' => 'application/vnd.github+json'];
-        if (null !== $token = $this->fallbackGitHubAuthProvider->getAuthToken()) {
-            $headers['Authorization'] = 'token '.$token;
-        }
+        $headers = $this->getHeaders();
 
         /** @var array<string, array<string, RemoteSecurityAdvisory>> $advisoryMap */
         $advisoryMap = [];
@@ -115,11 +133,11 @@ class GitHubRepositorySecurityAdvisoriesSource
 
         $changeKey = null;
         $listedIds = [];
-        $url = self::getListUrl($repository);
+        $url = self::getListUrl($repositoryId);
         $pages = 0;
         while (null !== $url) {
             if (++$pages > self::MAX_PAGES) {
-                $this->logger->error('Too many pages of GitHub repository advisories, aborting.', ['repository' => $repository]);
+                $this->logger->error('Too many pages of GitHub repository advisories, aborting.', ['repository' => $repositoryId]);
 
                 return null;
             }
@@ -129,18 +147,19 @@ class GitHubRepositorySecurityAdvisoriesSource
                 $advisories = json_decode($response->getContent(), true, flags: \JSON_THROW_ON_ERROR);
                 $url = self::getNextPageUrl($response->getHeaders()['link'][0] ?? null);
             } catch (ExceptionInterface|\JsonException $e) {
-                $this->logger->warning('Failed to fetch GitHub repository advisories.', ['repository' => $repository, 'exception' => $e]);
+                $this->logger->warning('Failed to fetch GitHub repository advisories.', ['repository' => $repositoryId, 'exception' => $e]);
 
                 return null;
             }
 
             if (!\is_array($advisories) || !array_is_list($advisories)) {
-                $this->logger->warning('Unexpected GitHub repository advisories response.', ['repository' => $repository]);
+                $this->logger->warning('Unexpected GitHub repository advisories response.', ['repository' => $repositoryId]);
 
                 return null;
             }
 
-            $changeKey ??= self::getChangeKey($advisories);
+            // computed from what fetchChangeKey() sees, else the two never agree when drafts are listed first
+            $changeKey ??= self::getChangeKey(\array_slice($advisories, 0, self::CHANGE_CHECK_PAGE_SIZE));
             foreach ($advisories as $advisory) {
                 if (\is_array($advisory) && \is_string($advisory['ghsa_id'] ?? null)) {
                     $listedIds[] = $advisory['ghsa_id'];
@@ -161,7 +180,7 @@ class GitHubRepositorySecurityAdvisoriesSource
                 try {
                     $date = new \DateTimeImmutable($advisory['published_at']);
                 } catch (\Exception) {
-                    $this->logger->warning('Skipped GitHub repository advisory with an invalid publication date.', ['repository' => $repository, 'advisory' => $remoteId]);
+                    $this->logger->warning('Skipped GitHub repository advisory with an invalid publication date.', ['repository' => $repositoryId, 'advisory' => $remoteId]);
                     continue;
                 }
 
@@ -172,7 +191,7 @@ class GitHubRepositorySecurityAdvisoriesSource
 
                     $packageName = strtolower($vulnerability['package']['name']);
                     if (!\in_array(explode('/', $packageName)[0], $allowedVendors, true)) {
-                        $this->logger->info('Skipped GitHub repository advisory for a package of another vendor.', ['repository' => $repository, 'advisory' => $remoteId, 'package' => $packageName]);
+                        $this->logger->info('Skipped GitHub repository advisory for a package of another vendor.', ['repository' => $repositoryId, 'advisory' => $remoteId, 'package' => $packageName]);
                         continue;
                     }
 
@@ -199,7 +218,7 @@ class GitHubRepositorySecurityAdvisoriesSource
                         \is_string($advisory['summary'] ?? null) ? $advisory['summary'] : $remoteId,
                         $packageName,
                         $versionRange,
-                        \is_string($advisory['html_url'] ?? null) ? $advisory['html_url'] : 'https://github.com/'.$repository.'/security/advisories/'.$remoteId,
+                        \is_string($advisory['html_url'] ?? null) ? $advisory['html_url'] : 'https://github.com/advisories/'.$remoteId,
                         $cve,
                         $date,
                         $this->providerManager->packageExists($packageName) ? SecurityAdvisory::PACKAGIST_ORG : null,
@@ -219,6 +238,21 @@ class GitHubRepositorySecurityAdvisoriesSource
         }
 
         return ['advisories' => new RemoteSecurityAdvisoryCollection($result), 'changeKey' => $changeKey, 'listedIds' => $listedIds];
+    }
+
+    /**
+     * The fallback token, the same for the check and the fetch, so both see the same listing
+     *
+     * @return array<string, string>
+     */
+    private function getHeaders(): array
+    {
+        $headers = ['Accept' => 'application/vnd.github+json', 'X-GitHub-Api-Version' => '2022-11-28'];
+        if (null !== $token = $this->fallbackGitHubAuthProvider->getAuthToken()) {
+            $headers['Authorization'] = 'token '.$token;
+        }
+
+        return $headers;
     }
 
     private static function getNextPageUrl(?string $linkHeader): ?string
