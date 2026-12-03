@@ -101,6 +101,13 @@ class PackageRepository extends ServiceEntityRepository
         return $vendors;
     }
 
+    public function setRepositoryAdvisoriesChangeKey(string $remoteId, string $changeKey): void
+    {
+        $this->getEntityManager()
+            ->createQuery('UPDATE '.Package::class.' p SET p.repositoryAdvisoriesChangeKey = :changeKey WHERE p.remoteId = :remoteId')
+            ->execute(['changeKey' => $changeKey, 'remoteId' => $remoteId]);
+    }
+
     /**
      * @return array<Package>
      */

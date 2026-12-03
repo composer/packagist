@@ -11,17 +11,17 @@ final class Version20261130130225 extends AbstractMigration
 {
     public function getDescription(): string
     {
-        return 'Track when the advisories of a package were last fetched from its GitHub repository';
+        return 'Track the latest fetched change to the advisories of a package\'s GitHub repository';
     }
 
     public function up(Schema $schema): void
     {
-        $this->addSql('ALTER TABLE package ADD advisoriesCheckedAt DATETIME DEFAULT NULL');
+        $this->addSql('ALTER TABLE package ADD repositoryAdvisoriesChangeKey VARCHAR(100) DEFAULT NULL');
     }
 
     public function down(Schema $schema): void
     {
-        $this->addSql('ALTER TABLE package DROP advisoriesCheckedAt');
+        $this->addSql('ALTER TABLE package DROP repositoryAdvisoriesChangeKey');
     }
 
     public function isTransactional(): bool

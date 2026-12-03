@@ -31,6 +31,9 @@ class GitHubRepositorySecurityAdvisoriesSource
 
     private const MAX_PAGES = 20;
 
+    /** Enough to see past the drafts a maintainer's token may list before the latest public change */
+    private const CHANGE_CHECK_PAGE_SIZE = 20;
+
     public function __construct(
         #[Autowire(service: 'http_client')]
         private readonly HttpClientInterface $httpClient,
@@ -61,6 +64,37 @@ class GitHubRepositorySecurityAdvisoriesSource
         return null;
     }
 
+    /**
+     * Lists a repository's advisories, latest change first, in every state the token can see: withdrawn ones
+     * must be seen to be removed.
+     */
+    public static function getListUrl(string $repository, bool $changeCheck = false): string
+    {
+        return 'https://api.github.com/repos/'.$repository.'/security-advisories?sort=updated&direction=desc&per_page='.($changeCheck ? self::CHANGE_CHECK_PAGE_SIZE : 100);
+    }
+
+    /**
+     * Identifies the latest public change to a repository's advisories, to tell from one cheap request
+     * whether a full fetch is needed.
+     *
+     * @param array<mixed> $advisories the first page of {@see getListUrl()}
+     */
+    public static function getChangeKey(array $advisories): string
+    {
+        foreach ($advisories as $advisory) {
+            if (
+                \is_array($advisory)
+                && \in_array($advisory['state'] ?? null, ['published', 'withdrawn'], true)
+                && \is_string($advisory['ghsa_id'] ?? null)
+                && \is_string($advisory['updated_at'] ?? null)
+            ) {
+                return $advisory['ghsa_id'].'@'.$advisory['updated_at'];
+            }
+        }
+
+        return '';
+    }
+
     public static function isRepositorySource(string $sourceName): bool
     {
         return str_starts_with($sourceName, self::SOURCE_PREFIX);
@@ -71,9 +105,9 @@ class GitHubRepositorySecurityAdvisoriesSource
      * @param list<string> $allowedVendors only advisories for packages of these vendors are returned, as a
      *                                     repository must not publish advisories for packages it does not own
      *
-     * @return RemoteSecurityAdvisoryCollection|null null if the advisories could not be fetched completely
+     * @return array{advisories: RemoteSecurityAdvisoryCollection, changeKey: string}|null null if the advisories could not be fetched completely
      */
-    public function getAdvisories(string $repository, int $repositoryId, array $allowedVendors): ?RemoteSecurityAdvisoryCollection
+    public function getAdvisories(string $repository, int $repositoryId, array $allowedVendors): ?array
     {
         $sourceName = self::getSourceName($repositoryId);
         $allowedVendors = array_map(strtolower(...), $allowedVendors);
@@ -88,7 +122,8 @@ class GitHubRepositorySecurityAdvisoriesSource
         /** @var array<string, array<string, true>> $foundPackageCves */
         $foundPackageCves = [];
 
-        $url = 'https://api.github.com/repos/'.$repository.'/security-advisories?state=published&per_page=100';
+        $changeKey = null;
+        $url = self::getListUrl($repository);
         $pages = 0;
         while (null !== $url) {
             if (++$pages > self::MAX_PAGES) {
@@ -113,8 +148,10 @@ class GitHubRepositorySecurityAdvisoriesSource
                 return null;
             }
 
+            $changeKey ??= self::getChangeKey($advisories);
+
             foreach ($advisories as $advisory) {
-                if (!\is_array($advisory) || !\is_string($advisory['ghsa_id'] ?? null) || !\is_string($advisory['published_at'] ?? null)) {
+                if (!\is_array($advisory) || ($advisory['state'] ?? null) !== 'published' || !\is_string($advisory['ghsa_id'] ?? null) || !\is_string($advisory['published_at'] ?? null)) {
                     continue;
                 }
 
@@ -184,7 +221,7 @@ class GitHubRepositorySecurityAdvisoriesSource
             }
         }
 
-        return new RemoteSecurityAdvisoryCollection($result);
+        return ['advisories' => new RemoteSecurityAdvisoryCollection($result), 'changeKey' => $changeKey];
     }
 
     private static function getNextPageUrl(?string $linkHeader): ?string

@@ -270,6 +270,12 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
 
         // the GHSA id resolves for advisories that only came from the repository
         $this->assertCount(1, $this->getEM()->getRepository(SecurityAdvisory::class)->findByGitHubAdvisoryId('GHSA-0001'));
+
+        // every package of the repository records the fetched change, so their next update does not fetch again
+        $packages = $this->getEM()->getRepository(Package::class);
+        $this->assertSame('GHSA-latest@2026-12-01T00:00:00Z', $packages->find($main->getId())?->getRepositoryAdvisoriesChangeKey());
+        $this->assertSame('GHSA-latest@2026-12-01T00:00:00Z', $packages->find($renamed->getId())?->getRepositoryAdvisoriesChangeKey());
+        $this->assertNull($packages->find($forms->getId())?->getRepositoryAdvisoriesChangeKey());
     }
 
     public function testOnlyUnfrozenPackagesOfTheSameRepositoryIdVouchForTheirVendor(): void
@@ -346,10 +352,13 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
         $this->runRepositoryWorker($main, new RemoteSecurityAdvisoryCollection([
             $this->remoteAdvisory('GHSA-0001', 'acme/forms', null, source: GitHubRepositorySecurityAdvisoriesSource::getSourceName(1)),
         ]));
+        $this->getEM()->getConnection()->executeStatement('UPDATE package SET repositoryAdvisoriesChangeKey = NULL');
         $this->runRepositoryWorker($main, null, Job::STATUS_ERRORED);
 
         $this->getEM()->clear();
         $this->assertCount(1, $this->getEM()->getRepository(SecurityAdvisory::class)->findByPackageName('acme/forms'));
+        // so the next update tries again
+        $this->assertNull($this->getEM()->getRepository(Package::class)->find($main->getId())?->getRepositoryAdvisoriesChangeKey());
     }
 
     public function testRepositoryAndGlobalCopiesOfAnAdvisoryAreMerged(): void
@@ -402,7 +411,7 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
         $repositorySource->expects($expectFetch ? $this->once() : $this->never())->method('getAdvisories')->willReturnCallback(static function (string $repository, int $repositoryId, array $vendors) use ($collection, &$allowedVendors) {
             $allowedVendors = $vendors;
 
-            return $collection;
+            return null === $collection ? null : ['advisories' => $collection, 'changeKey' => 'GHSA-latest@2026-12-01T00:00:00Z'];
         });
 
         $worker = new SecurityAdvisoryWorker(

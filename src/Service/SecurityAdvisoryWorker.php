@@ -124,14 +124,17 @@ class SecurityAdvisoryWorker
         $sourceName = GitHubRepositorySecurityAdvisoriesSource::getSourceName($repositoryId);
         $vendors = $this->doctrine->getRepository(Package::class)->getVendorsSharingRepository($package);
 
-        $remoteAdvisories = $this->repositorySource->getAdvisories($repository, $repositoryId, $vendors);
-        if (null === $remoteAdvisories) {
+        $fetched = $this->repositorySource->getAdvisories($repository, $repositoryId, $vendors);
+        if (null === $fetched) {
             return ['status' => Job::STATUS_ERRORED, 'message' => 'Fetching the advisories of '.$repository.' failed, skipped'];
         }
+        $remoteAdvisories = $fetched['advisories'];
 
         $existingAdvisories = $this->doctrine->getRepository(SecurityAdvisory::class)->getRepositoryAdvisoriesWithSources($remoteAdvisories->getPackageNames(), $sourceName);
 
         $this->store($existingAdvisories, $remoteAdvisories, $sourceName);
+
+        $this->doctrine->getRepository(Package::class)->setRepositoryAdvisoriesChangeKey('github.com/'.$repositoryId, $fetched['changeKey']);
 
         $packageNames = $remoteAdvisories->getPackageNames();
         sort($packageNames);
