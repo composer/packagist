@@ -167,8 +167,8 @@ class SupportControllerTest extends IntegrationTestCase
 
         $this->client->request('GET', '/2fa/lost');
 
-        // Freezing invalidates the half-authenticated session (User::isEqualTo compares the freeze
-        // reason), so the request is bounced before it reaches the controller. Asserting the outcome
+        // Freezing invalidates the half-authenticated session (the firewall re-runs UserChecker on
+        // refresh), so the request is bounced before it reaches the controller. Asserting the outcome
         // rather than which layer produces it; the controller keeps its own isFrozen() guard behind
         // this in case a future change makes the session survive.
         $this->assertResponseStatusCodeSame(302);

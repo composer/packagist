@@ -32,6 +32,7 @@ security:
         main:
             pattern:      .*
             user_checker: App\Security\UserChecker
+            user_checker_on_refresh: true
             custom_authenticators:
                 - App\Security\BruteForceLoginFormAuthenticator
                 - App\Security\GitHubAuthenticator

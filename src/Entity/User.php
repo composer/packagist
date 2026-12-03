@@ -424,7 +424,6 @@ class User implements UserInterface, TwoFactorInterface, BackupCodeInterface, Tr
             $this->email,
             $this->emailCanonical,
             'session_buster' => $this->sessionBuster,
-            'frozen' => $this->frozen?->value,
         ];
     }
 
@@ -446,9 +445,6 @@ class User implements UserInterface, TwoFactorInterface, BackupCodeInterface, Tr
 
         // session_buster might not be available yet in the session
         $this->sessionBuster = $data['session_buster'] ?? 0;
-        // frozen might not be present in sessions serialized before this field existed
-        $frozen = $data['frozen'] ?? null;
-        $this->frozen = $frozen !== null ? UserFreezeReason::from($frozen) : null;
     }
 
     public function getId(): int
@@ -655,14 +651,6 @@ class User implements UserInterface, TwoFactorInterface, BackupCodeInterface, Tr
         }
 
         if ($this->getPassword() !== $user->getPassword()) {
-            return false;
-        }
-
-        if ($this->isEnabled() !== $user->isEnabled()) {
-            return false;
-        }
-
-        if ($this->getFreezeReason() !== $user->getFreezeReason()) {
             return false;
         }
 
