@@ -68,14 +68,13 @@ abstract class Controller extends AbstractController
         $favorites = [];
 
         try {
-            $ids = [];
+            $ids = $entities = [];
 
             $search = false;
             foreach ($packages as $package) {
                 if ($package instanceof Package) {
                     $ids[] = $package->getId();
-                    // fetch one by one to avoid re-fetching the github stars as we already have them on the package object
-                    $favorites[$package->getId()] = $favMgr->getFaverCount($package);
+                    $entities[] = $package;
                 } elseif (\is_array($package)) {
                     $ids[] = $package['id'];
                     // fetch all in one query if we do not have objects
@@ -88,6 +87,9 @@ abstract class Controller extends AbstractController
             $downloads = $dlMgr->getPackagesDownloads($ids);
             if ($search) {
                 $favorites = $favMgr->getFaverCounts($ids);
+            } else {
+                // the github stars are already on the objects, no need to query them again
+                $favorites = $favMgr->getFaverCountsForPackages($entities);
             }
         } catch (PredisException $e) {
         }
