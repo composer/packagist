@@ -43,9 +43,8 @@ class WebAuthnVoter extends Voter
             return false;
         }
 
-        // TODO: Remove this voter and its rollout checks when WebAuthn enrollment is released
-        // Restore ROLE_USER on enrollment endpoints and show the tab and card to all signed-in users
+        // When releasing ROLE_BETA_MFA: remove this voter, restore ROLE_USER on enrollment endpoints, show the tab and card to all users
         return ($attribute === self::VIEW && $user->getWebAuthnCredentials() !== [])
-            || $this->accessDecisionManager->decide($token, ['ROLE_ADMIN']);
+            || $this->accessDecisionManager->decide($token, ['ROLE_BETA_MFA']);
     }
 }

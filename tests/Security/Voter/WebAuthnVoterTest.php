@@ -24,12 +24,12 @@ class WebAuthnVoterTest extends TestCase
 {
     #[TestWith([WebAuthnVoter::ENROLL])]
     #[TestWith([WebAuthnVoter::VIEW])]
-    public function testAdminAccessIsCheckedAgainstThePassedToken(string $attribute): void
+    public function testBetaAccessIsCheckedAgainstThePassedToken(string $attribute): void
     {
         $token = $this->createStub(TokenInterface::class);
         $token->method('getUser')->willReturn(new User());
         $decisions = $this->createMock(AccessDecisionManagerInterface::class);
-        $decisions->expects($this->once())->method('decide')->with($token, ['ROLE_ADMIN'])->willReturn(true);
+        $decisions->expects($this->once())->method('decide')->with($token, ['ROLE_BETA_MFA'])->willReturn(true);
         $voter = new WebAuthnVoter($decisions);
 
         self::assertSame(VoterInterface::ACCESS_GRANTED, $voter->vote($token, null, [$attribute]));
