@@ -181,8 +181,9 @@ class ApiController extends Controller
     {
         // a user hook set to "send me everything" turned every workflow run and comment into a crawl
         $event = $request->headers->get('X-GitHub-Event');
-        if ('repository_advisory' === $event) {
-            return $this->receiveRepositoryAdvisoryHook($request, $githubWebhookSecret, $statsd);
+        // a maintainer's own hook signs with their API token and only ever triggered updates, so it is ignored below
+        if ('repository_advisory' === $event && $this->isSignedByPackagistHook($request, $githubWebhookSecret)) {
+            return $this->receiveRepositoryAdvisoryHook($request, $statsd);
         }
         if (null !== $event && !\in_array($event, self::GITHUB_HOOK_EVENTS, true)) {
             $statsd->increment('update_pkg_api.ignored', tags: ['reason' => 'github_event']);
@@ -519,15 +520,8 @@ class ApiController extends Controller
      * The hook Packagist sets up reports advisories as the repository publishes them, so they do not wait for
      * the next update. Edits and withdrawals send no event and are picked up by updates.
      */
-    private function receiveRepositoryAdvisoryHook(Request $request, string $githubWebhookSecret, StatsDClient $statsd): JsonResponse
+    private function receiveRepositoryAdvisoryHook(Request $request, StatsDClient $statsd): JsonResponse
     {
-        $sig = Preg::isMatch('{^sha256=(?P<hex>[0-9a-f]{64})$}i', (string) $request->headers->get('X-Hub-Signature-256'), $sigMatch) ? strtolower($sigMatch['hex']) : '';
-        if (!hash_equals(hash_hmac('sha256', $request->getContent(), $githubWebhookSecret), $sig)) {
-            $statsd->increment('update_pkg_api.failed', tags: ['reason' => 'invalid_gh_sig']);
-
-            return new JsonResponse(['status' => 'error', 'message' => 'Invalid github signature, only the hook set up by Packagist can report repository advisories'], Response::HTTP_FORBIDDEN);
-        }
-
         $payload = json_decode((string) ($request->request->get('payload') ?? $request->getContent()), true);
         if (!\is_array($payload) || ($payload['action'] ?? null) !== 'published') {
             return new JsonResponse(['status' => 'success', 'message' => 'Ignored repository advisory event, only published advisories are fetched'], Response::HTTP_OK);
@@ -546,6 +540,13 @@ class ApiController extends Controller
         $statsd->increment('update_pkg_api.repository_advisory');
 
         return new JsonResponse(['status' => 'success', 'jobs' => [$job->getId()]], Response::HTTP_ACCEPTED);
+    }
+
+    private function isSignedByPackagistHook(Request $request, string $githubWebhookSecret): bool
+    {
+        $sig = Preg::isMatch('{^sha256=(?P<hex>[0-9a-f]{64})$}i', (string) $request->headers->get('X-Hub-Signature-256'), $sigMatch) ? strtolower($sigMatch['hex']) : '';
+
+        return hash_equals(hash_hmac('sha256', $request->getContent(), $githubWebhookSecret), $sig);
     }
 
     /**

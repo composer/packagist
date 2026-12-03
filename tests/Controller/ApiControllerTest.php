@@ -229,9 +229,11 @@ class ApiControllerTest extends IntegrationTestCase
 
         $published = ['action' => 'published', 'repository' => ['id' => 4242, 'url' => 'https://github.com/acme/widget']];
 
-        // a hook signed with a maintainer's API token
+        // a maintainer's own hook signed with their API token is ignored like any other event it does not use,
+        // as before, so GitHub does not count it as failing
         $this->sendRepositoryAdvisoryEvent($published, 'api-token', '?username=test');
-        $this->assertEquals(Response::HTTP_FORBIDDEN, $this->client->getResponse()->getStatusCode(), $this->client->getResponse()->getContent());
+        $this->assertEquals(Response::HTTP_OK, $this->client->getResponse()->getStatusCode(), $this->client->getResponse()->getContent());
+        $this->assertStringContainsString('Ignored repository_advisory event', (string) $this->client->getResponse()->getContent());
 
         // a private vulnerability report is not public yet
         $this->sendRepositoryAdvisoryEvent(['action' => 'reported'] + $published, self::githubWebhookSecret());
