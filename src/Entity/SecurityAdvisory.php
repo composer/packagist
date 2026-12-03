@@ -289,7 +289,7 @@ class SecurityAdvisory
     private static function getSourcePriority(string $sourceName): int
     {
         return match (true) {
-            GitHubRepositorySecurityAdvisoriesSource::isRepositorySource($sourceName) => 3,
+            GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME === $sourceName => 3,
             FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME === $sourceName => 2,
             GitHubSecurityAdvisoriesSource::SOURCE_NAME === $sourceName => 1,
             default => 0,

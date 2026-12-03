@@ -27,7 +27,10 @@ use Symfony\Contracts\HttpClient\HttpClientInterface;
  */
 class GitHubRepositorySecurityAdvisoriesSource
 {
-    public const SOURCE_PREFIX = 'GitHub:';
+    /**
+     * All repositories share one source: an advisory is identified by its GHSA id, which is unique across GitHub
+     */
+    public const SOURCE_NAME = 'GitHubRepository';
 
     private const MAX_PAGES = 20;
 
@@ -41,15 +44,6 @@ class GitHubRepositorySecurityAdvisoriesSource
         private readonly ProviderManager $providerManager,
         private readonly FallbackGitHubAuthProvider $fallbackGitHubAuthProvider,
     ) {
-    }
-
-    /**
-     * Each repository is its own source, so a fetch only ever replaces the advisories of that repository. It is
-     * keyed on GitHub's repository id, which survives renames and transfers.
-     */
-    public static function getSourceName(int $repositoryId): string
-    {
-        return self::SOURCE_PREFIX.$repositoryId;
     }
 
     /**
@@ -95,21 +89,18 @@ class GitHubRepositorySecurityAdvisoriesSource
         return '';
     }
 
-    public static function isRepositorySource(string $sourceName): bool
-    {
-        return str_starts_with($sourceName, self::SOURCE_PREFIX);
-    }
-
     /**
+     * listedIds holds every GHSA id the repository lists, in any state: the result is authoritative for those only
+     *
      * @param string       $repository     owner/name of the GitHub repository
      * @param list<string> $allowedVendors only advisories for packages of these vendors are returned, as a
      *                                     repository must not publish advisories for packages it does not own
      *
-     * @return array{advisories: RemoteSecurityAdvisoryCollection, changeKey: string}|null null if the advisories could not be fetched completely
+     * @return array{advisories: RemoteSecurityAdvisoryCollection, changeKey: string, listedIds: list<string>}|null null if the advisories could not be fetched completely
      */
-    public function getAdvisories(string $repository, int $repositoryId, array $allowedVendors): ?array
+    public function getAdvisories(string $repository, array $allowedVendors): ?array
     {
-        $sourceName = self::getSourceName($repositoryId);
+        $sourceName = self::SOURCE_NAME;
         $allowedVendors = array_map(strtolower(...), $allowedVendors);
 
         $headers = ['Accept' => 'application/vnd.github+json'];
@@ -123,6 +114,7 @@ class GitHubRepositorySecurityAdvisoriesSource
         $foundPackageCves = [];
 
         $changeKey = null;
+        $listedIds = [];
         $url = self::getListUrl($repository);
         $pages = 0;
         while (null !== $url) {
@@ -149,6 +141,11 @@ class GitHubRepositorySecurityAdvisoriesSource
             }
 
             $changeKey ??= self::getChangeKey($advisories);
+            foreach ($advisories as $advisory) {
+                if (\is_array($advisory) && \is_string($advisory['ghsa_id'] ?? null)) {
+                    $listedIds[] = $advisory['ghsa_id'];
+                }
+            }
 
             foreach ($advisories as $advisory) {
                 if (!\is_array($advisory) || ($advisory['state'] ?? null) !== 'published' || !\is_string($advisory['ghsa_id'] ?? null) || !\is_string($advisory['published_at'] ?? null)) {
@@ -221,7 +218,7 @@ class GitHubRepositorySecurityAdvisoriesSource
             }
         }
 
-        return ['advisories' => new RemoteSecurityAdvisoryCollection($result), 'changeKey' => $changeKey];
+        return ['advisories' => new RemoteSecurityAdvisoryCollection($result), 'changeKey' => $changeKey, 'listedIds' => $listedIds];
     }
 
     private static function getNextPageUrl(?string $linkHeader): ?string

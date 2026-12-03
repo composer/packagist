@@ -84,7 +84,7 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
         $renamed = self::createPackage('acme-old/acme', 'https://github.com/acme/monorepo', 'github.com/1');
         $this->store($main, $forms, $renamed);
 
-        $source = GitHubRepositorySecurityAdvisoriesSource::getSourceName(1);
+        $source = GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME;
         $vendors = $this->runRepositoryWorker($main, new RemoteSecurityAdvisoryCollection([
             $this->remoteAdvisory('GHSA-0001', 'acme/forms', null, $source),
             $this->remoteAdvisory('GHSA-0002', 'acme/acme', null, $source),
@@ -132,47 +132,60 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
         $this->runRepositoryWorker($uncrawled, null, Job::STATUS_COMPLETED, expectFetch: false);
     }
 
-    public function testRepositoryFetchRemovesAdvisoriesTheRepositoryNoLongerPublishes(): void
+    public function testRepositoryFetchRemovesWithdrawnAdvisoriesAndDroppedPackages(): void
     {
         $main = self::createPackage('acme/acme', 'https://github.com/acme/monorepo', 'github.com/1');
         $this->store($main);
 
-        $source = GitHubRepositorySecurityAdvisoriesSource::getSourceName(1);
+        $source = GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME;
         $this->runRepositoryWorker($main, new RemoteSecurityAdvisoryCollection([
             $this->remoteAdvisory('GHSA-0001', 'acme/forms', null, $source),
             $this->remoteAdvisory('GHSA-0002', 'acme/actions', null, $source),
+            $this->remoteAdvisory('GHSA-0002', 'acme/mailer', null, $source),
         ]));
+        // GHSA-0001 is withdrawn, and GHSA-0002 no longer names acme/mailer
         $this->runRepositoryWorker($main, new RemoteSecurityAdvisoryCollection([
             $this->remoteAdvisory('GHSA-0002', 'acme/actions', null, $source),
-        ]));
+        ]), withdrawnIds: ['GHSA-0001']);
 
         $this->getEM()->clear();
         $repo = $this->getEM()->getRepository(SecurityAdvisory::class);
         $this->assertSame([], $repo->findByPackageName('acme/forms'));
+        $this->assertSame([], $repo->findByPackageName('acme/mailer'));
         $this->assertCount(1, $repo->findByPackageName('acme/actions'));
 
-        // withdrawing the last advisory leaves an empty list, which must still clean up
-        $this->runRepositoryWorker($main, new RemoteSecurityAdvisoryCollection([]));
+        // withdrawing the last advisory leaves no published one, which must still clean up
+        $this->runRepositoryWorker($main, new RemoteSecurityAdvisoryCollection([]), withdrawnIds: ['GHSA-0002']);
 
         $this->getEM()->clear();
         $this->assertSame([], $repo->findByPackageName('acme/actions'));
     }
 
-    public function testRepositoryFetchLeavesOtherRepositoriesAlone(): void
+    public function testRepositoryFetchLeavesAdvisoriesItDoesNotListAlone(): void
     {
         $main = self::createPackage('acme/acme', 'https://github.com/acme/monorepo', 'github.com/1');
         $forms = self::createPackage('acme/forms', 'https://github.com/acme/forms', 'github.com/2');
         $this->store($main, $forms);
 
+        $source = GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME;
         $this->runRepositoryWorker($main, new RemoteSecurityAdvisoryCollection([
-            $this->remoteAdvisory('GHSA-0001', 'acme/forms', null, GitHubRepositorySecurityAdvisoriesSource::getSourceName(1)),
+            $this->remoteAdvisory('GHSA-0001', 'acme/forms', null, $source),
         ]));
 
-        // the split repository publishes nothing itself
-        $this->runRepositoryWorker($forms, new RemoteSecurityAdvisoryCollection([]));
+        // the split repository publishes its own advisory for the same package
+        $this->runRepositoryWorker($forms, new RemoteSecurityAdvisoryCollection([
+            $this->remoteAdvisory('GHSA-0009', 'acme/forms', null, $source),
+        ]));
+        // and the monorepo's next fetch does not see it
+        $this->runRepositoryWorker($main, new RemoteSecurityAdvisoryCollection([
+            $this->remoteAdvisory('GHSA-0001', 'acme/forms', null, $source),
+        ]));
 
         $this->getEM()->clear();
-        $this->assertCount(1, $this->getEM()->getRepository(SecurityAdvisory::class)->findByPackageName('acme/forms'));
+        $advisories = $this->getEM()->getRepository(SecurityAdvisory::class)->findByPackageName('acme/forms');
+        $ids = array_map(static fn (SecurityAdvisory $advisory) => $advisory->getRemoteId(), $advisories);
+        sort($ids);
+        $this->assertSame(['GHSA-0001', 'GHSA-0009'], $ids);
     }
 
     public function testFailedRepositoryFetchKeepsTheAdvisories(): void
@@ -181,7 +194,7 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
         $this->store($main);
 
         $this->runRepositoryWorker($main, new RemoteSecurityAdvisoryCollection([
-            $this->remoteAdvisory('GHSA-0001', 'acme/forms', null, GitHubRepositorySecurityAdvisoriesSource::getSourceName(1)),
+            $this->remoteAdvisory('GHSA-0001', 'acme/forms', null, GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME),
         ]));
         $this->getEM()->getConnection()->executeStatement('UPDATE package SET repositoryAdvisoriesChangeKey = NULL');
         $this->runRepositoryWorker($main, null, Job::STATUS_ERRORED);
@@ -196,7 +209,7 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
     {
         $main = self::createPackage('acme/acme', 'https://github.com/acme/monorepo', 'github.com/1');
         $this->store($main);
-        $repositorySource = GitHubRepositorySecurityAdvisoriesSource::getSourceName(1);
+        $repositorySource = GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME;
 
         $this->runRepositoryWorker($main, new RemoteSecurityAdvisoryCollection([
             $this->remoteAdvisory('GHSA-0001', 'acme/forms', null, $repositorySource),
@@ -217,7 +230,7 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
         $this->assertNotNull($advisories[0]->findSecurityAdvisorySource(GitHubSecurityAdvisoriesSource::SOURCE_NAME));
 
         // the repository withdraws it: the global copy remains and takes over
-        $this->runRepositoryWorker($main, new RemoteSecurityAdvisoryCollection([]));
+        $this->runRepositoryWorker($main, new RemoteSecurityAdvisoryCollection([]), withdrawnIds: ['GHSA-0001']);
         $this->runWorkerWithSource(new RemoteSecurityAdvisoryCollection([
             $this->remoteAdvisory('GHSA-0001', 'acme/forms', 'CVE-2026-0001'),
         ]));
@@ -230,19 +243,31 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
     }
 
     /**
+     * @param list<string> $withdrawnIds GHSA ids the repository lists as withdrawn
+     *
      * @return list<string> the vendors the source was allowed to import advisories for
      */
-    private function runRepositoryWorker(Package $package, ?RemoteSecurityAdvisoryCollection $collection, string $expectedStatus = Job::STATUS_COMPLETED, bool $expectFetch = true): array
+    private function runRepositoryWorker(Package $package, ?RemoteSecurityAdvisoryCollection $collection, string $expectedStatus = Job::STATUS_COMPLETED, bool $expectFetch = true, array $withdrawnIds = []): array
     {
         $doctrine = static::getContainer()->get(ManagerRegistry::class);
         \assert($doctrine instanceof ManagerRegistry);
 
         $allowedVendors = [];
         $repositorySource = $this->createMock(GitHubRepositorySecurityAdvisoriesSource::class);
-        $repositorySource->expects($expectFetch ? $this->once() : $this->never())->method('getAdvisories')->willReturnCallback(static function (string $repository, int $repositoryId, array $vendors) use ($collection, &$allowedVendors) {
+        $repositorySource->expects($expectFetch ? $this->once() : $this->never())->method('getAdvisories')->willReturnCallback(static function (string $repository, array $vendors) use ($collection, $withdrawnIds, &$allowedVendors) {
             $allowedVendors = $vendors;
+            if (null === $collection) {
+                return null;
+            }
 
-            return null === $collection ? null : ['advisories' => $collection, 'changeKey' => 'GHSA-latest@2026-12-01T00:00:00Z'];
+            $listedIds = $withdrawnIds;
+            foreach ($collection->getPackageNames() as $packageName) {
+                foreach ($collection->getAdvisoriesForPackageName($packageName) as $advisory) {
+                    $listedIds[] = $advisory->id;
+                }
+            }
+
+            return ['advisories' => $collection, 'changeKey' => 'GHSA-latest@2026-12-01T00:00:00Z', 'listedIds' => array_values(array_unique($listedIds))];
         });
 
         $worker = new SecurityAdvisoryWorker(

@@ -121,16 +121,26 @@ class SecurityAdvisoryWorker
         }
 
         $repository = $components[1].'/'.$components[2];
-        $sourceName = GitHubRepositorySecurityAdvisoriesSource::getSourceName($repositoryId);
+        $sourceName = GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME;
         $vendors = $this->doctrine->getRepository(Package::class)->getVendorsSharingRepository($package);
 
-        $fetched = $this->repositorySource->getAdvisories($repository, $repositoryId, $vendors);
+        $fetched = $this->repositorySource->getAdvisories($repository, $vendors);
         if (null === $fetched) {
             return ['status' => Job::STATUS_ERRORED, 'message' => 'Fetching the advisories of '.$repository.' failed, skipped'];
         }
         $remoteAdvisories = $fetched['advisories'];
 
-        $existingAdvisories = $this->doctrine->getRepository(SecurityAdvisory::class)->getRepositoryAdvisoriesWithSources($remoteAdvisories->getPackageNames(), $sourceName);
+        $existingAdvisories = $this->doctrine->getRepository(SecurityAdvisory::class)->getRepositoryAdvisoriesWithSources($remoteAdvisories->getPackageNames(), $fetched['listedIds']);
+        // advisories other repositories published for the same packages are theirs to update or remove
+        $listedIds = $fetched['listedIds'];
+        $existingAdvisories = array_values(array_filter(
+            $existingAdvisories,
+            static function (SecurityAdvisory $advisory) use ($sourceName, $listedIds): bool {
+                $ghsaId = $advisory->getSourceRemoteId($sourceName);
+
+                return null === $ghsaId || \in_array($ghsaId, $listedIds, true);
+            },
+        ));
 
         $this->store($existingAdvisories, $remoteAdvisories, $sourceName);
 

@@ -12,6 +12,7 @@
 
 namespace App\Entity;
 
+use App\SecurityAdvisory\GitHubRepositorySecurityAdvisoriesSource;
 use App\SecurityAdvisory\RemoteSecurityAdvisory;
 use App\SecurityAdvisory\Severity;
 use Doctrine\ORM\Mapping as ORM;
@@ -53,6 +54,19 @@ class SecurityAdvisorySource
     public function getSource(): string
     {
         return $this->source;
+    }
+
+    public function getDisplayName(): string
+    {
+        return self::getDisplayNameOf($this->source);
+    }
+
+    public static function getDisplayNameOf(string $source): string
+    {
+        return match ($source) {
+            GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME => 'Maintainer (via GitHub)',
+            default => $source,
+        };
     }
 
     public function getSeverity(): ?Severity
