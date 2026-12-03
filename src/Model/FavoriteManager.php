@@ -78,27 +78,67 @@ class FavoriteManager
     }
 
     /**
+     * Like getFaverCount() for a whole listing, in one Redis round trip and without a DB query.
+     *
+     * @param iterable<Package> $packages
+     *
+     * @return array<int, int> a map of package ID to faver count
+     */
+    public function getFaverCountsForPackages(iterable $packages): array
+    {
+        $stars = [];
+        foreach ($packages as $package) {
+            $stars[$package->getId()] = (int) $package->getGitHubStars();
+        }
+
+        $res = $this->fetchFavoriteCounts(array_keys($stars));
+        foreach ($stars as $id => $count) {
+            $res[$id] += $count;
+        }
+
+        return $res;
+    }
+
+    /**
      * @param array<int> $packageIds
      *
      * @return array<int, int>
      */
     public function getFaverCounts(array $packageIds): array
     {
-        $res = [];
-
-        // TODO should be done with scripting when available
-        foreach ($packageIds as $id) {
-            if (ctype_digit((string) $id)) {
-                $res[$id] = $this->redis->zcard('pkg:'.$id.':fav');
-            }
+        $res = $this->fetchFavoriteCounts(array_filter($packageIds, static fn ($id) => ctype_digit((string) $id)));
+        if (\count($res) === 0) {
+            return [];
         }
 
-        $rows = $this->packageRepo->getGitHubStars($packageIds);
+        $rows = $this->packageRepo->getGitHubStars(array_keys($res));
         foreach ($rows as $row) {
             $res[$row['id']] += $row['gitHubStars'];
         }
 
         return $res;
+    }
+
+    /**
+     * @param array<int|string> $packageIds
+     *
+     * @return array<int, int>
+     */
+    private function fetchFavoriteCounts(array $packageIds): array
+    {
+        $packageIds = array_values(array_unique(array_map(intval(...), $packageIds)));
+        if (\count($packageIds) === 0) {
+            return [];
+        }
+
+        $counts = $this->redis->pipeline(static function ($pipe) use ($packageIds): void {
+            foreach ($packageIds as $id) {
+                $pipe->zcard('pkg:'.$id.':fav');
+            }
+        });
+        \assert(\is_array($counts));
+
+        return array_combine($packageIds, array_map(intval(...), $counts));
     }
 
     public function isMarked(User $user, Package $package): bool
