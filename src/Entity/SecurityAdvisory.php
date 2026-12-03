@@ -105,6 +105,12 @@ class SecurityAdvisory
             $this->severity = $advisory->severity;
         }
 
+        // a CVE is often only assigned later, and is what users ignore advisories by, so any source may fill it in
+        if (null === $this->cve && null !== $advisory->cve) {
+            $this->updatedAt = $now;
+            $this->cve = $advisory->cve;
+        }
+
         if (!\in_array($advisory->source, [null, $this->source], true)) {
             return;
         }
@@ -114,7 +120,7 @@ class SecurityAdvisory
             || $this->packageName !== $advisory->packageName
             || $this->title !== $advisory->title
             || $this->link !== $advisory->link
-            || $this->cve !== $advisory->cve
+            || ($this->cve !== $advisory->cve && null !== $advisory->cve)
             || $this->affectedVersions !== $advisory->affectedVersions
             || $this->reportedAt != $advisory->date
             || $this->composerRepository !== $advisory->composerRepository
@@ -132,7 +138,9 @@ class SecurityAdvisory
         $this->packageName = $advisory->packageName;
         $this->title = $advisory->title;
         $this->link = $advisory->link;
-        $this->cve = $advisory->cve;
+        if ($initialCopy || null !== $advisory->cve) {
+            $this->cve = $advisory->cve;
+        }
         $this->affectedVersions = $advisory->affectedVersions;
         $this->composerRepository = $advisory->composerRepository;
 
