@@ -131,6 +131,36 @@ class OrganizationMembershipTest extends IntegrationTestCase
         self::assertSame('user', $this->lastActorLabel('acme', 'member-left'));
     }
 
+    public function testPlainMemberWithModeratorRoleWhoLeavesActsAsUser(): void
+    {
+        $owner = $this->persistOwner('orgowner');
+        $this->createOrg($owner, 'acme');
+
+        $moderator = self::createUser('moderator', 'moderator@example.org', roles: ['ROLE_ADMIN_ORGS']);
+        $this->store($moderator);
+        $this->joinAsPlainMember($this->readModel('acme'), $owner, $moderator);
+
+        $this->logIn($moderator);
+        $this->membership()->leave($this->readModel('acme'), $moderator, null);
+
+        self::assertSame('user', $this->lastActorLabel('acme', 'member-left'));
+    }
+
+    public function testPlainMemberWithModeratorRoleWhoManagesTheOrgActsAsPackagistAdmin(): void
+    {
+        $owner = $this->persistOwner('orgowner');
+        $this->createOrg($owner, 'acme');
+
+        $moderator = self::createUser('moderator', 'moderator@example.org', roles: ['ROLE_ADMIN_ORGS']);
+        $this->store($moderator);
+        $this->joinAsPlainMember($this->readModel('acme'), $owner, $moderator);
+
+        $this->logIn($moderator);
+        $this->membership()->createTeam($this->readModel('acme'), $moderator, 'backend', null);
+
+        self::assertSame('packagist-admin', $this->lastActorLabel('acme', 'team-created'));
+    }
+
     public function testModeratorWhoRemovesMemberActsAsPackagistAdmin(): void
     {
         $owner = $this->persistOwner('orgowner');
@@ -149,8 +179,30 @@ class OrganizationMembershipTest extends IntegrationTestCase
 
     private function joinAsOwner(\App\Entity\Organization $organization, User $inviter, User $user): void
     {
+        self::assertNotNull($organization->ownersTeamId);
+        $this->join($organization, $inviter, $user, [$organization->ownersTeamId]);
+    }
+
+    /**
+     * Adds $user to a new custom team, so that $user is a member of the org but not an owner.
+     */
+    private function joinAsPlainMember(\App\Entity\Organization $organization, User $owner, User $user): void
+    {
+        $this->membership()->createTeam($organization, $owner, 'members', null);
+        $teams = static::getService(OrganizationTeamRepository::class)->findByOrg($organization->id);
+        $membersTeam = array_values(array_filter($teams, static fn ($team): bool => $team->name === 'members'));
+        self::assertCount(1, $membersTeam);
+
+        $this->join($organization, $owner, $user, [$membersTeam[0]->teamId]);
+    }
+
+    /**
+     * @param list<\Symfony\Component\Uid\Ulid> $teamIds
+     */
+    private function join(\App\Entity\Organization $organization, User $inviter, User $user, array $teamIds): void
+    {
         $invitations = static::getService(InvitationManager::class);
-        $invitations->invite($organization, $inviter, $user->getEmail(), [$organization->ownersTeamId], null);
+        $invitations->invite($organization, $inviter, $user->getEmail(), $teamIds, null);
         $pending = static::getService(OrganizationInvitationRepository::class)->findByOrg($organization->id);
         self::assertNotEmpty($pending);
         $invitations->accept($pending[0], $user, null);
