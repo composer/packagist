@@ -633,7 +633,7 @@ class ApiController extends Controller
             }
 
             // try to find the user package
-            $packages = $this->findPackagesByUrl($user, $url, $urlRegex, $remoteId);
+            $packages = $this->findPackagesByUrl($user, $url, $urlRegex);
             if ($packages) {
                 $statsd->increment('update_pkg_api.success', tags: ['mode' => 'manual_hook']);
             }
@@ -696,7 +696,7 @@ class ApiController extends Controller
      *
      * @return list<Package>
      */
-    protected function findPackagesByUrl(User $user, string $url, string $urlRegex, string|int|null $remoteId): array
+    protected function findPackagesByUrl(User $user, string $url, string $urlRegex): array
     {
         if (!Preg::isMatch($urlRegex, $url, $matched)) {
             return [];
@@ -721,9 +721,6 @@ class ApiController extends Controller
                 )
             ) {
                 $packages[] = $package;
-                if (null !== $remoteId && '' !== $remoteId && !$package->getRemoteId()) {
-                    $package->setRemoteId((string) $remoteId);
-                }
             }
         }
 
@@ -774,9 +771,12 @@ class ApiController extends Controller
             });
         }
 
-        foreach ($packages as $package) {
-            if ($remoteId && !$package->getRemoteId()) {
-                $package->setRemoteId($remoteId);
+        // a user-signed payload can carry any repository id, so only GitHub's own hook may set it (the crawler sets it otherwise)
+        if (null === $user && '' !== $remoteId) {
+            foreach ($packages as $package) {
+                if (!$package->getRemoteId()) {
+                    $package->setRemoteId($remoteId);
+                }
             }
         }
 
