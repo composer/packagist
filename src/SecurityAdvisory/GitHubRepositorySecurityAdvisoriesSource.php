@@ -41,11 +41,24 @@ class GitHubRepositorySecurityAdvisoriesSource
     }
 
     /**
-     * Each repository is its own source, so a fetch only ever replaces the advisories of that repository.
+     * Each repository is its own source, so a fetch only ever replaces the advisories of that repository. It is
+     * keyed on GitHub's repository id, which survives renames and transfers.
      */
-    public static function getSourceName(string $repository): string
+    public static function getSourceName(int $repositoryId): string
     {
-        return self::SOURCE_PREFIX.strtolower($repository);
+        return self::SOURCE_PREFIX.$repositoryId;
+    }
+
+    /**
+     * @param string $remoteId a package's remote id, e.g. github.com/1234
+     */
+    public static function getRepositoryId(?string $remoteId): ?int
+    {
+        if (null !== $remoteId && Preg::isMatchStrictGroups('{^github\.com/(\d+)$}', $remoteId, $match)) {
+            return (int) $match[1];
+        }
+
+        return null;
     }
 
     public static function isRepositorySource(string $sourceName): bool
@@ -60,9 +73,9 @@ class GitHubRepositorySecurityAdvisoriesSource
      *
      * @return RemoteSecurityAdvisoryCollection|null null if the advisories could not be fetched completely
      */
-    public function getAdvisories(string $repository, array $allowedVendors): ?RemoteSecurityAdvisoryCollection
+    public function getAdvisories(string $repository, int $repositoryId, array $allowedVendors): ?RemoteSecurityAdvisoryCollection
     {
-        $sourceName = self::getSourceName($repository);
+        $sourceName = self::getSourceName($repositoryId);
         $allowedVendors = array_map(strtolower(...), $allowedVendors);
 
         $headers = ['Accept' => 'application/vnd.github+json'];
@@ -111,7 +124,12 @@ class GitHubRepositorySecurityAdvisoriesSource
                     continue;
                 }
 
-                $date = new \DateTimeImmutable($advisory['published_at']);
+                try {
+                    $date = new \DateTimeImmutable($advisory['published_at']);
+                } catch (\Exception) {
+                    $this->logger->warning('Skipped GitHub repository advisory with an invalid publication date.', ['repository' => $repository, 'advisory' => $remoteId]);
+                    continue;
+                }
 
                 foreach ($advisory['vulnerabilities'] ?? [] as $vulnerability) {
                     if (($vulnerability['package']['ecosystem'] ?? null) !== 'composer' || !\is_string($vulnerability['package']['name'] ?? null)) {
