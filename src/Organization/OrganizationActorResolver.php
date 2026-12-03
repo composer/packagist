@@ -19,9 +19,10 @@ use Symfony\Bundle\SecurityBundle\Security;
 
 /**
  * Decides which actor label an organization event gets. All organization managers use it.
+ *  - A self-action, for example a member who leaves, is a member action. See resolveSelfAction().
  *  - An owner acts as a member.
  *  - A Packagist moderator who is not an owner acts as `packagist-admin`.
- *  - Any other member, for example a member who leaves, acts as a member.
+ *  - Any other user acts as a member.
  *
  * The owners are the members of the owners team. The user who created the organization is not
  * an owner for that reason alone.
@@ -50,6 +51,16 @@ final readonly class OrganizationActorResolver
             return Actor::packagistAdmin($actor);
         }
 
+        return Actor::member($actor);
+    }
+
+    /**
+     * Use this for an action that a user does to their own membership, for example leave(). A
+     * member can always do this without moderation rights, so the event is never a `packagist-admin`
+     * event, also when $actor has ROLE_ADMIN_ORGS.
+     */
+    public function resolveSelfAction(User $actor): Actor
+    {
         return Actor::member($actor);
     }
 }

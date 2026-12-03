@@ -172,7 +172,7 @@ final class InvitationManager
         );
         $organization->joinViaInvitation($user->getId(), $acceptedTeamIds, $invitation->id);
 
-        $this->eventStore->appendAll([$aggregate, $organization], Actor::member($user), $ip);
+        $this->eventStore->appendAll([$aggregate, $organization], $this->actorResolver->resolveSelfAction($user), $ip);
     }
 
     /**
@@ -182,7 +182,7 @@ final class InvitationManager
     {
         $aggregate = $this->reconstituteInvitation($invitation->id);
         $aggregate->decline($this->clock->now());
-        $this->eventStore->append($aggregate, Actor::member($user), $ip);
+        $this->eventStore->append($aggregate, $this->actorResolver->resolveSelfAction($user), $ip);
     }
 
     /**
