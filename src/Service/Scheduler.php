@@ -72,6 +72,16 @@ class Scheduler
     }
 
     /**
+     * Sets up or updates the hooks of all GitHub packages the user maintains
+     *
+     * @return Job<GitHubUserMigrateJob>
+     */
+    public function scheduleGitHubHookMigration(int $userId, ?\DateTimeImmutable $executeAfter = null): Job
+    {
+        return $this->createJob('githubuser:migrate', ['id' => $userId, 'old_scope' => '', 'new_scope' => ''], $userId, $executeAfter);
+    }
+
+    /**
      * @return Job<SecurityAdvisoryJob>
      */
     public function scheduleSecurityAdvisory(string $source, int $packageId, ?\DateTimeImmutable $executeAfter = null): Job

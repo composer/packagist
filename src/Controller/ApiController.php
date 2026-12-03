@@ -181,6 +181,9 @@ class ApiController extends Controller
     {
         // a user hook set to "send me everything" turned every workflow run and comment into a crawl
         $event = $request->headers->get('X-GitHub-Event');
+        if ('repository_advisory' === $event) {
+            return $this->receiveRepositoryAdvisoryHook($request, $githubWebhookSecret, $statsd);
+        }
         if (null !== $event && !\in_array($event, self::GITHUB_HOOK_EVENTS, true)) {
             $statsd->increment('update_pkg_api.ignored', tags: ['reason' => 'github_event']);
 
@@ -510,6 +513,39 @@ class ApiController extends Controller
         }
 
         return new JsonResponse($response, Response::HTTP_OK);
+    }
+
+    /**
+     * The hook Packagist sets up reports advisories as the repository publishes them, so they do not wait for
+     * the next update. Edits and withdrawals send no event and are picked up by updates.
+     */
+    private function receiveRepositoryAdvisoryHook(Request $request, string $githubWebhookSecret, StatsDClient $statsd): JsonResponse
+    {
+        $sig = Preg::isMatch('{^sha256=(?P<hex>[0-9a-f]{64})$}i', (string) $request->headers->get('X-Hub-Signature-256'), $sigMatch) ? strtolower($sigMatch['hex']) : '';
+        if (!hash_equals(hash_hmac('sha256', $request->getContent(), $githubWebhookSecret), $sig)) {
+            $statsd->increment('update_pkg_api.failed', tags: ['reason' => 'invalid_gh_sig']);
+
+            return new JsonResponse(['status' => 'error', 'message' => 'Invalid github signature, only the hook set up by Packagist can report repository advisories'], Response::HTTP_FORBIDDEN);
+        }
+
+        $payload = json_decode((string) ($request->request->get('payload') ?? $request->getContent()), true);
+        if (!\is_array($payload) || ($payload['action'] ?? null) !== 'published') {
+            return new JsonResponse(['status' => 'success', 'message' => 'Ignored repository advisory event, only published advisories are fetched'], Response::HTTP_OK);
+        }
+        if (!\is_int($payload['repository']['id'] ?? null)) {
+            return new JsonResponse(['status' => 'error', 'message' => 'Missing or invalid payload'], Response::HTTP_NOT_ACCEPTABLE);
+        }
+
+        $packages = $this->getEM()->getRepository(Package::class)->findBy(['remoteId' => 'github.com/'.$payload['repository']['id'], 'frozen' => null]);
+        if (!$packages) {
+            return new JsonResponse(['status' => 'error', 'message' => 'Could not find a package that matches this request'], Response::HTTP_NOT_FOUND);
+        }
+
+        // the fetch covers every package of the repository
+        $job = $this->scheduler->scheduleRepositorySecurityAdvisories($packages[0]);
+        $statsd->increment('update_pkg_api.repository_advisory');
+
+        return new JsonResponse(['status' => 'success', 'jobs' => [$job->getId()]], Response::HTTP_ACCEPTED);
     }
 
     /**
