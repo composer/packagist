@@ -979,7 +979,7 @@ class WebAuthnControllerTest extends IntegrationTestCase
         ]);
         self::assertResponseIsSuccessful();
         $destination = json_decode($this->client->getResponse()->getContent(), true)['redirect'];
-        self::assertStringStartsWith('/users/keys/totp/enable?_hash=', $destination);
+        self::assertStringStartsWith('/users/keys/totp/enable?_expiration=', $destination);
         $crawler = $this->client->request('GET', $destination);
         $this->client->submit($crawler->selectButton('Enable authenticator app')->form(), [
             'enable_totp_auth[code]' => TotpAuthenticatorStub::MOCKED_VALID_CODE,
@@ -1020,7 +1020,7 @@ class WebAuthnControllerTest extends IntegrationTestCase
 
         $this->verify($verificationForm->getUri());
         $destination = json_decode($this->client->getResponse()->getContent(), true)['redirect'];
-        self::assertStringStartsWith('/users/keys/totp/disable?_hash=', $destination);
+        self::assertStringStartsWith('/users/keys/totp/disable?_expiration=', $destination);
         $crawler = $this->client->request('GET', $destination);
         self::assertResponseIsSuccessful();
         self::assertTrue($this->freshUser()->isTotpAuthenticationEnabled());
@@ -1072,7 +1072,7 @@ class WebAuthnControllerTest extends IntegrationTestCase
 
         $this->client->submit($crawler->selectButton('Confirm identity')->form(), ['verify_totp[code]' => TotpAuthenticatorStub::MOCKED_VALID_CODE]);
         self::assertResponseRedirects();
-        self::assertStringStartsWith('/profile/security/keys?_hash=', (string) $this->client->getResponse()->headers->get('Location'));
+        self::assertStringStartsWith('/profile/security/keys?_expiration=', (string) $this->client->getResponse()->headers->get('Location'));
         $this->client->followRedirect();
         self::assertSelectorExists('form[data-webauthn="register"]');
 
@@ -1302,7 +1302,7 @@ class WebAuthnControllerTest extends IntegrationTestCase
 
         $this->verify($verificationForm->getUri());
         $destination = json_decode($this->client->getResponse()->getContent(), true)['redirect'];
-        self::assertStringStartsWith('/profile/security/keys/'.$credential->id.'/remove?_hash=', $destination);
+        self::assertStringStartsWith('/profile/security/keys/'.$credential->id.'/remove?_expiration=', $destination);
         $crawler = $this->client->request('GET', $destination);
         self::assertResponseIsSuccessful();
         self::assertCount(1, $this->freshUser()->getWebAuthnCredentials());
@@ -1336,7 +1336,7 @@ class WebAuthnControllerTest extends IntegrationTestCase
 
         $this->verify($verificationForm->getUri());
         $destination = json_decode($this->client->getResponse()->getContent(), true)['redirect'];
-        self::assertStringStartsWith('/profile/security/keys?_hash=', $destination);
+        self::assertStringStartsWith('/profile/security/keys?_expiration=', $destination);
         $this->client->request('GET', $destination);
         self::assertResponseIsSuccessful();
         self::assertCount(1, $this->freshUser()->getWebAuthnCredentials());
@@ -1475,7 +1475,7 @@ class WebAuthnControllerTest extends IntegrationTestCase
         $this->csrf = $verification['_token']->getValue();
         $this->verify($verification->getUri());
         $destination = json_decode($this->client->getResponse()->getContent(), true)['redirect'];
-        self::assertStringStartsWith('/profile/security?_hash=', $destination);
+        self::assertStringStartsWith('/profile/security?_expiration=', $destination);
         $crawler = $this->client->request('GET', $destination);
         $crawler = $this->client->submit($crawler->selectButton('Generate new backup code')->form());
         self::assertResponseIsSuccessful();
