@@ -20,8 +20,8 @@
                                         {% for source in advisory.sources %}
                                             {% if source.source == 'GitHub' and source.remoteId is not empty %}
                                                 <a href="https://github.com/advisories/{{ source.remoteId }}">{{ source.remoteId }}</a>
-                                            {% elseif source.source starts with 'GitHub:' and source.remoteId is not empty %}
-                                                <a href="https://github.com/{{ source.source|slice(7) }}/security/advisories/{{ source.remoteId }}">{{ source.remoteId }}</a>
+                                            {% elseif source.source starts with 'GitHub:' and source.remoteId is not empty and advisory.findSecurityAdvisorySource('GitHub') is null %}
+                                                <a href="{{ advisory.link }}">{{ source.remoteId }}</a>
                                             {% endif %}
                                         {% endfor %}
                                     </p>

@@ -75,25 +75,30 @@ class PackageRepository extends ServiceEntityRepository
     }
 
     /**
-     * Vendors of the packages built from the same repository as the given one. Packagist only lets
-     * maintainers of a vendor add packages to it, so these are the packages that repository speaks for.
+     * Vendors whose packages are built from the given package's repository, identified by its remote id.
+     * Packagist only lets maintainers of a vendor add packages to it, so these are the packages that
+     * repository speaks for. Frozen packages do not vouch for anything.
      *
      * @return list<string>
      */
     public function getVendorsSharingRepository(Package $package): array
     {
-        $vendors = [$package->getVendor()];
-        if (null !== $package->getRemoteId()) {
-            $vendors = [
-                ...$vendors,
-                ...$this->getEntityManager()->getConnection()->fetchFirstColumn(
-                    'SELECT DISTINCT vendor FROM package WHERE remoteId = :remoteId',
-                    ['remoteId' => $package->getRemoteId()],
-                ),
-            ];
+        if (null === $package->getRemoteId() || $package->isFrozen()) {
+            return [];
         }
 
-        return array_values(array_unique(array_map(strtolower(...), $vendors)));
+        $vendors = [
+            $package->getVendor(),
+            ...$this->getEntityManager()->getConnection()->fetchFirstColumn(
+                'SELECT DISTINCT vendor FROM package WHERE remoteId = :remoteId AND frozen IS NULL',
+                ['remoteId' => $package->getRemoteId()],
+            ),
+        ];
+
+        $vendors = array_values(array_unique(array_map(strtolower(...), $vendors)));
+        sort($vendors);
+
+        return $vendors;
     }
 
     /**

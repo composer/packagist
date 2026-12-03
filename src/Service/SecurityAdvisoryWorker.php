@@ -112,12 +112,19 @@ class SecurityAdvisoryWorker
         if (null === $package || null === $components) {
             return ['status' => Job::STATUS_COMPLETED, 'message' => 'Package is gone or not hosted on GitHub, skipped', 'details' => ''];
         }
+        if ($package->isFrozen()) {
+            return ['status' => Job::STATUS_COMPLETED, 'message' => 'Package is frozen, skipped', 'details' => ''];
+        }
+        $repositoryId = GitHubRepositorySecurityAdvisoriesSource::getRepositoryId($package->getRemoteId());
+        if (null === $repositoryId) {
+            return ['status' => Job::STATUS_COMPLETED, 'message' => 'The GitHub repository id of the package is not known yet, skipped', 'details' => ''];
+        }
 
         $repository = $components[1].'/'.$components[2];
-        $sourceName = GitHubRepositorySecurityAdvisoriesSource::getSourceName($repository);
+        $sourceName = GitHubRepositorySecurityAdvisoriesSource::getSourceName($repositoryId);
         $vendors = $this->doctrine->getRepository(Package::class)->getVendorsSharingRepository($package);
 
-        $remoteAdvisories = $this->repositorySource->getAdvisories($repository, $vendors);
+        $remoteAdvisories = $this->repositorySource->getAdvisories($repository, $repositoryId, $vendors);
         if (null === $remoteAdvisories) {
             return ['status' => Job::STATUS_ERRORED, 'message' => 'Fetching the advisories of '.$repository.' failed, skipped'];
         }

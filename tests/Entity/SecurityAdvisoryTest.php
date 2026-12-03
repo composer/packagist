@@ -248,13 +248,13 @@ class SecurityAdvisoryTest extends TestCase
     {
         $repositoryAdvisory = $this->generateRepositoryAdvisory('GHSA-1234-1234-1234', 'symfony/framework-bundle');
         $advisory = new SecurityAdvisory($repositoryAdvisory, $repositoryAdvisory->source);
-        $this->assertSame('GitHub:symfony/symfony', $advisory->getSource());
+        $this->assertSame('GitHub:1', $advisory->getSource());
 
         $advisory->addSource('GHSA-1234-1234-1234', GitHubSecurityAdvisoriesSource::SOURCE_NAME, null);
-        $this->assertSame('GitHub:symfony/symfony', $advisory->getSource());
+        $this->assertSame('GitHub:1', $advisory->getSource());
 
         // once the repository drops it, the global source keeps the advisory alive
-        $this->assertTrue($advisory->removeSource('GitHub:symfony/symfony'));
+        $this->assertTrue($advisory->removeSource('GitHub:1'));
         $this->assertTrue($advisory->hasSources());
         $this->assertSame(GitHubSecurityAdvisoriesSource::SOURCE_NAME, $advisory->getSource());
     }
@@ -267,11 +267,11 @@ class SecurityAdvisoryTest extends TestCase
 
         $repositoryAdvisory = $this->generateRepositoryAdvisory('GHSA-1234-1234-1234', 'symfony/framework-bundle');
         $advisory->addSource('GHSA-1234-1234-1234', $repositoryAdvisory->source, null);
-        $this->assertSame('GitHub:symfony/symfony', $advisory->getSource());
+        $this->assertSame('GitHub:1', $advisory->getSource());
         $this->assertSame('GHSA-1234-1234-1234', $advisory->getRemoteId());
 
         // FriendsOfPHP still ranks above the GitHub database once the repository drops it
-        $this->assertTrue($advisory->removeSource('GitHub:symfony/symfony'));
+        $this->assertTrue($advisory->removeSource('GitHub:1'));
         $this->assertSame(FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME, $advisory->getSource());
     }
 
@@ -296,7 +296,7 @@ class SecurityAdvisoryTest extends TestCase
             new \DateTimeImmutable('2026-11-28'),
             SecurityAdvisory::PACKAGIST_ORG,
             [],
-            GitHubRepositorySecurityAdvisoriesSource::getSourceName('symfony/symfony'),
+            GitHubRepositorySecurityAdvisoriesSource::getSourceName(1),
             null,
         );
     }

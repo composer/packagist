@@ -14,6 +14,7 @@ namespace App\Tests;
 
 use App\Entity\Job;
 use App\Entity\Package;
+use App\Entity\PackageFreezeReason;
 use App\Entity\SecurityAdvisory;
 use App\EventListener\SecurityAdvisoryUpdateListener;
 use App\Log\AuditLogEventType;
@@ -252,7 +253,7 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
         $renamed = self::createPackage('acme-old/acme', 'https://github.com/acme/monorepo', 'github.com/1');
         $this->store($main, $forms, $renamed);
 
-        $source = GitHubRepositorySecurityAdvisoriesSource::getSourceName('acme/monorepo');
+        $source = GitHubRepositorySecurityAdvisoriesSource::getSourceName(1);
         $vendors = $this->runRepositoryWorker($main, new RemoteSecurityAdvisoryCollection([
             $this->remoteAdvisory('GHSA-0001', 'acme/forms', null, source: $source),
             $this->remoteAdvisory('GHSA-0002', 'acme/acme', null, source: $source),
@@ -271,12 +272,35 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
         $this->assertCount(1, $this->getEM()->getRepository(SecurityAdvisory::class)->findByGitHubAdvisoryId('GHSA-0001'));
     }
 
+    public function testOnlyUnfrozenPackagesOfTheSameRepositoryIdVouchForTheirVendor(): void
+    {
+        $main = self::createPackage('acme/acme', 'https://github.com/acme/monorepo', 'github.com/1');
+        $frozen = self::createPackage('frozen/acme', 'https://github.com/acme/monorepo', 'github.com/1');
+        $frozen->freeze(PackageFreezeReason::RemoteIdMismatch);
+        // same URL but another repository id, e.g. a repository recreated under a deleted one's name
+        $otherRepository = self::createPackage('other/acme', 'https://github.com/acme/monorepo', 'github.com/2');
+        $this->store($main, $frozen, $otherRepository);
+
+        $this->assertSame(['acme'], $this->runRepositoryWorker($main, new RemoteSecurityAdvisoryCollection([])));
+    }
+
+    public function testRepositoryFetchSkipsFrozenPackagesAndUnknownRepositoryIds(): void
+    {
+        $frozen = self::createPackage('acme/acme', 'https://github.com/acme/monorepo', 'github.com/1');
+        $frozen->freeze(PackageFreezeReason::RemoteIdMismatch);
+        $uncrawled = self::createPackage('acme/forms', 'https://github.com/acme/forms');
+        $this->store($frozen, $uncrawled);
+
+        $this->runRepositoryWorker($frozen, null, Job::STATUS_COMPLETED, expectFetch: false);
+        $this->runRepositoryWorker($uncrawled, null, Job::STATUS_COMPLETED, expectFetch: false);
+    }
+
     public function testRepositoryFetchRemovesAdvisoriesTheRepositoryNoLongerPublishes(): void
     {
         $main = self::createPackage('acme/acme', 'https://github.com/acme/monorepo', 'github.com/1');
         $this->store($main);
 
-        $source = GitHubRepositorySecurityAdvisoriesSource::getSourceName('acme/monorepo');
+        $source = GitHubRepositorySecurityAdvisoriesSource::getSourceName(1);
         $this->runRepositoryWorker($main, new RemoteSecurityAdvisoryCollection([
             $this->remoteAdvisory('GHSA-0001', 'acme/forms', null, source: $source),
             $this->remoteAdvisory('GHSA-0002', 'acme/actions', null, source: $source),
@@ -304,7 +328,7 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
         $this->store($main, $forms);
 
         $this->runRepositoryWorker($main, new RemoteSecurityAdvisoryCollection([
-            $this->remoteAdvisory('GHSA-0001', 'acme/forms', null, source: GitHubRepositorySecurityAdvisoriesSource::getSourceName('acme/monorepo')),
+            $this->remoteAdvisory('GHSA-0001', 'acme/forms', null, source: GitHubRepositorySecurityAdvisoriesSource::getSourceName(1)),
         ]));
 
         // the split repository publishes nothing itself
@@ -320,7 +344,7 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
         $this->store($main);
 
         $this->runRepositoryWorker($main, new RemoteSecurityAdvisoryCollection([
-            $this->remoteAdvisory('GHSA-0001', 'acme/forms', null, source: GitHubRepositorySecurityAdvisoriesSource::getSourceName('acme/monorepo')),
+            $this->remoteAdvisory('GHSA-0001', 'acme/forms', null, source: GitHubRepositorySecurityAdvisoriesSource::getSourceName(1)),
         ]));
         $this->runRepositoryWorker($main, null, Job::STATUS_ERRORED);
 
@@ -332,7 +356,7 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
     {
         $main = self::createPackage('acme/acme', 'https://github.com/acme/monorepo', 'github.com/1');
         $this->store($main);
-        $repositorySource = GitHubRepositorySecurityAdvisoriesSource::getSourceName('acme/monorepo');
+        $repositorySource = GitHubRepositorySecurityAdvisoriesSource::getSourceName(1);
 
         $this->runRepositoryWorker($main, new RemoteSecurityAdvisoryCollection([
             $this->remoteAdvisory('GHSA-0001', 'acme/forms', null, source: $repositorySource),
@@ -368,14 +392,14 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
     /**
      * @return list<string> the vendors the source was allowed to import advisories for
      */
-    private function runRepositoryWorker(Package $package, ?RemoteSecurityAdvisoryCollection $collection, string $expectedStatus = Job::STATUS_COMPLETED): array
+    private function runRepositoryWorker(Package $package, ?RemoteSecurityAdvisoryCollection $collection, string $expectedStatus = Job::STATUS_COMPLETED, bool $expectFetch = true): array
     {
         $doctrine = static::getContainer()->get(ManagerRegistry::class);
         \assert($doctrine instanceof ManagerRegistry);
 
         $allowedVendors = [];
-        $repositorySource = $this->createStub(GitHubRepositorySecurityAdvisoriesSource::class);
-        $repositorySource->method('getAdvisories')->willReturnCallback(static function (string $repository, array $vendors) use ($collection, &$allowedVendors) {
+        $repositorySource = $this->createMock(GitHubRepositorySecurityAdvisoriesSource::class);
+        $repositorySource->expects($expectFetch ? $this->once() : $this->never())->method('getAdvisories')->willReturnCallback(static function (string $repository, int $repositoryId, array $vendors) use ($collection, &$allowedVendors) {
             $allowedVendors = $vendors;
 
             return $collection;
