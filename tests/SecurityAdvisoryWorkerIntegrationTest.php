@@ -393,9 +393,18 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
         $repo = $this->getEM()->getRepository(SecurityAdvisory::class);
         $advisories = $repo->findByPackageName('acme/forms');
         $this->assertCount(1, $advisories);
-        // the maintainers' copy stays authoritative, so they can correct it on GitHub
+        // the maintainers' copy stays authoritative, so they can correct it on GitHub, but gains the CVE
         $this->assertSame($repositorySource, $advisories[0]->getSource());
-        $this->assertNull($advisories[0]->getCve());
+        $this->assertSame('CVE-2026-0001', $advisories[0]->getCve());
+
+        // nor does the next fetch of the repository copy, which still has no CVE, drop it
+        $this->runRepositoryWorker($main, new RemoteSecurityAdvisoryCollection([
+            $this->remoteAdvisory('GHSA-0001', 'acme/forms', null, source: $repositorySource),
+        ]));
+        $this->getEM()->clear();
+        $advisories = $repo->findByPackageName('acme/forms');
+        $this->assertCount(1, $advisories);
+        $this->assertSame('CVE-2026-0001', $advisories[0]->getCve());
         $this->assertNotNull($advisories[0]->findSecurityAdvisorySource(GitHubSecurityAdvisoriesSource::SOURCE_NAME));
 
         // the repository withdraws it: the global copy remains and takes over
@@ -408,6 +417,25 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
         $advisories = $repo->findByPackageName('acme/forms');
         $this->assertCount(1, $advisories);
         $this->assertSame(GitHubSecurityAdvisoriesSource::SOURCE_NAME, $advisories[0]->getSource());
+        $this->assertSame('CVE-2026-0001', $advisories[0]->getCve());
+    }
+
+    public function testTheRepositoryCopyKeepsTheCveOfTheGlobalCopy(): void
+    {
+        $main = self::createPackage('acme/acme', 'https://github.com/acme/monorepo', 'github.com/1');
+        $this->store($main);
+
+        $this->runWorkerWithSource(new RemoteSecurityAdvisoryCollection([
+            $this->remoteAdvisory('GHSA-0001', 'acme/forms', 'CVE-2026-0001'),
+        ]));
+        $this->runRepositoryWorker($main, new RemoteSecurityAdvisoryCollection([
+            $this->remoteAdvisory('GHSA-0001', 'acme/forms', null, source: GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME),
+        ]));
+
+        $this->getEM()->clear();
+        $advisories = $this->getEM()->getRepository(SecurityAdvisory::class)->findByPackageName('acme/forms');
+        $this->assertCount(1, $advisories);
+        $this->assertSame(GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME, $advisories[0]->getSource());
         $this->assertSame('CVE-2026-0001', $advisories[0]->getCve());
     }
 
