@@ -22,6 +22,7 @@ use App\Entity\PackageTransparencyLogSearchRepository;
 use App\Log\TransparencyLogEventType;
 use App\Log\TransparencyLogScrubber;
 use Doctrine\Persistence\ManagerRegistry;
+use Graze\DogStatsD\Client as StatsDClient;
 use Psr\Log\LoggerInterface;
 use Seld\Signal\SignalHandler;
 use Symfony\Component\Uid\Ulid;
@@ -59,6 +60,7 @@ class TransparencyLogProjector
         private PackageTransparencyLogSearchRepository $transparencyLogSearchRepository,
         private PackageTransparencyLogQueueRepository $queueRepository,
         private LoggerInterface $logger,
+        private StatsDClient $statsd,
     ) {
     }
 
@@ -74,6 +76,49 @@ class TransparencyLogProjector
      */
     public function project(int $minEventAgeSeconds, ?SignalHandler $signal = null, ?callable $onProgress = null, bool $suppressOutOfOrderLogging = false): int
     {
+        try {
+            $projected = $this->projectPending($minEventAgeSeconds, $signal, $onProgress, $suppressOutOfOrderLogging);
+            // A run counts as "completed" even if some records failed, since failed records stay in
+            // the queue for a later run. The increasing age of the oldest queued record will show
+            // when the log falls behind.
+            $this->statsd->increment('packagist.transparency_log.projector.run', 1, 1, ['status' => 'completed']);
+
+            return $projected;
+        } catch (\Throwable $e) {
+            $this->statsd->increment('packagist.transparency_log.projector.run', 1, 1, ['status' => 'failed']);
+
+            throw $e;
+        } finally {
+            $this->reportOldestQueuedAge();
+        }
+    }
+
+    /**
+     * Sends the age of the oldest queued record. A failed run sends it too, because a failed run is
+     * when the queue grows.
+     *
+     * The age comes from the audit record's ULID, which is when the event happened, not when it was
+     * queued. So the gauge is also high when:
+     * - a seed queues old records. It drops again when the projector has projected them.
+     * - one record keeps failing. The gauge then shows that record's age, which grows with every
+     *   run, so a later stall does not show on the gauge until the record is projected or removed.
+     */
+    private function reportOldestQueuedAge(): void
+    {
+        try {
+            $this->statsd->gauge('packagist.transparency_log.queue.oldest_age', $this->getOldestQueuedAgeSeconds());
+        } catch (\Doctrine\DBAL\Exception $e) {
+            // The read can fail, for example when the database is down. Throwing here would hide why
+            // a run failed, or fail a good run.
+            $this->logger->warning('Could not read the age of the oldest queued transparency log record', ['exception' => $e]);
+        }
+    }
+
+    /**
+     * @param (callable(int $projected, int $leafIndex): void)|null $onProgress
+     */
+    private function projectPending(int $minEventAgeSeconds, ?SignalHandler $signal, ?callable $onProgress, bool $suppressOutOfOrderLogging): int
+    {
         $cutoff = (new \DateTimeImmutable())->modify(\sprintf('-%d seconds', $minEventAgeSeconds));
         $em = $this->getEM();
 
@@ -84,67 +129,83 @@ class TransparencyLogProjector
         $failures = 0;
         $after = null;
 
-        do {
-            $pending = $this->queueRepository->fetchPending($after, $cutoff, self::BATCH_SIZE);
-            $records = $this->auditRecordRepository->getRecordsByIds(array_map(static fn (PackageTransparencyLogQueue $queued): Ulid => $queued->auditLogId, $pending));
+        // Each record is committed on its own, so a run that fails has still added entries.
+        try {
+            do {
+                $pending = $this->queueRepository->fetchPending($after, $cutoff, self::BATCH_SIZE);
+                $records = $this->auditRecordRepository->getRecordsByIds(array_map(static fn (PackageTransparencyLogQueue $queued): Ulid => $queued->auditLogId, $pending));
 
-            foreach ($pending as $queued) {
+                foreach ($pending as $queued) {
+                    if ($signal?->isTriggered()) {
+                        break;
+                    }
+
+                    $id = $after = $queued->auditLogId;
+
+                    $record = $records[(string) $id] ?? null;
+                    if ($record === null) {
+                        // Only possible if someone deleted the record from the audit log.
+                        $this->logger->error('Transparency log queue references a missing audit record, dropping it', ['auditLogId' => (string) $id]);
+                        $this->queueRepository->dequeue($id);
+
+                        continue;
+                    }
+
+                    // Too fresh: stays queued for a later run, it is never dropped. fetchPending() only
+                    // bounds by millisecond, this is the exact check.
+                    if ($record->datetime > $cutoff) {
+                        continue;
+                    }
+
+                    try {
+                        $inserted = $this->projectAndDequeue($record, $queued->targets, $leafIndex);
+                        $failures = 0;
+                    } catch (\Throwable $e) {
+                        // The queue row stays, so this is retried next run. The order is not guaranteed
+                        // anyway, so one bad record must not block the ones behind it.
+                        $this->logger->error('Failed to project an audit record into the transparency log', ['auditLogId' => (string) $id, 'exception' => $e]);
+                        $this->statsd->increment('packagist.transparency_log.projector.audit_records_failed');
+                        if (++$failures >= self::MAX_CONSECUTIVE_FAILURES) {
+                            throw $e;
+                        }
+
+                        continue;
+                    }
+
+                    if ($inserted > 0 && !$suppressOutOfOrderLogging) {
+                        $this->logIfAppendedOutOfOrder($record, $highestProjected, $minEventAgeSeconds, $leafIndex + 1);
+                    }
+
+                    // each inserted row consumes exactly one leaf index
+                    $leafIndex += $inserted;
+                    $projected += $inserted;
+                }
+
+                $em->clear();
+
+                if ($onProgress !== null && $pending !== []) {
+                    $onProgress($projected, $leafIndex);
+                }
+
                 if ($signal?->isTriggered()) {
                     break;
                 }
-
-                $id = $after = $queued->auditLogId;
-
-                $record = $records[(string) $id] ?? null;
-                if ($record === null) {
-                    // Only possible if someone deleted the record from the audit log.
-                    $this->logger->error('Transparency log queue references a missing audit record, dropping it', ['auditLogId' => (string) $id]);
-                    $this->queueRepository->dequeue($id);
-
-                    continue;
-                }
-
-                // Too fresh: stays queued for a later run, it is never dropped. fetchPending() only
-                // bounds by millisecond, this is the exact check.
-                if ($record->datetime > $cutoff) {
-                    continue;
-                }
-
-                try {
-                    $inserted = $this->projectAndDequeue($record, $queued->targets, $leafIndex);
-                    $failures = 0;
-                } catch (\Throwable $e) {
-                    // The queue row stays, so this is retried next run. The order is not guaranteed
-                    // anyway, so one bad record must not block the ones behind it.
-                    $this->logger->error('Failed to project an audit record into the transparency log', ['auditLogId' => (string) $id, 'exception' => $e]);
-                    if (++$failures >= self::MAX_CONSECUTIVE_FAILURES) {
-                        throw $e;
-                    }
-
-                    continue;
-                }
-
-                if ($inserted > 0 && !$suppressOutOfOrderLogging) {
-                    $this->logIfAppendedOutOfOrder($record, $highestProjected, $minEventAgeSeconds, $leafIndex + 1);
-                }
-
-                // each inserted row consumes exactly one leaf index
-                $leafIndex += $inserted;
-                $projected += $inserted;
-            }
-
-            $em->clear();
-
-            if ($onProgress !== null && $pending !== []) {
-                $onProgress($projected, $leafIndex);
-            }
-
-            if ($signal?->isTriggered()) {
-                break;
-            }
-        } while (\count($pending) === self::BATCH_SIZE);
+            } while (\count($pending) === self::BATCH_SIZE);
+        } finally {
+            $this->statsd->increment('packagist.transparency_log.projector.log_entries_projected', $projected);
+        }
 
         return $projected;
+    }
+
+    private function getOldestQueuedAgeSeconds(): int
+    {
+        $oldest = $this->queueRepository->getOldestQueuedId();
+        if ($oldest === null) {
+            return 0;
+        }
+
+        return max(0, time() - $oldest->getDateTime()->getTimestamp());
     }
 
     /**
