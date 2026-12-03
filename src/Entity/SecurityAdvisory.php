@@ -275,16 +275,25 @@ class SecurityAdvisory
         if (null === $this->getSourceRemoteId($source)) {
             $this->sources->add(new SecurityAdvisorySource($this, $remoteId, $source, $severity));
 
-            // FriendsOfPhp source is curated by PHP developer, trust that data over data from GitHub
-            if ($source === FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME) {
-                $this->source = $source;
-                $this->remoteId = $remoteId;
-            } elseif ($source === GitHubSecurityAdvisoriesSource::SOURCE_NAME && GitHubRepositorySecurityAdvisoriesSource::isRepositorySource($this->source)) {
-                // reviewed advisories from the GitHub database take over from the repository's own copy
+            if (self::getSourcePriority($source) > self::getSourcePriority($this->source)) {
                 $this->source = $source;
                 $this->remoteId = $remoteId;
             }
         }
+    }
+
+    /**
+     * Which source's data the advisory shows: the maintainers' own repository advisory, which they can edit
+     * directly, then FriendsOfPHP, curated by PHP developers, then the GitHub Advisory Database.
+     */
+    private static function getSourcePriority(string $sourceName): int
+    {
+        return match (true) {
+            GitHubRepositorySecurityAdvisoriesSource::isRepositorySource($sourceName) => 3,
+            FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME === $sourceName => 2,
+            GitHubSecurityAdvisoriesSource::SOURCE_NAME === $sourceName => 1,
+            default => 0,
+        };
     }
 
     public function removeSource(string $sourceName): bool
@@ -294,9 +303,17 @@ class SecurityAdvisory
                 $this->sources->removeElement($source);
 
                 // Removing the main source that is used synchronize all the data needs "promote" a new source to make sure the advisory keeps getting updated
-                if ($sourceName === $this->source && $newMainSource = $this->sources->first()) {
-                    $this->remoteId = $newMainSource->getRemoteId();
-                    $this->source = $newMainSource->getSource();
+                if ($sourceName === $this->source) {
+                    $newMainSource = null;
+                    foreach ($this->sources as $candidate) {
+                        if (null === $newMainSource || self::getSourcePriority($candidate->getSource()) > self::getSourcePriority($newMainSource->getSource())) {
+                            $newMainSource = $candidate;
+                        }
+                    }
+                    if (null !== $newMainSource) {
+                        $this->remoteId = $newMainSource->getRemoteId();
+                        $this->source = $newMainSource->getSource();
+                    }
                 }
 
                 return true;
