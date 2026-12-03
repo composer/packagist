@@ -141,12 +141,13 @@ class SupportControllerTest extends IntegrationTestCase
         self::assertNotNull($first);
 
         $this->client->enableProfiler();
+        $emailsBefore = \count(self::getMailerMessages());
         $crawler = $this->client->request('GET', '/2fa/lost');
 
         $this->assertResponseIsSuccessful();
         $this->assertStringContainsString($first->publicId, $crawler->filter('body')->html());
         $this->assertCount(0, $crawler->filter('button:contains("Request a reset"), input[value="Request a reset"]'));
-        $this->assertEmailCount(0);
+        $this->assertCount(0, self::mailerMessagesSince($emailsBefore));
 
         self::assertCount(1, self::getEM()->getRepository(SupportRequest::class)->findBy(['user' => $user]));
     }
@@ -240,14 +241,15 @@ class SupportControllerTest extends IntegrationTestCase
         self::assertStringContainsString('It has already been actioned.', $crawler->filter('.alert')->text());
 
         $this->client->enableProfiler();
+        $emailsBefore = \count(self::getMailerMessages());
         $text = $this->client->submit($crawler->selectButton('This was not me — report it')->form())->filter('.alert')->text();
 
         self::assertStringContainsString('Two-factor authentication was switched off', $text);
         self::assertStringNotContainsString('has not been changed', $text);
 
         // Admins get told, at high priority.
-        $this->assertEmailCount(1);
-        $alert = $this->getMailerMessages()[0];
+        $this->assertCount(1, self::mailerMessagesSince($emailsBefore));
+        $alert = self::mailerMessagesSince($emailsBefore)[0];
         self::assertStringContainsString('DISPUTED', (string) $alert->getSubject());
 
         $em->clear();
@@ -257,9 +259,10 @@ class SupportControllerTest extends IntegrationTestCase
 
         // The link deliberately never expires, so a second click must not raise the alarm twice.
         $this->client->enableProfiler();
+        $emailsBefore = \count(self::getMailerMessages());
         $this->client->submit($crawler->selectButton('This was not me — report it')->form());
         $this->assertResponseIsSuccessful();
-        $this->assertEmailCount(0);
+        $this->assertCount(0, self::mailerMessagesSince($emailsBefore));
 
         $em->clear();
         self::assertCount(1, $this->reloadRequest()->messages);
@@ -289,11 +292,12 @@ class SupportControllerTest extends IntegrationTestCase
 
         // The same form again, as a refresh or an impatient second click would send it.
         $this->client->enableProfiler();
+        $emailsBefore = \count(self::getMailerMessages());
         $text = $this->client->submit($form)->filter('.alert')->text();
 
         self::assertStringContainsString('has been cancelled', $text);
         self::assertStringNotContainsString('was switched off', $text);
-        $this->assertEmailCount(0);
+        $this->assertCount(0, self::mailerMessagesSince($emailsBefore));
 
         self::getEM()->clear();
         self::assertCount(1, $this->reloadRequest()->messages, 'no second note for the same cancellation');
@@ -323,11 +327,12 @@ class SupportControllerTest extends IntegrationTestCase
         $this->assertResponseIsSuccessful();
 
         $this->client->enableProfiler();
+        $emailsBefore = \count(self::getMailerMessages());
         $text = $this->client->submit($crawler->selectButton('This was not me — cancel the request')->form())->filter('.alert')->text();
 
         self::assertStringContainsString('has been cancelled', $text);
         self::assertStringNotContainsString('was switched off', $text);
-        $this->assertEmailCount(0);
+        $this->assertCount(0, self::mailerMessagesSince($emailsBefore));
     }
 
     public function testCancelLinkRejectsAWrongToken(): void
@@ -851,6 +856,7 @@ class SupportControllerTest extends IntegrationTestCase
                 'package_url_change_request[repository]' => 'https://example.org/moved/'.$which,
                 'package_url_change_request[description]' => 'The org was renamed, see commit '.$which.'.',
             ]);
+            $emailsBefore = \count(self::getMailerMessages());
             $this->client->submit($form);
             $this->assertResponseRedirects('/contact');
         }
@@ -861,7 +867,7 @@ class SupportControllerTest extends IntegrationTestCase
         // the proof for the added package reaches the admin too
         self::assertStringContainsString('see commit two.', $request->messages->last()->contents);
         // and the admins hear about the addition as they did about the original
-        $this->assertEmailCount(1);
+        $this->assertCount(1, self::mailerMessagesSince($emailsBefore));
     }
 
     public function testPackageUrlChangeRefilingCorrectsTheRequestedUrl(): void

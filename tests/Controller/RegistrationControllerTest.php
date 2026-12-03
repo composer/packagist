@@ -256,12 +256,13 @@ class RegistrationControllerTest extends IntegrationTestCase
             'update_email_form[email]' => 'emailB@example.com',
         ]);
 
+        $emailsBefore = \count(self::getMailerMessages());
         $this->client->submit($form);
         $this->assertResponseStatusCodeSame(302);
 
         // Capture the new confirmation email sent to email B
-        $this->assertEmailCount(1); // One email sent in this request
-        $emailB = $this->getMailerMessage();
+        $this->assertCount(1, self::mailerMessagesSince($emailsBefore)); // One email sent in this request
+        $emailB = self::mailerMessagesSince($emailsBefore)[0];
         $this->assertNotNull($emailB);
         $emailBBody = $emailB->getTextBody();
 

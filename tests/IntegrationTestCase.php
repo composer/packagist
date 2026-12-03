@@ -20,6 +20,7 @@ use Predis\Client;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 use Symfony\Component\DomCrawler\Crawler;
+use Symfony\Component\Mime\RawMessage;
 
 class IntegrationTestCase extends WebTestCase
 {
@@ -119,6 +120,17 @@ class IntegrationTestCase extends WebTestCase
             $matching,
             $formCrawler->html()."\nShould find an error message within the form: '$message'",
         );
+    }
+
+    /**
+     * The mailer assertions cover every request of a test, so take $before as \count(self::getMailerMessages())
+     * ahead of the request under test to look at its emails only.
+     *
+     * @return list<RawMessage>
+     */
+    protected static function mailerMessagesSince(int $before): array
+    {
+        return \array_slice(self::getMailerMessages(), $before);
     }
 
     /**
