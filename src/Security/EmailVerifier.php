@@ -17,18 +17,20 @@ use App\Entity\User;
 use App\Util\DoctrineTrait;
 use Doctrine\Persistence\ManagerRegistry;
 use Symfony\Bridge\Twig\Mime\TemplatedEmail;
+use Symfony\Component\HttpFoundation\Exception\SignedUriException;
 use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\UriSigner;
 use Symfony\Component\Mailer\MailerInterface;
+use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 use Symfony\Component\Security\Core\User\UserInterface;
-use SymfonyCasts\Bundle\VerifyEmail\Exception\VerifyEmailExceptionInterface;
-use SymfonyCasts\Bundle\VerifyEmail\VerifyEmailHelperInterface;
 
 class EmailVerifier
 {
     use DoctrineTrait;
 
     public function __construct(
-        private VerifyEmailHelperInterface $verifyEmailHelper,
+        private UrlGeneratorInterface $urlGenerator,
+        private UriSigner $uriSigner,
         private MailerInterface $mailer,
         private ManagerRegistry $doctrine,
     ) {
@@ -40,17 +42,11 @@ class EmailVerifier
             throw new \UnexpectedValueException('Expected '.User::class.', got '.$user::class);
         }
 
-        $signatureComponents = $this->verifyEmailHelper->generateSignature(
-            $verifyEmailRouteName,
-            (string) $user->getId(),
-            $user->getEmail(),
-            ['id' => $user->getId()]
-        );
+        $url = $this->urlGenerator->generate($verifyEmailRouteName, ['id' => $user->getId()], UrlGeneratorInterface::ABSOLUTE_URL);
 
         $context = $email->getContext();
-        $context['signedUrl'] = $signatureComponents->getSignedUrl();
-        $context['expiresAtMessageKey'] = $signatureComponents->getExpirationMessageKey();
-        $context['expiresAtMessageData'] = $signatureComponents->getExpirationMessageData();
+        // the email is the signature's version, so changing it invalidates links sent to the old address
+        $context['signedUrl'] = $this->uriSigner->sign($url, new \DateInterval('PT1H'), $user->getEmail());
 
         $email->context($context);
 
@@ -58,7 +54,7 @@ class EmailVerifier
     }
 
     /**
-     * @throws VerifyEmailExceptionInterface
+     * @throws SignedUriException
      */
     public function handleEmailConfirmation(Request $request, UserInterface $user): void
     {
@@ -67,7 +63,7 @@ class EmailVerifier
         }
 
         $emailToVerify = $user->getEmail();
-        $this->verifyEmailHelper->validateEmailConfirmationFromRequest($request, (string) $user->getId(), $emailToVerify);
+        $this->uriSigner->verify($request, $emailToVerify);
         $user->setEnabled(true);
 
         $this->getEM()->persist(AuditRecord::userVerified($user, $user, $emailToVerify));

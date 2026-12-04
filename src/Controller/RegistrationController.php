@@ -22,6 +22,8 @@ use App\Security\EmailVerifier;
 use App\Security\UserChecker;
 use Psr\Clock\ClockInterface;
 use Symfony\Bridge\Twig\Mime\TemplatedEmail;
+use Symfony\Component\HttpFoundation\Exception\ExpiredSignedUriException;
+use Symfony\Component\HttpFoundation\Exception\SignedUriException;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Mime\Address;
@@ -29,7 +31,6 @@ use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Core\Exception\AuthenticationException;
 use Symfony\Component\Security\Http\Authentication\UserAuthenticatorInterface;
-use SymfonyCasts\Bundle\VerifyEmail\Exception\VerifyEmailExceptionInterface;
 
 class RegistrationController extends Controller
 {
@@ -175,8 +176,11 @@ class RegistrationController extends Controller
         // validate email confirmation link, sets User::isVerified=true and persists
         try {
             $this->emailVerifier->handleEmailConfirmation($request, $user);
-        } catch (VerifyEmailExceptionInterface $exception) {
-            $this->addFlash('verify_email_error', $exception->getReason());
+        } catch (SignedUriException $exception) {
+            $this->addFlash('verify_email_error', \sprintf(
+                'The link to verify your email %s. Please request a new link.',
+                $exception instanceof ExpiredSignedUriException ? 'has expired' : 'is invalid'
+            ));
 
             return $this->redirectToRoute('register');
         }
