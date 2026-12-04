@@ -54,7 +54,7 @@ class EmailVerifier
     }
 
     /**
-     * @return bool false if the email was verified already, in which case nothing changes
+     * @return bool false if the account was enabled and its email confirmed already, in which case nothing changes
      *
      * @throws SignedUriException
      */
@@ -67,11 +67,14 @@ class EmailVerifier
         $emailToVerify = $user->getEmail();
         $this->uriSigner->verify($request, $emailToVerify);
 
-        if ($user->isEnabled()) {
+        // An enabled account can still have an address that is not confirmed, for example after an
+        // address change on the profile page. A link sent to that address must confirm it.
+        if ($user->isEnabled() && $user->isEmailVerified()) {
             return false;
         }
 
         $user->setEnabled(true);
+        $user->markEmailVerified(new \DateTimeImmutable());
 
         $this->getEM()->persist(AuditRecord::userVerified($user, $user, $emailToVerify));
         $this->getEM()->persist($user);

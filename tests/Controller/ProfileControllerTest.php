@@ -16,6 +16,7 @@ use App\Entity\AuditRecord;
 use App\Entity\PackageFreezeReason;
 use App\Entity\User;
 use App\Log\AuditLogEventType;
+use App\Security\EmailChangeRateLimiter;
 use App\Tests\IntegrationTestCase;
 use Symfony\Component\Mime\Email;
 
@@ -49,7 +50,7 @@ class ProfileControllerTest extends IntegrationTestCase
         $this->assertResponseStatusCodeSame(302);
 
         $recipients = array_map(static fn (Email $mail) => $mail->getTo()[0]->getAddress(), $this->getMailerMessages());
-        $this->assertEqualsCanonicalizing([$oldEmail, $newEmail], $recipients, 'Notification should have been sent to both old and new email');
+        $this->assertEqualsCanonicalizing([$oldEmail, $newEmail, $newEmail], $recipients, 'Notification should have been sent to both old and new email, and a confirmation link to the new one');
 
         $em = self::getEM();
         $em->clear();
@@ -59,6 +60,7 @@ class ProfileControllerTest extends IntegrationTestCase
         $this->assertSame($newUsername, $user->getUsername());
         $this->assertNull($user->getPasswordRequestedAt());
         $this->assertNull($user->getConfirmationToken());
+        $this->assertFalse($user->isEmailVerified(), 'a new address is unconfirmed until its link is followed');
 
         $emailAuditRecord = $em->getRepository(AuditRecord::class)->findOneBy([
             'type' => AuditLogEventType::EmailChanged,
@@ -80,6 +82,324 @@ class ProfileControllerTest extends IntegrationTestCase
         $this->assertSame($user->getUsernameCanonical(), $usernameAuditRecord->attributes['actor']['username'] ?? null);
     }
 
+    public function testAChangedEmailIsConfirmedThroughTheEmailedLink(): void
+    {
+        $user = self::createUser();
+        $this->store($user);
+        $this->client->loginUser($user);
+
+        $crawler = $this->client->request('GET', '/profile/edit');
+        $this->client->submit($crawler->selectButton('Update')->form(), [
+            'packagist_user_profile[email]' => 'new-email@example.org',
+        ]);
+        self::assertResponseRedirects('/profile/');
+        // Read the link now: the test client only keeps the emails of the last request.
+        $link = $this->confirmationLink('new-email@example.org');
+
+        $crawler = $this->client->request('GET', '/profile/edit');
+        self::assertSame('Not confirmed', trim($crawler->filter('.email-confirmation-status')->text()));
+        self::assertCount(1, $crawler->selectButton('Send a confirmation link'));
+
+        $this->client->request('GET', $link);
+        self::assertResponseRedirects('/profile/edit');
+
+        $crawler = $this->client->request('GET', '/profile/edit');
+        self::assertSame('Confirmed', trim($crawler->filter('.email-confirmation-status')->text()));
+
+        self::assertTrue($this->reloadUser($user)->isEmailVerified());
+    }
+
+    public function testAProfileSaveThatKeepsTheAddressKeepsItConfirmed(): void
+    {
+        $user = self::createUser();
+        $this->store($user);
+        $this->client->loginUser($user);
+
+        // Only the letter case is different, so it is the same address.
+        $crawler = $this->client->request('GET', '/profile/edit');
+        $this->client->submit($crawler->selectButton('Update')->form(), [
+            'packagist_user_profile[email]' => 'Test@Example.org',
+            'packagist_user_profile[username]' => 'renamed',
+        ]);
+        self::assertResponseRedirects('/profile/');
+
+        self::assertTrue($this->reloadUser($user)->isEmailVerified());
+        foreach ($this->getMailerMessages() as $mail) {
+            self::assertInstanceOf(Email::class, $mail);
+            self::assertNotSame('Please confirm your email', $mail->getSubject());
+        }
+    }
+
+    public function testAProfileSaveWithoutANewAddressSendsNoConfirmationLink(): void
+    {
+        $user = self::createUser(emailVerified: false);
+        $this->store($user);
+        $this->client->loginUser($user);
+
+        $crawler = $this->client->request('GET', '/profile/edit');
+        $this->client->submit($crawler->selectButton('Update')->form(), [
+            'packagist_user_profile[username]' => 'renamed',
+        ]);
+        self::assertResponseRedirects('/profile/');
+
+        self::assertFalse($this->reloadUser($user)->isEmailVerified());
+        foreach ($this->getMailerMessages() as $mail) {
+            self::assertInstanceOf(Email::class, $mail);
+            self::assertNotSame('Please confirm your email', $mail->getSubject());
+        }
+    }
+
+    public function testAnInvalidAddressChangeKeepsShowingTheAddressAsConfirmed(): void
+    {
+        $user = self::createUser();
+        $other = self::createUser('other', 'other@example.org');
+        $this->store($user, $other);
+        $this->client->loginUser($user);
+
+        // The address belongs to another account, so the form is not valid and nothing is saved.
+        $crawler = $this->client->request('GET', '/profile/edit');
+        $crawler = $this->client->submit($crawler->selectButton('Update')->form(), [
+            'packagist_user_profile[email]' => 'other@example.org',
+        ]);
+        self::assertResponseStatusCodeSame(422);
+
+        self::assertSame('Confirmed', trim($crawler->filter('.email-confirmation-status')->text()));
+        self::assertCount(0, $crawler->filter('#send-email-confirmation'));
+        self::assertTrue($this->reloadUser($user)->isEmailVerified());
+    }
+
+    public function testAnUnconfirmedUserCanRequestAConfirmationLink(): void
+    {
+        $user = self::createUser(emailVerified: false);
+        $this->store($user);
+        $this->client->loginUser($user);
+
+        $crawler = $this->client->request('GET', '/profile/edit');
+        $this->client->submit($crawler->filter('#send-email-confirmation')->form());
+        self::assertResponseRedirects('/profile/edit');
+
+        $this->client->request('GET', $this->confirmationLink('test@example.org'));
+        self::assertTrue($this->reloadUser($user)->isEmailVerified());
+    }
+
+    public function testASecondConfirmationLinkIsNotSentWithinTheWaitTime(): void
+    {
+        $user = self::createUser(emailVerified: false);
+        $this->store($user);
+        $this->client->loginUser($user);
+
+        $crawler = $this->client->request('GET', '/profile/edit');
+        $this->client->submit($crawler->filter('#send-email-confirmation')->form());
+        self::assertEmailCount(1);
+
+        $crawler = $this->client->request('GET', '/profile/edit');
+        $this->client->submit($crawler->filter('#send-email-confirmation')->form());
+        self::assertResponseRedirects('/profile/edit');
+        self::assertEmailCount(1);
+
+        $crawler = $this->client->followRedirect();
+        self::assertStringContainsString('Please wait before you request another link.', $crawler->filter('.flash-container')->text());
+    }
+
+    public function testAnAddressChangeWithinTheWaitTimeIsSavedWithoutAConfirmationLink(): void
+    {
+        $user = self::createUser(emailVerified: false);
+        $this->store($user);
+        $this->client->loginUser($user);
+
+        $crawler = $this->client->request('GET', '/profile/edit');
+        $this->client->submit($crawler->filter('#send-email-confirmation')->form());
+
+        $crawler = $this->client->request('GET', '/profile/edit');
+        $before = \count(self::getMailerMessages());
+        $this->client->submit($crawler->selectButton('Update')->form(), [
+            'packagist_user_profile[email]' => 'new-email@example.org',
+        ]);
+        self::assertResponseRedirects('/profile/');
+
+        self::assertSame('new-email@example.org', $this->reloadUser($user)->getEmail());
+        foreach (self::mailerMessagesSince($before) as $mail) {
+            self::assertInstanceOf(Email::class, $mail);
+            self::assertNotSame('Please confirm your email', $mail->getSubject());
+        }
+    }
+
+    public function testTooManyEmailChangesAreRefused(): void
+    {
+        $user = self::createUser();
+        $this->store($user);
+        $this->client->loginUser($user);
+
+        for ($i = 1; $i <= EmailChangeRateLimiter::MAX_PER_HOUR; ++$i) {
+            $crawler = $this->client->request('GET', '/profile/edit');
+            $this->client->submit($crawler->selectButton('Update')->form(), [
+                'packagist_user_profile[email]' => 'change'.$i.'@example.org',
+            ]);
+            self::assertResponseRedirects('/profile/');
+        }
+
+        $crawler = $this->client->request('GET', '/profile/edit');
+        $before = \count(self::getMailerMessages());
+        $crawler = $this->client->submit($crawler->selectButton('Update')->form(), [
+            'packagist_user_profile[email]' => 'one-too-many@example.org',
+        ]);
+        self::assertResponseStatusCodeSame(422);
+        self::assertStringContainsString('You changed your email address too often.', $crawler->text());
+        self::assertSame([], self::mailerMessagesSince($before));
+        self::assertSame('change'.EmailChangeRateLimiter::MAX_PER_HOUR.'@example.org', $this->reloadUser($user)->getEmail());
+    }
+
+    public function testAnAdminEmailChangeSendsAConfirmationLink(): void
+    {
+        $admin = self::createUser('admin', 'admin@example.org', roles: ['ROLE_ADMIN']);
+        $user = self::createUser('johndoe', 'john@example.org');
+        $this->store($admin, $user);
+
+        $this->client->loginUser($admin);
+        $this->changeEmailAsAdmin('johndoe', 'john@example.com');
+
+        $mails = [];
+        foreach ($this->getMailerMessages() as $mail) {
+            self::assertInstanceOf(Email::class, $mail);
+            $mails[] = [$mail->getTo()[0]->getAddress(), $mail->getSubject()];
+        }
+        self::assertContains(['john@example.org', 'A change has been made to your Packagist.org account'], $mails);
+        self::assertContains(['john@example.com', 'A change has been made to your Packagist.org account'], $mails);
+        $link = $this->confirmationLink('john@example.com');
+
+        $reloaded = $this->reloadUser($user);
+        self::assertSame('john@example.com', $reloaded->getEmail());
+        self::assertFalse($reloaded->isEmailVerified());
+
+        $this->client->loginUser($reloaded);
+        $this->client->request('GET', $link);
+        self::assertTrue($this->reloadUser($user)->isEmailVerified());
+    }
+
+    public function testAnAdminEmailChangeIsNotRateLimited(): void
+    {
+        $admin = self::createUser('admin', 'admin@example.org', roles: ['ROLE_ADMIN']);
+        $user = self::createUser('johndoe', 'john@example.org', emailVerified: false);
+        $this->store($admin, $user);
+
+        $this->client->loginUser($user);
+        $crawler = $this->client->request('GET', '/profile/edit');
+        $this->client->submit($crawler->filter('#send-email-confirmation')->form());
+        self::assertEmailCount(1);
+
+        $this->client->loginUser($admin);
+        $this->changeEmailAsAdmin('johndoe', 'john@example.com');
+
+        $this->confirmationLink('john@example.com');
+    }
+
+    public function testAConfirmationLinkIsNotSentWithoutAValidToken(): void
+    {
+        $user = self::createUser(emailVerified: false);
+        $this->store($user);
+        $this->client->loginUser($user);
+
+        $this->client->request('POST', '/profile/email/send-confirmation', ['token' => 'invalid']);
+        self::assertResponseRedirects('/profile/edit');
+
+        self::assertEmailCount(0);
+    }
+
+    public function testAConfirmationLinkStopsWorkingOnceTheAddressChanges(): void
+    {
+        $user = self::createUser(emailVerified: false);
+        $this->store($user);
+        $this->client->loginUser($user);
+
+        $crawler = $this->client->request('GET', '/profile/edit');
+        $this->client->submit($crawler->filter('#send-email-confirmation')->form());
+        $link = $this->confirmationLink('test@example.org');
+
+        $crawler = $this->client->request('GET', '/profile/edit');
+        $this->client->submit($crawler->selectButton('Update')->form(), [
+            'packagist_user_profile[email]' => 'other@example.org',
+        ]);
+
+        // The link was sent to test@example.org, which is no longer the address on the account.
+        $this->client->request('GET', $link);
+        self::assertResponseRedirects('/profile/edit');
+        $crawler = $this->client->followRedirect();
+        self::assertStringContainsString('The link to confirm your email address is invalid.', $crawler->filter('.flash-container')->text());
+        self::assertFalse($this->reloadUser($user)->isEmailVerified());
+    }
+
+    public function testAConfirmationLinkOpenedTwiceSaysTheAddressWasAlreadyConfirmed(): void
+    {
+        $user = self::createUser(emailVerified: false);
+        $this->store($user);
+        $this->client->loginUser($user);
+
+        $crawler = $this->client->request('GET', '/profile/edit');
+        $this->client->submit($crawler->filter('#send-email-confirmation')->form());
+        $link = $this->confirmationLink('test@example.org');
+
+        $this->client->request('GET', $link);
+        $crawler = $this->client->followRedirect();
+        self::assertStringContainsString('Your email address test@example.org is confirmed.', $crawler->filter('.flash-container')->text());
+
+        $this->client->request('GET', $link);
+        $crawler = $this->client->followRedirect();
+        self::assertStringContainsString('Your email address test@example.org was already confirmed.', $crawler->filter('.flash-container')->text());
+    }
+
+    public function testAConfirmationLinkOnlyWorksForTheAccountItWasSentFor(): void
+    {
+        $owner = self::createUser('owner', 'owner@example.org', emailVerified: false);
+        $other = self::createUser('other', 'other@example.org', emailVerified: false);
+        $this->store($owner, $other);
+
+        $this->client->loginUser($owner);
+        $crawler = $this->client->request('GET', '/profile/edit');
+        $this->client->submit($crawler->filter('#send-email-confirmation')->form());
+        $link = $this->confirmationLink('owner@example.org');
+
+        $this->client->loginUser($other);
+        $this->client->request('GET', $link);
+        self::assertResponseRedirects('/profile/edit');
+
+        self::assertFalse($this->reloadUser($other)->isEmailVerified());
+        self::assertFalse($this->reloadUser($owner)->isEmailVerified());
+    }
+
+    private function changeEmailAsAdmin(string $username, string $email): void
+    {
+        $crawler = $this->client->request('GET', '/users/'.$username.'/');
+        $this->client->submit($crawler->selectButton('Update Email')->form(), [
+            'admin_update_email_form[email]' => $email,
+        ]);
+        self::assertResponseRedirects('/users/'.$username.'/');
+    }
+
+    private function confirmationLink(string $address): string
+    {
+        foreach ($this->getMailerMessages() as $mail) {
+            if (!$mail instanceof Email || $mail->getSubject() !== 'Please confirm your email' || $mail->getTo()[0]->getAddress() !== $address) {
+                continue;
+            }
+
+            self::assertSame(1, preg_match('{/profile/email/confirm\?\S+}', $mail->getTextBody() ?? '', $match), 'The mail carries a confirmation link');
+
+            return $match[0];
+        }
+
+        self::fail('No confirmation link was sent to '.$address);
+    }
+
+    private function reloadUser(User $user): User
+    {
+        $em = self::getEM();
+        $em->clear();
+        $reloaded = $em->getRepository(User::class)->find($user->getId());
+        self::assertNotNull($reloaded);
+
+        return $reloaded;
+    }
+
     public function testPublicProfileLinksToAuditLog(): void
     {
         $user = self::createUser();
@@ -95,21 +415,23 @@ class ProfileControllerTest extends IntegrationTestCase
         self::assertStringContainsString('noindex', (string) $auditLink->attr('rel'));
     }
 
-    public function testAdminSeesEmailConfirmedFlagOnProfile(): void
+    public function testAdminSeesAccountEnabledAndEmailConfirmedOnProfile(): void
     {
         $admin = self::createUser('admin', 'admin@example.org', roles: ['ROLE_ADMIN']);
-        $unconfirmed = self::createUser('bob', 'bob@example.org', enabled: false);
-        $this->store($admin, $unconfirmed);
+        $disabled = self::createUser('bob', 'bob@example.org', enabled: false, emailVerified: false);
+        // Enabled, but the current address is not confirmed, for example after an address change.
+        $unconfirmed = self::createUser('johndoe', 'john@example.org', emailVerified: false);
+        $confirmed = self::createUser('jane', 'jane@example.org');
+        $this->store($admin, $disabled, $unconfirmed, $confirmed);
 
         $this->client->loginUser($admin);
 
-        // An unconfirmed (disabled) account is flagged with a red "No".
-        $crawler = $this->client->request('GET', '/users/bob/');
-        self::assertResponseIsSuccessful();
-        $metadata = $crawler->filter('.dl-horizontal');
-        self::assertStringContainsString('Email Confirmed:', $metadata->text());
-        self::assertSame('No', $metadata->filter('.text-danger')->text());
-        self::assertCount(0, $metadata->filter('.text-success'));
+        foreach (['bob' => ['No', 'No'], 'johndoe' => ['Yes', 'No'], 'jane' => ['Yes', 'Yes']] as $username => [$enabled, $emailConfirmed]) {
+            $crawler = $this->client->request('GET', '/users/'.$username.'/');
+            self::assertResponseIsSuccessful();
+            self::assertSame($enabled, trim($crawler->filter('.account-enabled')->text()), $username);
+            self::assertSame($emailConfirmed, trim($crawler->filter('.email-confirmed')->text()), $username);
+        }
     }
 
     public function testEmailConfirmedFlagHiddenFromNonAdmins(): void
@@ -118,6 +440,7 @@ class ProfileControllerTest extends IntegrationTestCase
 
         $crawler = $this->client->request('GET', '/users/bob/');
         self::assertResponseIsSuccessful();
+        self::assertStringNotContainsString('Account Enabled:', $crawler->html());
         self::assertStringNotContainsString('Email Confirmed:', $crawler->html());
     }
 

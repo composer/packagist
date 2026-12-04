@@ -173,6 +173,7 @@ class RegistrationController extends Controller
             return $this->redirectToRoute('register');
         }
 
+        $wasEnabled = $user->isEnabled();
         try {
             $verified = $this->emailVerifier->handleEmailConfirmation($request, $user);
         } catch (SignedUriException $exception) {
@@ -185,7 +186,9 @@ class RegistrationController extends Controller
         }
 
         // the link must only log in once, it stays valid for an hour and may be opened by others (mail scanners, forwards)
-        if (!$verified) {
+        // only the call that enabled the account logs in: an enabled account whose address was not confirmed yet
+        // gets the address confirmed, but must log in with its password
+        if (!$verified || $wasEnabled) {
             $this->addFlash('info', 'Your email address has already been verified. Please log in.');
 
             return $this->redirectToRoute('login');
