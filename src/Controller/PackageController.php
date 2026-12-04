@@ -357,7 +357,7 @@ class PackageController extends Controller
 
                 return $this->redirectToRoute('view_package', ['name' => $package->getName()]);
             } catch (\Exception $e) {
-                $logger->critical($e->getMessage(), ['exception', $e]);
+                $logger->critical($e->getMessage(), ['exception' => $e]);
                 $this->addFlash('error', $package->getName().' could not be saved.');
             }
         }
@@ -1277,7 +1277,7 @@ class PackageController extends Controller
             } catch (MaintainerChangeException $e) {
                 $this->addFlash('error', $e->getMessage().'.');
             } catch (\Exception $e) {
-                $logger->critical($e->getMessage(), ['exception', $e]);
+                $logger->critical($e->getMessage(), ['exception' => $e]);
                 $this->addFlash('error', 'The maintainer could not be added.');
             }
         }
@@ -1313,7 +1313,7 @@ class PackageController extends Controller
             } catch (MaintainerChangeException $e) {
                 $this->addFlash('error', $e->getMessage().'.');
             } catch (\Exception $e) {
-                $logger->critical($e->getMessage(), ['exception', $e]);
+                $logger->critical($e->getMessage(), ['exception' => $e]);
                 $this->addFlash('error', 'The maintainer could not be removed.');
             }
         }
@@ -1357,7 +1357,7 @@ class PackageController extends Controller
         } catch (MaintainerChangeException $e) {
             $this->addFlash('error', $e->getMessage().'.');
         } catch (\Exception $e) {
-            $logger->critical($e->getMessage(), ['exception', $e]);
+            $logger->critical($e->getMessage(), ['exception' => $e]);
             $this->addFlash('error', 'The package could not be transferred.');
         }
 
