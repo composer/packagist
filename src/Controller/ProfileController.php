@@ -28,6 +28,8 @@ use App\Form\Type\UnfreezeType;
 use App\Model\DownloadManager;
 use App\Model\FavoriteManager;
 use App\Security\AdvancedAccountProtection\AdvancedAccountProtection;
+use App\Security\EmailChangeHandler;
+use App\Security\EmailChangeRateLimiter;
 use App\Security\EmailConfirmationRateLimiter;
 use App\Security\EmailVerifier;
 use App\Security\UserNotifier;
@@ -36,11 +38,10 @@ use App\Security\Voter\AdminActions;
 use Pagerfanta\Doctrine\ORM\QueryAdapter;
 use Pagerfanta\Pagerfanta;
 use Psr\Log\LoggerInterface;
-use Symfony\Bridge\Twig\Mime\TemplatedEmail;
+use Symfony\Component\Form\FormError;
 use Symfony\Component\Form\FormInterface;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
-use Symfony\Component\Mime\Address;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 use Symfony\Component\Security\Csrf\CsrfTokenManagerInterface;
@@ -164,7 +165,7 @@ class ProfileController extends Controller
 
     #[IsGranted(AdminActions::ChangeUserEmail->value, 'user')]
     #[Route(path: '/users/{name}/email', name: 'admin_change_user_email', methods: ['POST'])]
-    public function adminChangeEmailAction(Request $req, #[VarName('name')] User $user, UserNotifier $userNotifier, LoggerInterface $logger, #[CurrentUser] User $admin): Response
+    public function adminChangeEmailAction(Request $req, #[VarName('name')] User $user, EmailChangeHandler $emailChangeHandler, LoggerInterface $logger, #[CurrentUser] User $admin): Response
     {
         $redirect = $this->redirectToRoute('user_profile', ['name' => $user->getUsername()]);
 
@@ -195,10 +196,9 @@ class ProfileController extends Controller
 
         try {
             $user->setEmail($newEmail);
-            $user->resetPasswordRequest();
-            $this->getEM()->persist(AuditRecord::emailChanged($user, $admin, $oldEmail));
-            $this->getEM()->persist($user);
-            $this->getEM()->flush();
+            $reason = 'Your email has been changed by an administrator from '.$oldEmail.' to '.$newEmail;
+            // An admin is not a mail flood risk, so the change always sends a confirmation link.
+            $linkSent = $emailChangeHandler->handleChange($user, $oldEmail, $admin, $reason, rateLimited: false);
         } catch (\Exception $e) {
             $logger->error('Failed to update user email', [
                 'user_id' => $user->getId(),
@@ -211,10 +211,7 @@ class ProfileController extends Controller
             return $redirect;
         }
 
-        $reason = 'Your email has been changed by an administrator from '.$oldEmail.' to '.$newEmail;
-        $userNotifier->notifyChange($oldEmail, $reason);
-        $userNotifier->notifyChange($newEmail, $reason);
-        $this->addFlash('success', 'Email address updated successfully.');
+        $this->addFlash('success', 'Email address updated successfully.'.($linkSent ? ' A confirmation link was sent to the new address.' : ''));
 
         return $redirect;
     }
@@ -231,7 +228,7 @@ class ProfileController extends Controller
 
     #[IsGranted(AccountActions::EditProfile->value)]
     #[Route(path: '/profile/edit', name: 'edit_profile')]
-    public function editAction(Request $request, UserNotifier $userNotifier, EmailVerifier $emailVerifier, EmailConfirmationRateLimiter $rateLimiter, string $mailFromEmail, string $mailFromName): Response
+    public function editAction(Request $request, UserNotifier $userNotifier, EmailChangeHandler $emailChangeHandler, EmailChangeRateLimiter $emailChangeRateLimiter): Response
     {
         $user = $this->getUser();
         if (!$user instanceof User) {
@@ -247,37 +244,35 @@ class ProfileController extends Controller
 
         $form->handleRequest($request);
 
+        if ($form->isSubmitted() && $form->isValid() && $oldEmail !== $user->getEmail() && !$emailChangeRateLimiter->acquire($user)) {
+            // The form error stops the save below, so the new address on $user is not saved.
+            $form->get('email')->addError(new FormError('You changed your email address too often. Please try again later.'));
+        }
+
         if ($form->isSubmitted() && $form->isValid()) {
             $diffs = array_filter([
                 $oldEmail !== $user->getEmail() ? 'email ('.$oldEmail.' => '.$user->getEmail().')' : null,
                 $oldUsername !== $user->getUsername() ? 'username ('.$oldUsername.' => '.$user->getUsername().')' : null,
             ]);
 
-            if (!empty($diffs)) {
-                $reason = \sprintf('Your %s has been changed', implode(' and ', $diffs));
+            $reason = \sprintf('Your %s has been changed', implode(' and ', $diffs));
 
-                if ($oldEmail !== $user->getEmail()) {
-                    $userNotifier->notifyChange($oldEmail, $reason);
-                    $user->resetPasswordRequest();
-                    $this->getEM()->persist(AuditRecord::emailChanged($user, $user, $oldEmail));
-                }
-
-                if ($oldUsername !== $user->getUsername()) {
-                    $this->getEM()->persist(AuditRecord::usernameChanged($user, $user, $oldUsername));
-                }
-
-                $userNotifier->notifyChange($user->getEmail(), $reason);
+            if ($oldUsername !== $user->getUsername()) {
+                $this->getEM()->persist(AuditRecord::usernameChanged($user, $user, $oldUsername));
             }
 
-            $this->getEM()->persist($user);
-            $this->getEM()->flush();
-
-            // A new address is saved as not confirmed (see User::setEmailCanonical()).
-            if ($oldEmail !== $user->getEmail() && !$user->isEmailVerified()) {
-                if ($this->sendEmailConfirmation($emailVerifier, $rateLimiter, $user, $mailFromEmail, $mailFromName)) {
+            if ($oldEmail !== $user->getEmail()) {
+                if ($emailChangeHandler->handleChange($user, $oldEmail, $user, $reason, rateLimited: true)) {
                     $this->addFlash('warning', 'We sent a confirmation link to '.$user->getEmail().'. Please confirm your new address.');
-                } else {
+                } elseif (!$user->isEmailVerified()) {
                     $this->addFlash('warning', 'Your new address is not confirmed. '.$this->waitMessage());
+                }
+            } else {
+                $this->getEM()->persist($user);
+                $this->getEM()->flush();
+
+                if (!empty($diffs)) {
+                    $userNotifier->notifyChange($user->getEmail(), $reason);
                 }
             }
 
@@ -291,7 +286,7 @@ class ProfileController extends Controller
     }
 
     #[Route(path: '/profile/email/send-confirmation', name: 'profile_send_email_confirmation', methods: ['POST'])]
-    public function sendEmailConfirmationAction(Request $request, #[CurrentUser] User $user, EmailVerifier $emailVerifier, EmailConfirmationRateLimiter $rateLimiter, string $mailFromEmail, string $mailFromName): Response
+    public function sendEmailConfirmationAction(Request $request, #[CurrentUser] User $user, EmailChangeHandler $emailChangeHandler): Response
     {
         if (!$this->isCsrfTokenValid('send_email_confirmation', $request->request->getString('token'))) {
             $this->addFlash('error', 'Invalid form submission, please try again.');
@@ -305,7 +300,7 @@ class ProfileController extends Controller
             return $this->redirectToRoute('edit_profile');
         }
 
-        if ($this->sendEmailConfirmation($emailVerifier, $rateLimiter, $user, $mailFromEmail, $mailFromName)) {
+        if ($emailChangeHandler->sendConfirmationLink($user, rateLimited: true)) {
             $this->addFlash('success', 'We sent a confirmation link to '.$user->getEmail().'.');
         } else {
             $this->addFlash('warning', $this->waitMessage());
@@ -333,30 +328,6 @@ class ProfileController extends Controller
         $this->addFlash('success', 'Your email address '.$user->getEmail().' is confirmed.');
 
         return $this->redirectToRoute('edit_profile');
-    }
-
-    /**
-     * Returns false if the link was not sent, because the user got a link less than
-     * EmailConfirmationRateLimiter::WAIT_MINUTES ago.
-     */
-    private function sendEmailConfirmation(EmailVerifier $emailVerifier, EmailConfirmationRateLimiter $rateLimiter, User $user, string $mailFromEmail, string $mailFromName): bool
-    {
-        if (!$rateLimiter->acquire($user)) {
-            return false;
-        }
-
-        $emailVerifier->sendEmailConfirmation(
-            'profile_confirm_email',
-            $user,
-            new TemplatedEmail()
-                ->from(new Address($mailFromEmail, $mailFromName))
-                ->to($user->getEmail())
-                ->subject('Please confirm your email')
-                ->htmlTemplate('registration/confirmation_email.html.twig')
-                ->textTemplate('registration/confirmation_email.txt.twig'),
-        );
-
-        return true;
     }
 
     private function waitMessage(): string
