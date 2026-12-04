@@ -403,9 +403,34 @@ const init = function () {
         });
     });
 
+    function copyRequireCommand(btn) {
+        var text = btn.closest('.requireme').querySelector('input').value;
+        navigator.clipboard?.writeText(text).then(function () {
+            btn.classList.add('is-copied');
+            setTimeout(function () {
+                btn.classList.remove('is-copied');
+            }, 2000);
+        }, () => {});
+    }
+
     on('.package', 'click', function (e) {
         if (e.target.matches('.requireme input')) {
             e.target.select();
+        }
+
+        var copyBtn = e.target.closest('.requireme-copy');
+        if (copyBtn) {
+            copyRequireCommand(copyBtn);
+            return;
+        }
+
+        // on mobile the copy button is hidden until hover, so a tap anywhere on the line copies it
+        var requireme = e.target.closest('.requireme');
+        if (requireme && window.matchMedia('(max-width: 767px)').matches) {
+            var btn = requireme.querySelector('.requireme-copy');
+            if (btn) {
+                copyRequireCommand(btn);
+            }
         }
     });
     if (document.querySelector('.package')?.dataset.forceCrawl) {
