@@ -1015,8 +1015,9 @@ class PackageController extends Controller
             'constraint' => $constraint,
             'versions' => array_map(static fn (VersionListItem $v): string => $v->getVersion(), $matches),
         ]);
-        // hidden versions would leak through a shared cache
-        if (!$canViewHidden) {
+        // hidden versions would leak through a shared cache, and users who see them get their own
+        // URL (hidden=1) so a cached response without them is never served to them
+        if (!$canViewHidden && !$req->query->has('hidden')) {
             $resp->setSharedMaxAge(300);
             $resp->headers->set(AbstractSessionListener::NO_AUTO_CACHE_CONTROL_HEADER, 'true');
         }

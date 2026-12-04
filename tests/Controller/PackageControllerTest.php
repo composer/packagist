@@ -1384,10 +1384,29 @@ class PackageControllerTest extends IntegrationTestCase
         $this->client->request('GET', '/packages/test/pkg/versions.json', ['constraint' => '^1.0']);
         self::assertSame(['1.2.0', '1.0.0'], json_decode((string) $this->client->getResponse()->getContent(), true)['versions']);
 
+        // the privileged URL must not be cacheable even for a visitor, or they could prime it
+        $this->client->request('GET', '/packages/test/pkg/versions.json', ['constraint' => '^1.0', 'hidden' => '1']);
+        self::assertSame(['1.2.0', '1.0.0'], json_decode((string) $this->client->getResponse()->getContent(), true)['versions']);
+        self::assertStringNotContainsString('s-maxage', (string) $this->client->getResponse()->headers->get('Cache-Control'));
+
         $this->client->loginUser($maintainer);
         $this->client->request('GET', '/packages/test/pkg/versions.json', ['constraint' => '^1.0']);
         self::assertSame(['1.2.0', '1.1.0', '1.0.0'], json_decode((string) $this->client->getResponse()->getContent(), true)['versions']);
         self::assertStringNotContainsString('s-maxage', (string) $this->client->getResponse()->headers->get('Cache-Control'));
+    }
+
+    public function testVersionFilterUsesASeparateUrlForUsersWhoSeeHiddenVersions(): void
+    {
+        $maintainer = self::createUser('owner', 'owner@example.org');
+        $package = self::createPackage('test/pkg', 'https://example.com/test/pkg', maintainers: [$maintainer]);
+        $this->store($maintainer, $package, ...array_map(static fn (int $minor) => self::createVersion($package, '1.'.$minor.'.0'), range(0, 5)));
+
+        $crawler = $this->client->request('GET', '/packages/test/pkg');
+        self::assertSame('/packages/test/pkg/versions.json', $crawler->filter('.versions-filter input')->attr('data-url'));
+
+        $this->client->loginUser($maintainer);
+        $crawler = $this->client->request('GET', '/packages/test/pkg');
+        self::assertSame('/packages/test/pkg/versions.json?hidden=1', $crawler->filter('.versions-filter input')->attr('data-url'));
     }
 
     public function testViewPackageVersionHiddenResponseIsNotSharedCached(): void
