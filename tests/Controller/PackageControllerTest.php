@@ -1334,6 +1334,81 @@ class PackageControllerTest extends IntegrationTestCase
         }
     }
 
+    public function testVersionsMatchingConstraint(): void
+    {
+        $package = self::createPackage('test/pkg', 'https://example.com/test/pkg');
+        $branch = self::createVersion($package, 'dev-main', defaultBranch: true);
+        $branch->setExtra(['branch-alias' => ['dev-main' => '2.x-dev']]);
+        $this->store($package, $branch, self::createVersion($package, '1.0.0'), self::createVersion($package, '2.0.0'), self::createVersion($package, '2.1.0'), self::createVersion($package, '2.2.0-beta1'));
+
+        $this->client->request('GET', '/packages/test/pkg/versions.json', ['constraint' => '^2.0']);
+        self::assertResponseIsSuccessful();
+        self::assertSame(['constraint' => '^2.0', 'versions' => ['2.1.0', '2.0.0']], json_decode((string) $this->client->getResponse()->getContent(), true));
+        self::assertStringContainsString('s-maxage=300', (string) $this->client->getResponse()->headers->get('Cache-Control'));
+
+        $this->client->request('GET', '/packages/test/pkg/versions.json', ['constraint' => '^2.0@dev']);
+        self::assertResponseIsSuccessful();
+        self::assertSame(['dev-main', '2.2.0-beta1', '2.1.0', '2.0.0'], json_decode((string) $this->client->getResponse()->getContent(), true)['versions']);
+    }
+
+    #[TestWith(['not a constraint', 400])]
+    #[TestWith(['', 400])]
+    public function testVersionsMatchingRejectsBadConstraints(string $constraint, int $expectedStatus): void
+    {
+        $package = self::createPackage('test/pkg', 'https://example.com/test/pkg');
+        $this->store($package, self::createVersion($package, '1.0.0'));
+
+        $this->client->request('GET', '/packages/test/pkg/versions.json', ['constraint' => $constraint]);
+        self::assertResponseStatusCodeSame($expectedStatus);
+        self::assertSame('error', json_decode((string) $this->client->getResponse()->getContent(), true)['status']);
+    }
+
+    public function testVersionsMatchingOfUnknownPackageIsNotFound(): void
+    {
+        $this->client->request('GET', '/packages/test/missing/versions.json', ['constraint' => '*']);
+        self::assertResponseStatusCodeSame(404);
+    }
+
+    public function testVersionsMatchingOnlyListsHiddenVersionsToThoseWhoCanSeeThem(): void
+    {
+        $maintainer = self::createUser('owner', 'owner@example.org');
+        $package = self::createPackage('test/pkg', 'https://example.com/test/pkg', maintainers: [$maintainer]);
+        $hidden = self::createVersion($package, '1.1.0');
+        $hidden->setSoftDeletedAt(new \DateTimeImmutable());
+        $hidden->setDeletionReason(VersionDeletionReason::Hidden);
+        $pulled = self::createVersion($package, '1.2.0');
+        $pulled->setSoftDeletedAt(new \DateTimeImmutable());
+        $pulled->setDeletionReason(VersionDeletionReason::DeletedByMaintainer);
+        $this->store($maintainer, $package, $hidden, $pulled, self::createVersion($package, '1.0.0'));
+
+        $this->client->request('GET', '/packages/test/pkg/versions.json', ['constraint' => '^1.0']);
+        self::assertSame(['1.2.0', '1.0.0'], json_decode((string) $this->client->getResponse()->getContent(), true)['versions']);
+
+        // the privileged URL must not be cacheable even for a visitor, or they could prime it
+        $this->client->request('GET', '/packages/test/pkg/versions.json', ['constraint' => '^1.0', 'hidden' => '1']);
+        self::assertSame(['1.2.0', '1.0.0'], json_decode((string) $this->client->getResponse()->getContent(), true)['versions']);
+        self::assertStringNotContainsString('s-maxage', (string) $this->client->getResponse()->headers->get('Cache-Control'));
+
+        $this->client->loginUser($maintainer);
+        $this->client->request('GET', '/packages/test/pkg/versions.json', ['constraint' => '^1.0']);
+        self::assertSame(['1.2.0', '1.1.0', '1.0.0'], json_decode((string) $this->client->getResponse()->getContent(), true)['versions']);
+        self::assertStringNotContainsString('s-maxage', (string) $this->client->getResponse()->headers->get('Cache-Control'));
+    }
+
+    public function testVersionFilterUsesASeparateUrlForUsersWhoSeeHiddenVersions(): void
+    {
+        $maintainer = self::createUser('owner', 'owner@example.org');
+        $package = self::createPackage('test/pkg', 'https://example.com/test/pkg', maintainers: [$maintainer]);
+        $this->store($maintainer, $package, ...array_map(static fn (int $minor) => self::createVersion($package, '1.'.$minor.'.0'), range(0, 5)));
+
+        $crawler = $this->client->request('GET', '/packages/test/pkg');
+        self::assertSame('/packages/test/pkg/versions.json', $crawler->filter('.versions-filter input')->attr('data-url'));
+
+        $this->client->loginUser($maintainer);
+        $crawler = $this->client->request('GET', '/packages/test/pkg');
+        self::assertSame('/packages/test/pkg/versions.json?hidden=1', $crawler->filter('.versions-filter input')->attr('data-url'));
+    }
+
     public function testViewPackageVersionHiddenResponseIsNotSharedCached(): void
     {
         $maintainer = self::createUser('owner', 'owner@example.org');
