@@ -24,6 +24,7 @@ use Doctrine\DBAL\Exception as DBALException;
 use Predis\Client as RedisClient;
 use Predis\PredisException;
 use Psr\Cache\CacheItemInterface;
+use Psr\Clock\ClockInterface;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\RedirectResponse;
 use Symfony\Component\HttpFoundation\Request;
@@ -118,7 +119,7 @@ class WebController extends Controller
     }
 
     #[Route('/statistics', name: 'stats', methods: 'GET')]
-    public function statsAction(RedisClient $redis): Response
+    public function statsAction(RedisClient $redis, ClockInterface $clock): Response
     {
         if (!Killswitch::isEnabled(Killswitch::DOWNLOADS_ENABLED)) {
             return new Response('This page is temporarily disabled, please come back later.', Response::HTTP_BAD_GATEWAY);
@@ -131,7 +132,7 @@ class WebController extends Controller
 
         // prepare x axis
         $date = new \DateTime($packages[0]['year'].'-'.$packages[0]['month'].'-01');
-        $now = new \DateTime();
+        $now = $clock->now();
         while ($date < $now) {
             $chart['months'][] = $month = $date->format('Y-m');
             $date->modify('+1month');
@@ -167,8 +168,8 @@ class WebController extends Controller
             $downloads = $redis->get('downloads') ?: 0;
 
             $date = new \DateTime($downloadsStartDate.' 00:00:00');
-            $today = new \DateTime('today 00:00:00');
-            $dailyGraphStart = new \DateTime('-30days 00:00:00'); // 30 days before today
+            $today = $now->modify('today');
+            $dailyGraphStart = $now->modify('-30days midnight'); // 30 days before today
 
             $dlChart = $dlChartMonthly = [];
             while ($date <= $today) {
@@ -192,6 +193,10 @@ class WebController extends Controller
             $dlChart = $dlChartMonthly = null;
         }
 
+        $monthStart = $now->modify('first day of this month midnight');
+        $dayElapsed = $now->getTimestamp() - $now->modify('today')->getTimestamp();
+        $monthElapsed = $now->getTimestamp() - $monthStart->getTimestamp();
+
         return $this->render('web/stats.html.twig', [
             'chart' => $chart,
             'packages' => !empty($chart['packages']) ? max($chart['packages']) : 0,
@@ -202,6 +207,8 @@ class WebController extends Controller
             'downloadsChartMonthly' => $dlChartMonthly,
             'maxMonthlyDownloads' => !empty($dlChartMonthly) && \count($dlChartMonthly['values']) > 0 ? max($dlChartMonthly['values']) : null,
             'downloadsStartDate' => $downloadsStartDate,
+            'dayElapsedRatio' => round($dayElapsed / 86400, 4),
+            'monthElapsedRatio' => round($monthElapsed / ($monthStart->modify('+1 month')->getTimestamp() - $monthStart->getTimestamp()), 4),
         ]);
     }
 

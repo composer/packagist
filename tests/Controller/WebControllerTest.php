@@ -18,6 +18,9 @@ use App\Tests\IntegrationTestCase;
 use App\Tests\Search\AlgoliaMock;
 use Predis\Client as RedisClient;
 use Predis\ClientException;
+use Symfony\Component\Clock\Clock;
+use Symfony\Component\Clock\MockClock;
+use Symfony\Component\Clock\NativeClock;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
 use Symfony\Component\HttpFoundation\Request;
@@ -89,6 +92,37 @@ class WebControllerTest extends IntegrationTestCase
         $crawler = $this->client->request('GET', '/');
         static::assertResponseIsSuccessful();
         static::assertStringContainsString('N/A', $crawler->filter('.hero-search-stats')->text());
+    }
+
+    public function testStatsPassesElapsedShareOfCurrentPeriodForProjection(): void
+    {
+        $this->initializePackages();
+        Clock::set(new MockClock('2025-06-15 12:00:00 UTC'));
+        try {
+            $crawler = $this->client->request('GET', '/statistics');
+        } finally {
+            Clock::set(new NativeClock());
+        }
+        static::assertResponseIsSuccessful();
+
+        $ratios = $crawler->filter('.chart[data-partial-ratio]')->each(static fn ($el) => (float) $el->attr('data-partial-ratio'));
+        static::assertSame([0.5, round(14.5 / 30, 4)], $ratios);
+
+        // the projected last bucket is the one the ratio was computed for
+        $lastLabels = $crawler->filter('.chart[data-partial-ratio]')->each(static fn ($el) => array_last(explode(',', (string) $el->attr('data-labels'))));
+        static::assertSame(['2025-06-15', '2025-06'], $lastLabels);
+        // the cumulative packages/versions chart has nothing to project
+        static::assertCount(1, $crawler->filter('.chart:not([data-partial-ratio])'));
+    }
+
+    public function testStatsDoesNotProjectWithoutDownloadData(): void
+    {
+        $this->initializePackages();
+        self::getContainer()->set('snc_redis.default', $this->createBrokenRedis());
+
+        $crawler = $this->client->request('GET', '/statistics');
+        static::assertResponseIsSuccessful();
+        static::assertCount(0, $crawler->filter('.chart[data-partial-ratio]'));
     }
 
     public function testStatsTotalsJson(): void
