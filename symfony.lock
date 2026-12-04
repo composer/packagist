@@ -757,9 +757,6 @@
     "symfony/yaml": {
         "version": "v4.4.16"
     },
-    "symfonycasts/verify-email-bundle": {
-        "version": "v1.4.0"
-    },
     "theseer/tokenizer": {
         "version": "1.2.1"
     },
