@@ -181,6 +181,47 @@ class ProfileControllerTest extends IntegrationTestCase
         self::assertTrue($this->reloadUser($user)->isEmailVerified());
     }
 
+    public function testASecondConfirmationLinkIsNotSentWithinTheWaitTime(): void
+    {
+        $user = self::createUser(emailVerified: false);
+        $this->store($user);
+        $this->client->loginUser($user);
+
+        $crawler = $this->client->request('GET', '/profile/edit');
+        $this->client->submit($crawler->filter('#send-email-confirmation')->form());
+        self::assertEmailCount(1);
+
+        $crawler = $this->client->request('GET', '/profile/edit');
+        $this->client->submit($crawler->filter('#send-email-confirmation')->form());
+        self::assertResponseRedirects('/profile/edit');
+        self::assertEmailCount(0);
+
+        $crawler = $this->client->followRedirect();
+        self::assertStringContainsString('Please wait before you request another link.', $crawler->filter('.flash-container')->text());
+    }
+
+    public function testAnAddressChangeWithinTheWaitTimeIsSavedWithoutAConfirmationLink(): void
+    {
+        $user = self::createUser(emailVerified: false);
+        $this->store($user);
+        $this->client->loginUser($user);
+
+        $crawler = $this->client->request('GET', '/profile/edit');
+        $this->client->submit($crawler->filter('#send-email-confirmation')->form());
+
+        $crawler = $this->client->request('GET', '/profile/edit');
+        $this->client->submit($crawler->selectButton('Update')->form(), [
+            'packagist_user_profile[email]' => 'new-email@example.org',
+        ]);
+        self::assertResponseRedirects('/profile/');
+
+        self::assertSame('new-email@example.org', $this->reloadUser($user)->getEmail());
+        foreach ($this->getMailerMessages() as $mail) {
+            self::assertInstanceOf(Email::class, $mail);
+            self::assertNotSame('Please confirm your email', $mail->getSubject());
+        }
+    }
+
     public function testAConfirmationLinkIsNotSentWithoutAValidToken(): void
     {
         $user = self::createUser(emailVerified: false);

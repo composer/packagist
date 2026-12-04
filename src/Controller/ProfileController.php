@@ -27,6 +27,7 @@ use App\Form\Type\ProfileFormType;
 use App\Form\Type\UnfreezeType;
 use App\Model\DownloadManager;
 use App\Model\FavoriteManager;
+use App\Security\EmailConfirmationRateLimiter;
 use App\Security\EmailVerifier;
 use App\Security\UserNotifier;
 use Pagerfanta\Doctrine\ORM\QueryAdapter;
@@ -202,7 +203,7 @@ class ProfileController extends Controller
     }
 
     #[Route(path: '/profile/edit', name: 'edit_profile')]
-    public function editAction(Request $request, UserNotifier $userNotifier, EmailVerifier $emailVerifier, string $mailFromEmail, string $mailFromName): Response
+    public function editAction(Request $request, UserNotifier $userNotifier, EmailVerifier $emailVerifier, EmailConfirmationRateLimiter $rateLimiter, string $mailFromEmail, string $mailFromName): Response
     {
         $user = $this->getUser();
         if (!$user instanceof User) {
@@ -245,8 +246,11 @@ class ProfileController extends Controller
 
             // A new address is saved as not confirmed (see User::setEmailCanonical()).
             if ($oldEmail !== $user->getEmail() && !$user->isEmailVerified()) {
-                $this->sendEmailConfirmation($emailVerifier, $user, $mailFromEmail, $mailFromName);
-                $this->addFlash('warning', 'We sent a confirmation link to '.$user->getEmail().'. Please confirm your new address.');
+                if ($this->sendEmailConfirmation($emailVerifier, $rateLimiter, $user, $mailFromEmail, $mailFromName)) {
+                    $this->addFlash('warning', 'We sent a confirmation link to '.$user->getEmail().'. Please confirm your new address.');
+                } else {
+                    $this->addFlash('warning', 'Your new address is not confirmed. '.$this->waitMessage());
+                }
             }
 
             return $this->redirectToRoute('my_profile');
@@ -259,7 +263,7 @@ class ProfileController extends Controller
     }
 
     #[Route(path: '/profile/email/send-confirmation', name: 'profile_send_email_confirmation', methods: ['POST'])]
-    public function sendEmailConfirmationAction(Request $request, #[CurrentUser] User $user, EmailVerifier $emailVerifier, string $mailFromEmail, string $mailFromName): Response
+    public function sendEmailConfirmationAction(Request $request, #[CurrentUser] User $user, EmailVerifier $emailVerifier, EmailConfirmationRateLimiter $rateLimiter, string $mailFromEmail, string $mailFromName): Response
     {
         if (!$this->isCsrfTokenValid('send_email_confirmation', $request->request->getString('token'))) {
             $this->addFlash('error', 'Invalid form submission, please try again.');
@@ -273,8 +277,11 @@ class ProfileController extends Controller
             return $this->redirectToRoute('edit_profile');
         }
 
-        $this->sendEmailConfirmation($emailVerifier, $user, $mailFromEmail, $mailFromName);
-        $this->addFlash('success', 'We sent a confirmation link to '.$user->getEmail().'.');
+        if ($this->sendEmailConfirmation($emailVerifier, $rateLimiter, $user, $mailFromEmail, $mailFromName)) {
+            $this->addFlash('success', 'We sent a confirmation link to '.$user->getEmail().'.');
+        } else {
+            $this->addFlash('warning', $this->waitMessage());
+        }
 
         return $this->redirectToRoute('edit_profile');
     }
@@ -300,8 +307,16 @@ class ProfileController extends Controller
         return $this->redirectToRoute('edit_profile');
     }
 
-    private function sendEmailConfirmation(EmailVerifier $emailVerifier, User $user, string $mailFromEmail, string $mailFromName): void
+    /**
+     * Returns false if the link was not sent, because the user got a link less than
+     * EmailConfirmationRateLimiter::WAIT_MINUTES ago.
+     */
+    private function sendEmailConfirmation(EmailVerifier $emailVerifier, EmailConfirmationRateLimiter $rateLimiter, User $user, string $mailFromEmail, string $mailFromName): bool
     {
+        if (!$rateLimiter->acquire($user)) {
+            return false;
+        }
+
         $emailVerifier->sendEmailConfirmation(
             'profile_confirm_email',
             $user,
@@ -312,6 +327,13 @@ class ProfileController extends Controller
                 ->htmlTemplate('registration/confirmation_email.html.twig')
                 ->textTemplate('registration/confirmation_email.txt.twig'),
         );
+
+        return true;
+    }
+
+    private function waitMessage(): string
+    {
+        return \sprintf('A confirmation link was sent less than %d minutes ago. Please wait before you request another link.', EmailConfirmationRateLimiter::WAIT_MINUTES);
     }
 
     #[Route(path: '/profile/token/rotate', name: 'rotate_token', methods: ['POST'])]
