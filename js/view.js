@@ -467,6 +467,13 @@ const init = function () {
         item.append(removeButton);
     }
 
+    // tooltips live in body, so they would stay put while their row scrolls away
+    all('.package .versions').forEach(function (list) {
+        list.addEventListener('scroll', function () {
+            all('[aria-describedby]', list).forEach((el) => Tooltip.getInstance(el)?.hide());
+        }, {passive: true});
+    });
+
     all('.versions-filter input').forEach(function (input) {
         var wrapper = input.closest('.versions-wrapper');
         var list = wrapper.querySelector('.versions');
