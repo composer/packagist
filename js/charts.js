@@ -107,11 +107,6 @@ echarts.use([
         });
     }
 
-    // rendered, i.e. not under a display:none ancestor
-    function isVisible(el) {
-        return el.getClientRects().length > 0;
-    }
-
     function findToggler(versionId) {
         return Array.from(document.querySelectorAll('.package .details-toggler')).find(function (el) {
             return el.getAttribute('data-version-id') === versionId;
@@ -127,24 +122,6 @@ echarts.use([
             open.classList.remove('open');
         });
         el.classList.add('open');
-    }
-
-    function initializeVersionListExpander() {
-        var versionsList = Array.from(document.querySelectorAll('.package .versions')).find(isVisible);
-        var expanders = document.querySelectorAll('.package .versions-expander');
-        if (versionsList.offsetHeight < versionsList.scrollHeight) {
-            expanders.forEach(function (el) {
-                el.classList.remove('d-none');
-                el.addEventListener('click', function () {
-                    el.classList.add('d-none');
-                    versionsList.style.maxHeight = 'inherit';
-                });
-            });
-        } else {
-            expanders.forEach(function (el) {
-                el.classList.add('d-none');
-            });
-        }
     }
 
     window.addEventListener('resize', function () {
@@ -428,8 +405,6 @@ echarts.use([
             document.querySelectorAll('.package .stats-wrapper').forEach(function (el) {
                 el.style.display = el.getAttribute('data-stats-type') === statsType ? '' : 'none';
             });
-
-            initializeVersionListExpander();
         }
 
         // initializer for #<version-id> present on page load
@@ -475,8 +450,6 @@ echarts.use([
                 setOpenToggler(target);
             });
         });
-
-        initializeVersionListExpander();
     };
 
     window.initPhpStats = function (average, date, versionStatsUrl) {
@@ -555,8 +528,6 @@ echarts.use([
         document.querySelector('#ignore_platform')?.addEventListener('click', function () {
             switchToChart(openToggler()?.getAttribute('data-version-id'));
         });
-
-        initializeVersionListExpander();
     };
 
     window.initGlobalPhpStats = function (selector, res) {

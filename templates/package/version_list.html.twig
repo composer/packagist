@@ -1,4 +1,10 @@
 <div class="package-aside versions-wrapper">
+    {% if versions|length > 5 %}
+        <div class="versions-filter">
+            <input type="search" class="form-control form-control-sm" placeholder="Filter, e.g. ^2.1 || ^3.0@dev" aria-label="Filter versions by constraint" autocomplete="off" spellcheck="false" data-url="{{ path('view_package_versions_matching', {name: package.name}) }}">
+            <div class="versions-filter-hint d-none"></div>
+        </div>
+    {% endif %}
     <ul class="versions">
         {% for version in versions %}
             {% set expanded = version.id == expandedId|default(false) %}
@@ -78,9 +84,6 @@
             </li>
         {% endfor %}
     </ul>
-    <div class="d-none versions-expander">
-        <i class="bi bi-chevron-down"></i>
-    </div>
 </div>
 
 {% if showUpdated|default(false) and package.getUpdatedAt() %}

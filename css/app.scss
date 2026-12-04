@@ -1853,16 +1853,25 @@ input:focus:user-invalid, textarea:focus:user-invalid, select:focus:user-invalid
 .package .versions {
   list-style: none;
   line-height: 170%;
-  overflow-y: hidden;
-  max-height: 300px;
+  position: relative;
+  overflow-y: auto;
+  max-height: 450px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(0, 0, 0, 0.2) transparent;
   padding: 0;
   margin: 0;
 }
-.package .versions-expander {
-  text-align: center;
-  cursor: pointer;
-  margin: 10px 0 0;
-  line-height: 25px;
+.package .versions-filter {
+  margin-bottom: 5px;
+}
+.package .versions-filter .form-control {
+  font-size: 13px;
+  padding: 3px 8px;
+}
+.package .versions-filter-hint {
+  font-size: 12px;
+  color: var(--color-muted);
+  margin-top: 4px;
 }
 .package .versions .version {
   position: relative;
@@ -1956,6 +1965,24 @@ input:focus:user-invalid, textarea:focus:user-invalid, select:focus:user-invalid
     #view-package-page .versions-section .package-aside.versions-wrapper {
       margin-top: 0;
     }
+    // the version list follows the height of the version details instead of stretching the row
+    #view-package-page .versions-section > .col-lg-3 {
+      contain: size;
+      min-height: 350px;
+      display: flex;
+      flex-direction: column;
+    }
+    #view-package-page .versions-section .package-aside.versions-wrapper {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    #view-package-page .versions-section .versions {
+      min-height: 0;
+    }
+    #view-package-page .versions-section .last-update {
+      flex: none;
+    }
     .package .package-aside.versions-wrapper {
       margin-left: 0;
       margin-right: 0;
@@ -1963,6 +1990,10 @@ input:focus:user-invalid, textarea:focus:user-invalid, select:focus:user-invalid
     }
     .package .versions {
       margin: 0 -15px;
+    }
+    // pulled toward the card edges so the input text lines up with the version numbers
+    .package .versions-filter {
+      margin: -10px -10px 5px;
     }
     .package .versions .version {
       padding: 2px 15px 2px 15px;

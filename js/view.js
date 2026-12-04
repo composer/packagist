@@ -77,9 +77,18 @@ const init = function () {
         if (row && !row.classList.contains('open')) {
             row.click();
         }
+        scrollOpenVersionIntoView();
+    }
+    function scrollOpenVersionIntoView() {
+        var list = document.querySelector('.package .versions');
+        var row = list?.querySelector('.open');
+        if (row && (row.offsetTop < list.scrollTop || row.offsetTop + row.offsetHeight > list.scrollTop + list.clientHeight)) {
+            list.scrollTop = row.offsetTop - (list.clientHeight - row.offsetHeight) / 2;
+        }
     }
 
     openVersionFromHash();
+    scrollOpenVersionIntoView();
     window.addEventListener('hashchange', openVersionFromHash);
 
     function dispatchForm(form, success, className, extraParams) {
@@ -426,17 +435,6 @@ const init = function () {
         }
     });
 
-    var versionsList = document.querySelector('.package .versions');
-    if (versionsList && versionsList.offsetHeight < versionsList.scrollHeight) {
-        all('.package .versions-expander').forEach(function (el) {
-            el.classList.remove('d-none');
-            el.addEventListener('click', function () {
-                el.classList.add('d-none');
-                versionsList.style.maxHeight = 'inherit';
-            });
-        });
-    }
-
     // Handle add/remove buttons for transfer package form
     on('.add-maintainer-item', 'click', function (e) {
         e.preventDefault();
@@ -468,6 +466,81 @@ const init = function () {
         });
         item.append(removeButton);
     }
+
+    all('.versions-filter input').forEach(function (input) {
+        var wrapper = input.closest('.versions-wrapper');
+        var list = wrapper.querySelector('.versions');
+        var hint = wrapper.querySelector('.versions-filter-hint');
+        var rows = Array.from(list.querySelectorAll('.version'));
+        var cache = {};
+        var timer = null;
+
+        function showHint(text) {
+            hint.textContent = text || '';
+            hint.classList.toggle('d-none', !text);
+        }
+
+        function apply(matches, fallbackText) {
+            var shown = 0;
+            rows.forEach(function (row) {
+                var visible = matches === null || matches.has(row.getAttribute('data-version-id'));
+                row.classList.toggle('d-none', !visible);
+                shown += visible ? 1 : 0;
+            });
+            list.scrollTop = 0;
+            showHint(fallbackText || (shown === 0 ? 'No versions match.' : ''));
+        }
+
+        function substringMatches(text) {
+            var needle = text.toLowerCase();
+            return new Set(rows.map((row) => row.getAttribute('data-version-id')).filter((v) => v.toLowerCase().includes(needle)));
+        }
+
+        // plain text is not a constraint, so it filters by substring instead
+        function applySubstring(text) {
+            apply(substringMatches(text), 'Not a valid constraint, matching text instead.');
+        }
+
+        function run() {
+            var constraint = input.value.trim();
+            if (constraint === '') {
+                apply(null);
+                return;
+            }
+            if (cache[constraint]) {
+                cache[constraint](constraint);
+                return;
+            }
+            var result;
+            request(input.getAttribute('data-url'), {params: {constraint}, showError: false})
+                .then(function (data) {
+                    var matches = new Set(data.versions);
+                    // a partly typed branch name like "dev-fea" parses fine but matches no branch
+                    var textMatches = matches.size ? null : substringMatches(constraint);
+                    result = cache[constraint] = textMatches && textMatches.size
+                        ? () => apply(textMatches, 'No version matches this constraint, matching text instead.')
+                        : () => apply(matches);
+                })
+                .catch(function (e) {
+                    ignoreRequestError(e);
+                    result = applySubstring;
+                    if (e.message === 'HTTP 400') {
+                        cache[constraint] = result;
+                    }
+                })
+                .finally(function () {
+                    // responses can arrive out of order; only the one for the current input applies
+                    if (input.value.trim() === constraint) {
+                        result(constraint);
+                    }
+                });
+        }
+
+        input.addEventListener('input', function () {
+            clearTimeout(timer);
+            timer = setTimeout(run, 250);
+        });
+    });
 };
 
 if (document.querySelector('#view-package-page')) {

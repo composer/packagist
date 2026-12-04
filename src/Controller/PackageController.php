@@ -48,6 +48,7 @@ use App\Model\MaintainerChangeException;
 use App\Model\PackageManager;
 use App\Model\ProviderManager;
 use App\Package\PackageListCache;
+use App\Package\VersionConstraintMatcher;
 use App\Security\Voter\PackageActions;
 use App\SecurityAdvisory\GitHubSecurityAdvisoriesSource;
 use App\Service\GitHubUserMigrationWorker;
@@ -74,7 +75,6 @@ use Symfony\Component\Form\Extension\Core\Type\HiddenType;
 use Symfony\Component\Form\Extension\Core\Type\TextType;
 use Symfony\Component\Form\FormError;
 use Symfony\Component\Form\FormInterface;
-use Symfony\Component\Validator\ConstraintViolation;
 use Symfony\Component\HttpFoundation\AcceptHeader;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\RedirectResponse;
@@ -95,6 +95,7 @@ use Symfony\Component\Security\Core\Exception\AccessDeniedException;
 use Symfony\Component\Security\Csrf\CsrfTokenManagerInterface;
 use Symfony\Component\Security\Http\Attribute\CurrentUser;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
+use Symfony\Component\Validator\ConstraintViolation;
 use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 use Webmozart\Assert\Assert;
 
@@ -970,6 +971,53 @@ class PackageController extends Controller
         // Soft-deleted versions cannot be cached as they render details based on logged in user.
         if (!$version->isDevelopment() && !$version->isSoftDeleted()) {
             $resp->setSharedMaxAge(24 * 3600);
+            $resp->headers->set(AbstractSessionListener::NO_AUTO_CACHE_CONTROL_HEADER, 'true');
+        }
+
+        return $resp;
+    }
+
+    #[Route(path: '/packages/{name}/versions.json', name: 'view_package_versions_matching', requirements: ['name' => Package::PACKAGE_NAME_REGEX], methods: ['GET'])]
+    public function viewPackageVersionsMatchingAction(Request $req, string $name, VersionConstraintMatcher $matcher): JsonResponse
+    {
+        if ($req->getSession()->isStarted()) {
+            $req->getSession()->save();
+        }
+
+        $constraint = trim($req->query->getString('constraint'));
+        if ($constraint === '' || \strlen($constraint) > 200) {
+            return new JsonResponse(['status' => 'error', 'message' => 'Provide a version constraint of at most 200 characters.'], Response::HTTP_BAD_REQUEST);
+        }
+
+        try {
+            $package = $this->getEM()->getRepository(Package::class)->getPackageByName($name);
+        } catch (NoResultException) {
+            return new JsonResponse(['status' => 'error', 'message' => 'Package not found'], Response::HTTP_NOT_FOUND);
+        }
+        if ($package->isFrozen() && $package->getFreezeReason()?->suppressesPackage() && !$this->isGranted('ROLE_DISABLE_PACKAGES')) {
+            return new JsonResponse(['status' => 'error', 'message' => 'Package not found'], Response::HTTP_NOT_FOUND);
+        }
+
+        $versions = $this->getEM()->getRepository(Version::class)->getVersionListForPackage($package);
+        $canViewHidden = $this->isGranted(PackageActions::ViewHiddenVersion->value, $package);
+        if (!$canViewHidden) {
+            $versions = array_filter($versions, static fn (VersionListItem $v): bool => $v->getDeletionReason() !== VersionDeletionReason::Hidden);
+        }
+
+        try {
+            $matches = $matcher->filter($versions, $constraint);
+        } catch (\UnexpectedValueException $e) {
+            return new JsonResponse(['status' => 'error', 'message' => $e->getMessage()], Response::HTTP_BAD_REQUEST);
+        }
+        usort($matches, Package::class.'::sortVersions');
+
+        $resp = new JsonResponse([
+            'constraint' => $constraint,
+            'versions' => array_map(static fn (VersionListItem $v): string => $v->getVersion(), $matches),
+        ]);
+        // hidden versions would leak through a shared cache
+        if (!$canViewHidden) {
+            $resp->setSharedMaxAge(300);
             $resp->headers->set(AbstractSessionListener::NO_AUTO_CACHE_CONTROL_HEADER, 'true');
         }
 
