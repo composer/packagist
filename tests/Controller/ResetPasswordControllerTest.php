@@ -23,6 +23,7 @@ use App\Validator\RateLimitingRecaptcha;
 use PHPUnit\Framework\Attributes\WithEnvironmentVariable;
 use Scheb\TwoFactorBundle\Security\Http\Authenticator\TwoFactorAuthenticator;
 use Symfony\Component\DomCrawler\Crawler;
+use Symfony\Component\Mime\Email;
 use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInterface;
 
 class ResetPasswordControllerTest extends IntegrationTestCase
@@ -194,11 +195,73 @@ class ResetPasswordControllerTest extends IntegrationTestCase
         $this->assertUserHasUnchangedPassword($user, $oldPassword);
     }
 
-    private function setupUserWithPasswordResetRequest(bool $withTwoFactor): User
+    public function testRequestingAgainAfterAnHourResendsAWorkingLink(): void
+    {
+        $user = $this->setupUserWithPasswordResetRequest(false, new \DateTimeImmutable('-2 hours'));
+        $token = $user->getConfirmationToken();
+
+        self::assertStringContainsString('/reset-password/reset/'.$token, $this->requestResetEmail($user));
+
+        $this->client->request('GET', '/reset-password/reset/'.$token);
+        $this->assertResponseStatusCodeSame(200);
+    }
+
+    public function testExpiredResetLinkCanBeReplacedByRequestingAgain(): void
+    {
+        $user = $this->setupUserWithPasswordResetRequest(false, new \DateTimeImmutable('-25 hours'));
+        $oldToken = $user->getConfirmationToken();
+
+        $this->client->request('GET', '/reset-password/reset/'.$oldToken);
+        $this->assertResponseRedirects('/reset-password');
+
+        $body = $this->requestResetEmail($user);
+        $newToken = self::getEM()->getRepository(User::class)->find($user->getId())?->getConfirmationToken();
+        self::assertNotNull($newToken);
+        self::assertNotSame($oldToken, $newToken);
+        self::assertStringContainsString('/reset-password/reset/'.$newToken, $body);
+
+        $this->client->request('GET', '/reset-password/reset/'.$newToken);
+        $this->assertResponseStatusCodeSame(200);
+    }
+
+    public function testUnconfirmedAccountCanBeActivatedThroughPasswordReset(): void
+    {
+        $user = self::createUser(enabled: false);
+        $this->store($user);
+
+        $this->requestResetEmail($user);
+        $token = self::getEM()->getRepository(User::class)->find($user->getId())?->getConfirmationToken();
+        self::assertNotNull($token);
+
+        $crawler = $this->client->request('GET', '/reset-password/reset/'.$token);
+        $this->submitPasswordResetFormAndAsserStatusCode($crawler, 'new-password', 302);
+
+        $em = self::getEM();
+        $em->clear();
+        self::assertTrue($em->getRepository(User::class)->find($user->getId())?->isEnabled());
+    }
+
+    private function requestResetEmail(User $user): string
+    {
+        $before = \count(self::getMailerMessages());
+        $crawler = $this->client->request('GET', '/reset-password');
+        $this->client->submit($crawler->selectButton('Send password reset email')->form([
+            'reset_password_request_form[email]' => $user->getEmail(),
+        ]));
+        $this->assertResponseRedirects('/reset-password/check-email');
+
+        $emails = self::mailerMessagesSince($before);
+        self::assertCount(1, $emails);
+        self::assertInstanceOf(Email::class, $emails[0]);
+
+        return (string) $emails[0]->getTextBody();
+    }
+
+    private function setupUserWithPasswordResetRequest(bool $withTwoFactor, \DateTimeImmutable $requestedAt = new \DateTimeImmutable()): User
     {
         $user = self::createUser();
         $user->initializeConfirmationToken();
-        $user->setPasswordRequestedAt(new \DateTimeImmutable());
+        $user->setPasswordRequestedAt($requestedAt);
 
         if ($withTwoFactor) {
             $user->setTotpSecret('secret');

@@ -155,7 +155,9 @@ class AdvancedAccountProtectionControllerTest extends IntegrationTestCase
 
         $this->client->request('POST', '/profile/token/rotate', ['token' => 'whatever'], server: ['HTTP_REFERER' => 'http://localhost/profile/']);
         self::assertResponseRedirects();
-        self::assertStringStartsWith('/profile/security/confirm?return_to=/profile/?_hash', (string) $this->client->getResponse()->headers->get('Location'));
+        $returnTo = $this->confirmationReturnTo();
+        self::assertStringStartsWith('/profile/?', $returnTo);
+        self::assertTrue(self::getContainer()->get('uri_signer')->check($returnTo));
 
         // Anything else falls back to the confirmation page's default
         $this->client->request('POST', '/profile/token/rotate', ['token' => 'whatever'], server: ['HTTP_REFERER' => 'https://example.org/profile/']);
@@ -173,7 +175,8 @@ class AdvancedAccountProtectionControllerTest extends IntegrationTestCase
 
         $this->client->request('GET', '/packages/acme/package/edit');
         $signedPage = $this->confirmationReturnTo();
-        self::assertStringStartsWith('/packages/acme/package/edit?_hash=', $signedPage);
+        self::assertStringStartsWith('/packages/acme/package/edit?', $signedPage);
+        self::assertTrue(self::getContainer()->get('uri_signer')->check($signedPage));
 
         // Refreshing it, or sending a form from it, once the confirmation has expired
         $this->prove($user, age: 601);

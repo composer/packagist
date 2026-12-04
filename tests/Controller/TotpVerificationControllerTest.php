@@ -64,7 +64,7 @@ class TotpVerificationControllerTest extends IntegrationTestCase
         $this->assertRemovalRequiresVerification();
         $this->client->submit($crawler->selectButton('Confirm identity')->form(), ['verify_totp[code]' => TotpAuthenticatorStub::MOCKED_VALID_CODE]);
         self::assertResponseRedirects();
-        self::assertStringStartsWith('/users/verify/totp/disable?_hash=', (string) $this->client->getResponse()->headers->get('Location'));
+        self::assertStringStartsWith('/users/verify/totp/disable?_expiration=', (string) $this->client->getResponse()->headers->get('Location'));
         $crawler = $this->client->followRedirect();
         self::assertResponseIsSuccessful();
         $form = $crawler->selectButton('Remove authenticator app')->form();
@@ -196,7 +196,7 @@ class TotpVerificationControllerTest extends IntegrationTestCase
         self::assertNull($field->attr('maxlength'));
         $this->client->submit($crawler->selectButton('Confirm identity')->form(), ['verify_totp[code]' => '999 999']);
         self::assertResponseRedirects();
-        self::assertStringStartsWith('/users/verify/totp/disable?_hash=', (string) $this->client->getResponse()->headers->get('Location'));
+        self::assertStringStartsWith('/users/verify/totp/disable?_expiration=', (string) $this->client->getResponse()->headers->get('Location'));
     }
 
     public function testDirectVerificationReturnsToAuthenticatorSettings(): void
@@ -206,7 +206,7 @@ class TotpVerificationControllerTest extends IntegrationTestCase
         $this->client->submit($crawler->selectButton('Confirm identity')->form(), ['verify_totp[code]' => TotpAuthenticatorStub::MOCKED_VALID_CODE]);
 
         self::assertResponseRedirects();
-        self::assertStringStartsWith('/profile/security/authenticator?_hash=', (string) $this->client->getResponse()->headers->get('Location'));
+        self::assertStringStartsWith('/profile/security/authenticator?_expiration=', (string) $this->client->getResponse()->headers->get('Location'));
         $this->client->followRedirect();
         self::assertResponseIsSuccessful();
     }
@@ -299,7 +299,7 @@ class TotpVerificationControllerTest extends IntegrationTestCase
         $crawler = $this->client->followRedirect();
         $this->client->submit($crawler->selectButton('Confirm identity')->form(), ['verify_totp[code]' => $code]);
         self::assertResponseRedirects();
-        self::assertStringStartsWith('/users/verify/totp/disable?_hash=', (string) $this->client->getResponse()->headers->get('Location'));
+        self::assertStringStartsWith('/users/verify/totp/disable?_expiration=', (string) $this->client->getResponse()->headers->get('Location'));
 
         return $this->client->followRedirect();
     }

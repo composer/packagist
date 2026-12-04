@@ -212,7 +212,7 @@ class WebAuthnControllerTest extends IntegrationTestCase
     #[TestWith(['software'])]
     #[TestWith(['backup'])]
     #[TestWith(['nil'])]
-    #[TestWith(['no_status', 503])]
+    #[TestWith(['no_status'])]
     #[TestWith(['revoked'])]
     #[TestWith(['compromised'])]
     #[TestWith(['untrusted'])]
@@ -487,6 +487,7 @@ class WebAuthnControllerTest extends IntegrationTestCase
         $lastUsedAt = $this->freshUser()->findWebAuthnCredential($credential->id)?->lastUsedAt;
         self::assertNotNull($lastUsedAt);
 
+        $emailsBefore = \count(self::getMailerMessages());
         if ($signIn) {
             $this->beginLogin();
         }
@@ -512,8 +513,8 @@ class WebAuthnControllerTest extends IntegrationTestCase
             self::assertResponseStatusCodeSame(400);
         }
 
-        self::assertEmailCount(1);
-        $email = self::getMailerMessage();
+        self::assertCount(1, self::mailerMessagesSince($emailsBefore));
+        $email = self::mailerMessagesSince($emailsBefore)[0];
         self::assertEmailAddressContains($email, 'To', $this->user->getEmail());
         self::assertEmailHeaderSame($email, 'Subject', 'Passkey or security key disabled on Packagist.org');
         self::assertEmailTextBodyContains($email, 'FIDO reported a security issue with that model');
@@ -542,11 +543,12 @@ class WebAuthnControllerTest extends IntegrationTestCase
         $this->client->request('POST', '/profile/security/keys/verify/options', ['_token' => $this->csrf]);
         self::assertResponseStatusCodeSame(400);
         self::assertSame(1, self::getEM()->getRepository(AuditRecord::class)->count(['type' => AuditLogEventType::WebAuthnCredentialDisabled, 'userId' => $user->getId()]));
+        $emailsBefore = \count(self::getMailerMessages());
         $this->beginLogin();
         $this->client->request('POST', '/2fa/webauthn/options', ['_token' => $this->csrf]);
         self::assertResponseStatusCodeSame(400);
         self::assertStringContainsString('no longer trusted', $this->client->getResponse()->getContent());
-        self::assertEmailCount(0);
+        self::assertCount(0, self::mailerMessagesSince($emailsBefore));
 
         if ($status === 'REVOKED' && !$signIn) {
             $crawler = $this->client->request('GET', '/2fa');
@@ -558,22 +560,14 @@ class WebAuthnControllerTest extends IntegrationTestCase
         }
     }
 
-    #[TestWith(['unavailable', false])]
-    #[TestWith(['unavailable', true])]
-    #[TestWith(['missing', false])]
-    #[TestWith(['missing', true])]
-    #[TestWith(['no_status', false])]
-    #[TestWith(['no_status', true])]
-    public function testUnavailableMetadataTemporarilyBlocksHardwareAssertions(string $failure, bool $signIn): void
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testUnavailableMetadataTemporarilyBlocksHardwareAssertions(bool $signIn): void
     {
         $this->configureHardwareMetadata();
         $credential = $this->register('Hardware key', true);
         $version = $this->freshUser()->getSessionBuster();
-        $this->metadataFailure = $failure;
-
-        if ($failure === 'no_status') {
-            $this->metadataStatuses = [];
-        }
+        $this->metadataFailure = 'unavailable';
 
         $this->client->request('GET', '/profile/security/keys');
         self::assertResponseIsSuccessful();
@@ -583,6 +577,7 @@ class WebAuthnControllerTest extends IntegrationTestCase
         self::assertSelectorTextContains('.alert-warning', 'Try again later');
         self::assertSelectorNotExists('.alert-warning a[href="/contact#lost-totp"]');
 
+        $emailsBefore = \count(self::getMailerMessages());
         if ($signIn) {
             $this->beginLogin();
         }
@@ -596,14 +591,14 @@ class WebAuthnControllerTest extends IntegrationTestCase
             $crawler = $this->client->request('GET', '/2fa');
             $this->client->submit($crawler->filter('form[data-webauthn="login"]')->form(), ['_auth_code' => $response]);
             self::assertResponseRedirects('/2fa');
-            self::assertEmailCount(0);
+            self::assertCount(0, self::mailerMessagesSince($emailsBefore));
             $this->client->followRedirect();
             self::assertSelectorTextContains('.alert-danger', 'Hardware security key verification is temporarily unavailable');
         } else {
             $this->client->request('POST', '/profile/security/keys/verify', ['_token' => $this->csrf, 'credential' => $response]);
             self::assertResponseStatusCodeSame(503);
             self::assertResponseHeaderSame('Retry-After', '60');
-            self::assertEmailCount(0);
+            self::assertCount(0, self::mailerMessagesSince($emailsBefore));
         }
 
         self::getEM()->clear();
@@ -626,15 +621,24 @@ class WebAuthnControllerTest extends IntegrationTestCase
         $this->assertWebAuthnProof(true, true);
     }
 
-    public function testHardwarePolicyMismatchBlocksAssertionsUntilTheModelQualifiesAgain(): void
+    // A fresh feed that no longer lists the model, or has no status for it, rejects it like a policy mismatch
+    #[TestWith(['policy'])]
+    #[TestWith(['missing'])]
+    #[TestWith(['no_status'])]
+    public function testHardwarePolicyMismatchBlocksAssertionsUntilTheModelQualifiesAgain(string $mismatch): void
     {
         $this->configureHardwareMetadata();
         $credential = $this->register('Hardware key', true);
         $version = $this->freshUser()->getSessionBuster();
         $statement = $this->metadata->findOneByAAGUID(AttestationAuthority::AAGUID);
         self::assertNotNull($statement);
-        $statement->keyProtection = ['software'];
+        match ($mismatch) {
+            'policy' => $statement->keyProtection = ['software'],
+            'missing' => $this->metadataFailure = 'missing',
+            'no_status' => $this->metadataStatuses = [],
+        };
 
+        $emailsBefore = \count(self::getMailerMessages());
         $this->client->request('POST', '/profile/security/keys/verify/options', ['_token' => $this->csrf]);
         self::assertResponseIsSuccessful();
         $options = json_decode($this->client->getResponse()->getContent(), true);
@@ -643,13 +647,15 @@ class WebAuthnControllerTest extends IntegrationTestCase
         ]);
         self::assertResponseStatusCodeSame(400);
         $this->assertWebAuthnProof(false, false);
-        self::assertEmailCount(0);
+        self::assertCount(0, self::mailerMessagesSince($emailsBefore));
         self::getEM()->clear();
         self::assertNull($this->freshUser()->findWebAuthnCredential($credential->id)->disabledAt);
         self::assertSame($version, $this->freshUser()->getSessionBuster());
         self::assertSame(0, self::getEM()->getRepository(AuditRecord::class)->count(['type' => AuditLogEventType::WebAuthnCredentialDisabled]));
 
         $statement->keyProtection = ['hardware'];
+        $this->metadataFailure = '';
+        $this->metadataStatuses = ['FIDO_CERTIFIED'];
         $this->verify();
         $this->assertWebAuthnProof(true, true);
     }
@@ -724,6 +730,7 @@ class WebAuthnControllerTest extends IntegrationTestCase
     public function testNewlyEnrolledKeyRequiresConfirmationBeforeRenaming(): void
     {
         $credential = $this->register();
+        $emailsBefore = \count(self::getMailerMessages());
         $this->client->request('POST', '/profile/security/keys/'.$credential->id.'/edit', [
             '_token' => $this->csrf, 'action' => 'rename', 'name' => 'Renamed key',
         ]);
@@ -735,7 +742,7 @@ class WebAuthnControllerTest extends IntegrationTestCase
         ]);
         self::assertResponseRedirects('/profile/security/keys');
         self::assertSame('Renamed key', $this->freshUser()->findWebAuthnCredential($credential->id)?->name);
-        self::assertEmailCount(0);
+        self::assertCount(0, self::mailerMessagesSince($emailsBefore));
         $renames = self::getEM()->getRepository(AuditRecord::class)->findBy(['type' => AuditLogEventType::WebAuthnCredentialRenamed, 'userId' => $this->user->getId()]);
         self::assertCount(1, $renames);
         self::assertSame('Renamed key', $renames[0]->attributes['credentialName']);
@@ -774,6 +781,7 @@ class WebAuthnControllerTest extends IntegrationTestCase
     {
         $credential = $this->register();
         $this->verify();
+        $emailsBefore = \count(self::getMailerMessages());
         $this->client->request('POST', '/profile/security/keys/'.$credential->id.'/edit', [
             '_token' => $this->csrf, 'action' => 'rename', 'name' => $name,
         ]);
@@ -783,7 +791,7 @@ class WebAuthnControllerTest extends IntegrationTestCase
             'type' => AuditLogEventType::WebAuthnCredentialRenamed,
             'userId' => $this->user->getId(),
         ]));
-        self::assertEmailCount(0);
+        self::assertCount(0, self::mailerMessagesSince($emailsBefore));
     }
 
     public function testEnrollmentAndVerificationKeepTheSameUserHandle(): void
@@ -863,6 +871,7 @@ class WebAuthnControllerTest extends IntegrationTestCase
     {
         $credential = $this->register();
         $this->verify();
+        $emailsBefore = \count(self::getMailerMessages());
         $user = $this->freshUser();
         $userId = $user->getId();
         $sessionBuster = $user->getSessionBuster();
@@ -884,7 +893,7 @@ class WebAuthnControllerTest extends IntegrationTestCase
         $session = $this->client->getSession();
         self::assertNotNull($session);
         self::assertSame(['Account security settings have changed. Please sign in again.'], $session->getFlashBag()->peek('error'));
-        self::assertEmailCount(0);
+        self::assertCount(0, self::mailerMessagesSince($emailsBefore));
         self::assertNull(self::getEM()->getConnection()->fetchOne('SELECT revokedAt FROM webauthn_credential WHERE id = ?', [$credential->id]));
         $this->client->followRedirect();
         self::assertResponseRedirects('/login/');
@@ -923,6 +932,7 @@ class WebAuthnControllerTest extends IntegrationTestCase
         $this->client->loginUser($user);
 
         $this->verify();
+        $emailsBefore = \count(self::getMailerMessages());
         $crawler = $this->client->request('GET', '/profile/security/keys/'.$credential->id.'/remove');
         self::assertResponseIsSuccessful();
 
@@ -936,9 +946,9 @@ class WebAuthnControllerTest extends IntegrationTestCase
         self::assertCount(1, $this->freshUser()->getWebAuthnCredentials());
         $this->client->submit($crawler->selectButton('Remove key')->form());
         self::assertResponseRedirects('/profile/security/keys');
-        self::assertEmailCount(1);
-        self::assertEmailHeaderSame(self::getMailerMessage(), 'Subject', 'Passkey or security key removed on Packagist.org');
-        self::assertEmailTextBodyContains(self::getMailerMessage(), 'A passkey or security key was removed from your Packagist.org account.');
+        self::assertCount(1, self::mailerMessagesSince($emailsBefore));
+        self::assertEmailHeaderSame(self::mailerMessagesSince($emailsBefore)[0], 'Subject', 'Passkey or security key removed on Packagist.org');
+        self::assertEmailTextBodyContains(self::mailerMessagesSince($emailsBefore)[0], 'A passkey or security key was removed from your Packagist.org account.');
 
         $user = $this->freshUser();
         self::getEM()->refresh($user);
@@ -971,7 +981,7 @@ class WebAuthnControllerTest extends IntegrationTestCase
         ]);
         self::assertResponseIsSuccessful();
         $destination = json_decode($this->client->getResponse()->getContent(), true)['redirect'];
-        self::assertStringStartsWith('/users/keys/totp/enable?_hash=', $destination);
+        self::assertStringStartsWith('/users/keys/totp/enable?_expiration=', $destination);
         $crawler = $this->client->request('GET', $destination);
         $this->client->submit($crawler->selectButton('Enable authenticator app')->form(), [
             'enable_totp_auth[code]' => TotpAuthenticatorStub::MOCKED_VALID_CODE,
@@ -1012,7 +1022,7 @@ class WebAuthnControllerTest extends IntegrationTestCase
 
         $this->verify($verificationForm->getUri());
         $destination = json_decode($this->client->getResponse()->getContent(), true)['redirect'];
-        self::assertStringStartsWith('/users/keys/totp/disable?_hash=', $destination);
+        self::assertStringStartsWith('/users/keys/totp/disable?_expiration=', $destination);
         $crawler = $this->client->request('GET', $destination);
         self::assertResponseIsSuccessful();
         self::assertTrue($this->freshUser()->isTotpAuthenticationEnabled());
@@ -1064,7 +1074,7 @@ class WebAuthnControllerTest extends IntegrationTestCase
 
         $this->client->submit($crawler->selectButton('Confirm identity')->form(), ['verify_totp[code]' => TotpAuthenticatorStub::MOCKED_VALID_CODE]);
         self::assertResponseRedirects();
-        self::assertStringStartsWith('/profile/security/keys?_hash=', (string) $this->client->getResponse()->headers->get('Location'));
+        self::assertStringStartsWith('/profile/security/keys?_expiration=', (string) $this->client->getResponse()->headers->get('Location'));
         $this->client->followRedirect();
         self::assertSelectorExists('form[data-webauthn="register"]');
 
@@ -1294,7 +1304,7 @@ class WebAuthnControllerTest extends IntegrationTestCase
 
         $this->verify($verificationForm->getUri());
         $destination = json_decode($this->client->getResponse()->getContent(), true)['redirect'];
-        self::assertStringStartsWith('/profile/security/keys/'.$credential->id.'/remove?_hash=', $destination);
+        self::assertStringStartsWith('/profile/security/keys/'.$credential->id.'/remove?_expiration=', $destination);
         $crawler = $this->client->request('GET', $destination);
         self::assertResponseIsSuccessful();
         self::assertCount(1, $this->freshUser()->getWebAuthnCredentials());
@@ -1328,7 +1338,7 @@ class WebAuthnControllerTest extends IntegrationTestCase
 
         $this->verify($verificationForm->getUri());
         $destination = json_decode($this->client->getResponse()->getContent(), true)['redirect'];
-        self::assertStringStartsWith('/profile/security/keys?_hash=', $destination);
+        self::assertStringStartsWith('/profile/security/keys?_expiration=', $destination);
         $this->client->request('GET', $destination);
         self::assertResponseIsSuccessful();
         self::assertCount(1, $this->freshUser()->getWebAuthnCredentials());
@@ -1467,7 +1477,7 @@ class WebAuthnControllerTest extends IntegrationTestCase
         $this->csrf = $verification['_token']->getValue();
         $this->verify($verification->getUri());
         $destination = json_decode($this->client->getResponse()->getContent(), true)['redirect'];
-        self::assertStringStartsWith('/profile/security?_hash=', $destination);
+        self::assertStringStartsWith('/profile/security?_expiration=', $destination);
         $crawler = $this->client->request('GET', $destination);
         $crawler = $this->client->submit($crawler->selectButton('Generate new backup code')->form());
         self::assertResponseIsSuccessful();
@@ -1507,14 +1517,15 @@ class WebAuthnControllerTest extends IntegrationTestCase
         $user->setBackupCode('abc12345');
         self::getEM()->flush();
         $version = $user->getTrustedTokenVersion();
+        $emailsBefore = \count(self::getMailerMessages());
         $crawler = $this->beginLogin();
         $form = $crawler->selectButton('Use backup code')->form(['_auth_code' => 'abc12345']);
         $this->client->request('POST', $form->getUri(), $form->getPhpValues() + ['_trusted' => 'on']);
         self::assertResponseRedirects();
         self::assertNull($this->client->getCookieJar()->get('trusted_device'));
-        self::assertEmailCount(1);
-        self::assertEmailHeaderSame(self::getMailerMessage(), 'Subject', $hardware ? 'Backup code used on Packagist.org' : 'Two-factor authentication disabled after backup code use on Packagist.org');
-        self::assertEmailTextBodyContains(self::getMailerMessage(), 'Username: keys');
+        self::assertCount(1, self::mailerMessagesSince($emailsBefore));
+        self::assertEmailHeaderSame(self::mailerMessagesSince($emailsBefore)[0], 'Subject', $hardware ? 'Backup code used on Packagist.org' : 'Two-factor authentication disabled after backup code use on Packagist.org');
+        self::assertEmailTextBodyContains(self::mailerMessagesSince($emailsBefore)[0], 'Username: keys');
         $this->client->request('GET', '/profile/security');
         self::assertResponseIsSuccessful();
         $user = $this->freshUser();

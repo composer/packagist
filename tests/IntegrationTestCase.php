@@ -26,6 +26,7 @@ use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 use Symfony\Component\Clock\Clock;
 use Symfony\Component\DomCrawler\Crawler;
+use Symfony\Component\Mime\RawMessage;
 use Symfony\Component\Uid\Uuid;
 use Webauthn\CredentialRecord;
 use Webauthn\TrustPath\EmptyTrustPath;
@@ -159,6 +160,17 @@ class IntegrationTestCase extends WebTestCase
         self::assertNotNull($session);
         $session->set(new \ReflectionClassConstant(SecondFactorProofStore::class, 'SESSION_KEY')->getValue(), $proofs);
         $session->save();
+    }
+
+    /**
+     * The mailer assertions cover every request of a test, so take $before as \count(self::getMailerMessages())
+     * ahead of the request under test to look at its emails only.
+     *
+     * @return list<RawMessage>
+     */
+    protected static function mailerMessagesSince(int $before): array
+    {
+        return \array_slice(self::getMailerMessages(), $before);
     }
 
     /**

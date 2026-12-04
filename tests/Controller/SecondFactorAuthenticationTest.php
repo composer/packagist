@@ -113,7 +113,7 @@ class SecondFactorAuthenticationTest extends IntegrationTestCase
 
         $this->client->submit($form, ['verify_totp[code]' => TotpAuthenticatorStub::NEXT_VALID_CODE]);
         self::assertResponseRedirects();
-        self::assertStringStartsWith('/users/verify/totp/disable?_hash=', (string) $this->client->getResponse()->headers->get('Location'));
+        self::assertStringStartsWith('/users/verify/totp/disable?_expiration=', (string) $this->client->getResponse()->headers->get('Location'));
         $this->assertAuthenticationChecks(true, true);
     }
 
