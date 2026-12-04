@@ -132,7 +132,7 @@ class WebController extends Controller
 
         // prepare x axis
         $date = new \DateTime($packages[0]['year'].'-'.$packages[0]['month'].'-01');
-        $now = new \DateTime();
+        $now = $clock->now();
         while ($date < $now) {
             $chart['months'][] = $month = $date->format('Y-m');
             $date->modify('+1month');
@@ -168,8 +168,8 @@ class WebController extends Controller
             $downloads = $redis->get('downloads') ?: 0;
 
             $date = new \DateTime($downloadsStartDate.' 00:00:00');
-            $today = new \DateTime('today 00:00:00');
-            $dailyGraphStart = new \DateTime('-30days 00:00:00'); // 30 days before today
+            $today = $now->modify('today');
+            $dailyGraphStart = $now->modify('-30days midnight'); // 30 days before today
 
             $dlChart = $dlChartMonthly = [];
             while ($date <= $today) {
@@ -193,7 +193,6 @@ class WebController extends Controller
             $dlChart = $dlChartMonthly = null;
         }
 
-        $now = $clock->now();
         $monthStart = $now->modify('first day of this month midnight');
         $dayElapsed = $now->getTimestamp() - $now->modify('today')->getTimestamp();
         $monthElapsed = $now->getTimestamp() - $monthStart->getTimestamp();

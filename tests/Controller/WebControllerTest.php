@@ -97,7 +97,7 @@ class WebControllerTest extends IntegrationTestCase
     public function testStatsPassesElapsedShareOfCurrentPeriodForProjection(): void
     {
         $this->initializePackages();
-        Clock::set(new MockClock('2026-12-04 12:00:00 UTC'));
+        Clock::set(new MockClock('2025-06-15 12:00:00 UTC'));
         try {
             $crawler = $this->client->request('GET', '/statistics');
         } finally {
@@ -106,7 +106,11 @@ class WebControllerTest extends IntegrationTestCase
         static::assertResponseIsSuccessful();
 
         $ratios = $crawler->filter('.chart[data-partial-ratio]')->each(static fn ($el) => (float) $el->attr('data-partial-ratio'));
-        static::assertSame([0.5, round(3.5 / 31, 4)], $ratios);
+        static::assertSame([0.5, round(14.5 / 30, 4)], $ratios);
+
+        // the projected last bucket is the one the ratio was computed for
+        $lastLabels = $crawler->filter('.chart[data-partial-ratio]')->each(static fn ($el) => array_last(explode(',', (string) $el->attr('data-labels'))));
+        static::assertSame(['2025-06-15', '2025-06'], $lastLabels);
         // the cumulative packages/versions chart has nothing to project
         static::assertCount(1, $crawler->filter('.chart:not([data-partial-ratio])'));
     }

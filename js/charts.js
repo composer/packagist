@@ -241,7 +241,7 @@ echarts.use([
             return palette[index % palette.length];
         });
 
-        // the last bucket is still filling up: draw it dashed, scaled up to a full bucket
+        // the last bucket is still filling up: draw it dotted, scaled up to a full bucket
         var projecting = type !== 'area' && partialRatio > 0 && partialRatio < 1 && xValues.length > 1;
         var lastIndex = xValues.length - 1;
 
@@ -269,7 +269,7 @@ echarts.use([
                         smooth: false,
                         symbol: 'none',
                         emphasis: {focus: 'series'},
-                        lineStyle: {width: 2, type: 'dashed'},
+                        lineStyle: {width: 2, type: 'dotted'},
                         color: colors[index],
                         data: [
                             points[lastIndex - 1],
