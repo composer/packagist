@@ -49,6 +49,8 @@ class PackagistValidatingLoaderTest extends TestCase
         yield 'uppercase path dist' => [['dist' => ['type' => 'PATH', 'url' => 'https://example.org']], true];
         yield 'file dist url' => [['dist' => ['type' => 'zip', 'url' => 'FILE:///etc/foo.zip']], true];
         yield 'absolute dist url' => [['dist' => ['type' => 'zip', 'url' => '/etc/foo.zip']], true];
+        yield 'perforce source' => [['source' => ['type' => 'perforce', 'url' => 'ssl:perforce.example.org:1666', 'reference' => 'abc']], true];
+        yield 'uppercase fossil source' => [['source' => ['type' => 'Fossil', 'url' => 'https://fossil.example.org/repo', 'reference' => 'abc']], true];
         yield 'relative source url' => [['source' => ['type' => 'git', 'url' => '../foo', 'reference' => 'abc']], true];
     }
 }

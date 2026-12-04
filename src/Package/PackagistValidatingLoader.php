@@ -32,6 +32,10 @@ class PackagistValidatingLoader implements LoaderInterface
             throw new \UnexpectedValueException('dist.type "path" is not allowed');
         }
 
+        if (is_array($config['source'] ?? null) && is_string($config['source']['type'] ?? null) && \in_array(strtolower(trim($config['source']['type'])), ['perforce', 'fossil'], true)) {
+            throw new \UnexpectedValueException('source.type "'.$config['source']['type'].'" is not allowed');
+        }
+
         foreach (['dist', 'source'] as $key) {
             $url = is_array($config[$key] ?? null) ? ($config[$key]['url'] ?? null) : null;
             if (is_string($url) && (0 === stripos(trim($url), 'file:') || Filesystem::isLocalPath(trim($url)))) {
