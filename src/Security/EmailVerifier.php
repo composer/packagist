@@ -54,9 +54,11 @@ class EmailVerifier
     }
 
     /**
+     * @return bool false if the email was verified already, in which case nothing changes
+     *
      * @throws SignedUriException
      */
-    public function handleEmailConfirmation(Request $request, UserInterface $user): void
+    public function handleEmailConfirmation(Request $request, UserInterface $user): bool
     {
         if (!$user instanceof User) {
             throw new \UnexpectedValueException('Expected '.User::class.', got '.$user::class);
@@ -64,10 +66,17 @@ class EmailVerifier
 
         $emailToVerify = $user->getEmail();
         $this->uriSigner->verify($request, $emailToVerify);
+
+        if ($user->isEnabled()) {
+            return false;
+        }
+
         $user->setEnabled(true);
 
         $this->getEM()->persist(AuditRecord::userVerified($user, $user, $emailToVerify));
         $this->getEM()->persist($user);
         $this->getEM()->flush();
+
+        return true;
     }
 }

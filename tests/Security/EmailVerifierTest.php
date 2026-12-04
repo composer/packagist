@@ -48,7 +48,7 @@ class EmailVerifierTest extends IntegrationTestCase
     {
         $user = $this->createDisabledUser();
 
-        $this->emailVerifier->handleEmailConfirmation(Request::create($this->sendConfirmation($user)), $user);
+        $this->assertTrue($this->emailVerifier->handleEmailConfirmation(Request::create($this->sendConfirmation($user)), $user));
 
         $this->assertTrue($user->isEnabled());
 
@@ -57,6 +57,27 @@ class EmailVerifierTest extends IntegrationTestCase
         $this->assertNotNull($record, 'No audit record was created');
         $this->assertSame('user', $record->attributes['user']['username']);
         $this->assertSame('user@example.org', $record->attributes['email']);
+    }
+
+    public function testReusedLinkDoesNotVerifyAgain(): void
+    {
+        $user = $this->createDisabledUser();
+        $signedUrl = $this->sendConfirmation($user);
+
+        $this->assertTrue($this->emailVerifier->handleEmailConfirmation(Request::create($signedUrl), $user));
+        $this->assertFalse($this->emailVerifier->handleEmailConfirmation(Request::create($signedUrl), $user));
+
+        $records = self::getEM()->getRepository(AuditRecord::class)->findBy(['type' => AuditLogEventType::UserVerified, 'userId' => $user->getId()]);
+        $this->assertCount(1, $records);
+    }
+
+    public function testInvalidLinkIsRejectedForVerifiedUser(): void
+    {
+        $user = self::createUser('user', 'user@example.org');
+        $this->store($user);
+
+        $this->expectException(UnsignedUriException::class);
+        $this->emailVerifier->handleEmailConfirmation(Request::create('https://packagist.org/register/verify?id='.$user->getId()), $user);
     }
 
     public function testConfirmationEmailContainsSignedUrl(): void

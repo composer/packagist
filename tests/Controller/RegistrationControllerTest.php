@@ -15,6 +15,7 @@ namespace App\Tests\Controller;
 use App\Audit\UserRegistrationMethod;
 use App\Entity\AuditRecord;
 use App\Entity\User;
+use App\Entity\UserFreezeReason;
 use App\Log\AuditLogEventType;
 use App\Tests\IntegrationTestCase;
 use App\Validator\NotProhibitedPassword;
@@ -304,6 +305,65 @@ class RegistrationControllerTest extends IntegrationTestCase
         $em->clear();
         $user = $em->getRepository(User::class)->findOneBy(['username' => 'test.user7']);
         $this->assertTrue($user->isEnabled(), 'User should be enabled after confirming email B');
+    }
+
+    public function testConfirmationLinkLogsInOnlyOnce(): void
+    {
+        $verificationPath = $this->registerUserAndGetVerificationPath('reuse@example.com', 'test.user8');
+
+        $this->client->request('GET', $verificationPath);
+        $this->assertResponseRedirects('/');
+        $this->client->request('GET', '/profile/');
+        $this->assertResponseStatusCodeSame(200);
+
+        $this->client->getCookieJar()->clear();
+
+        $this->client->request('GET', $verificationPath);
+        $this->assertResponseRedirects('/login/');
+        $crawler = $this->client->followRedirect();
+        $this->assertStringContainsString('already been verified', $crawler->filter('.flash-container')->text());
+        $this->client->request('GET', '/profile/');
+        $this->assertResponseRedirects('/login/');
+
+        $em = self::getEM();
+        $user = $em->getRepository(User::class)->findOneBy(['username' => 'test.user8']);
+        $this->assertInstanceOf(User::class, $user);
+        $this->assertCount(1, $em->getRepository(AuditRecord::class)->findBy(['type' => AuditLogEventType::UserVerified, 'userId' => $user->getId()]));
+    }
+
+    public function testConfirmationLinkDoesNotLogInFrozenUser(): void
+    {
+        $verificationPath = $this->registerUserAndGetVerificationPath('frozen@example.com', 'test.user9');
+
+        $em = self::getEM();
+        $user = $em->getRepository(User::class)->findOneBy(['username' => 'test.user9']);
+        $this->assertInstanceOf(User::class, $user);
+        $user->freeze(UserFreezeReason::Spam);
+        $em->flush();
+
+        $this->client->request('GET', $verificationPath);
+        $this->assertResponseRedirects('/login/');
+        $crawler = $this->client->followRedirect();
+        $flash = $crawler->filter('.flash-container')->text();
+        $this->assertStringContainsString('Your account has been disabled', $flash);
+        $this->assertStringNotContainsString('You are now logged in', $flash);
+        $this->client->request('GET', '/profile/');
+        $this->assertResponseRedirects('/login/');
+    }
+
+    private function registerUserAndGetVerificationPath(string $email, string $username): string
+    {
+        $this->client->enableProfiler();
+        $this->registerUserAndGetToken($email, $username);
+
+        $message = $this->getMailerMessage();
+        $this->assertNotNull($message);
+        preg_match('{https?://\S+/register/verify\S+}', (string) $message->getTextBody(), $matches);
+        $this->assertNotEmpty($matches, 'Should find verification URL in the email');
+        $urlParts = parse_url($matches[0]);
+        $this->assertIsArray($urlParts);
+
+        return $urlParts['path'].'?'.$urlParts['query'];
     }
 
     private function registerUserAndGetToken(string $email, string $username): string
