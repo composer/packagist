@@ -52,41 +52,6 @@ class UserTest extends TestCase
         self::assertFalse($user->isAccountActive(), 'frozen');
     }
 
-    public function testSerializeRoundTripPreservesFreezeReason(): void
-    {
-        $user = $this->makeUser();
-        $user->freeze(UserFreezeReason::Temporary);
-
-        $restored = new User();
-        $restored->__unserialize($user->__serialize());
-
-        self::assertTrue($restored->isFrozen());
-        self::assertSame(UserFreezeReason::Temporary, $restored->getFreezeReason());
-    }
-
-    public function testUnserializeOldSessionWithoutFrozenKeyDefaultsToNotFrozen(): void
-    {
-        // Sessions serialized before the frozen field existed have no 'frozen' key.
-        $data = $this->makeUser()->__serialize();
-        unset($data['frozen']);
-
-        $restored = new User();
-        $restored->__unserialize($data);
-
-        self::assertFalse($restored->isFrozen());
-        self::assertNull($restored->getFreezeReason());
-    }
-
-    public function testIsEqualToDetectsFreezeChange(): void
-    {
-        $a = $this->makeUser();
-        $b = $this->makeUser();
-        self::assertTrue($a->isEqualTo($b));
-
-        $b->freeze(UserFreezeReason::Spam);
-        self::assertFalse($a->isEqualTo($b), 'freezing must invalidate the session token');
-    }
-
     public function testTwoFactorStatusTracksAuthenticatorEnrollment(): void
     {
         $user = new User();

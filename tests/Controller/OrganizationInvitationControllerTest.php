@@ -74,11 +74,12 @@ class OrganizationInvitationControllerTest extends IntegrationTestCase
         self::assertStringContainsString('invalidate the previous invitation link', $crawler->text());
         self::assertStringContainsString('another 7 days', $crawler->text());
 
+        $emailsBefore = \count(self::getMailerMessages());
         $this->client->submit($crawler->selectButton('Resend invitation')->form());
         self::assertResponseRedirects('/organizations/acme/members');
 
         // A fresh link is sent (one email per request) and the expiry is pushed out.
-        self::assertEmailCount(1);
+        self::assertCount(1, self::mailerMessagesSince($emailsBefore));
         $after = $this->pendingInvitation($organization);
         self::assertSame(InvitationStatus::Pending, $after->status);
         self::assertGreaterThan($before->expiresAt, $after->expiresAt);
