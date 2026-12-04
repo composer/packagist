@@ -1866,7 +1866,22 @@ input:focus:user-invalid, textarea:focus:user-invalid, select:focus:user-invalid
 }
 .package .versions-filter .form-control {
   font-size: 13px;
-  padding: 3px 8px;
+  padding: 3px 26px 3px 8px;
+}
+.package .versions-filter-field {
+  position: relative;
+}
+.package .versions-filter-help {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  transform: translateY(-50%);
+  font-size: 13px;
+  line-height: 1;
+  color: var(--color-muted);
+}
+.package .versions-filter-help:hover, .package .versions-filter-help:focus {
+  color: var(--bs-link-color);
 }
 .package .versions-filter-hint {
   font-size: 12px;

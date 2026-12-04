@@ -1,7 +1,10 @@
 <div class="package-aside versions-wrapper">
     {% if versions|length > 5 %}
         <div class="versions-filter">
-            <input type="search" class="form-control form-control-sm" placeholder="Filter, e.g. ^2.1 || ^3.0@dev" aria-label="Filter versions by constraint" autocomplete="off" spellcheck="false" data-url="{{ path('view_package_versions_matching', {name: package.name, hidden: is_granted(enum('App\\Security\\Voter\\PackageActions').ViewHiddenVersion.value, package) ? '1' : null}) }}">
+            <div class="versions-filter-field">
+                <input type="search" class="form-control form-control-sm" placeholder="Filter, e.g. ^2.1 || ^3.0@dev" aria-label="Filter versions by constraint" autocomplete="off" spellcheck="false" data-url="{{ path('view_package_versions_matching', {name: package.name, hidden: is_granted(enum('App\\Security\\Voter\\PackageActions').ViewHiddenVersion.value, package) ? '1' : null}) }}">
+                <a class="versions-filter-help" href="https://getcomposer.org/doc/articles/versions.md#writing-version-constraints" target="_blank" rel="noopener" title="How to write version constraints" aria-label="How to write version constraints"><i class="bi bi-question-circle"></i></a>
+            </div>
             <div class="versions-filter-hint d-none"></div>
         </div>
     {% endif %}
