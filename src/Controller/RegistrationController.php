@@ -173,9 +173,8 @@ class RegistrationController extends Controller
             return $this->redirectToRoute('register');
         }
 
-        // validate email confirmation link, sets User::isVerified=true and persists
         try {
-            $this->emailVerifier->handleEmailConfirmation($request, $user);
+            $verified = $this->emailVerifier->handleEmailConfirmation($request, $user);
         } catch (SignedUriException $exception) {
             $this->addFlash('verify_email_error', \sprintf(
                 'The link to verify your email %s. Please request a new link.',
@@ -185,13 +184,22 @@ class RegistrationController extends Controller
             return $this->redirectToRoute('register');
         }
 
-        $this->addFlash('success', 'Your email address has been verified. You are now logged in.');
+        // the link must only log in once, it stays valid for an hour and may be opened by others (mail scanners, forwards)
+        if (!$verified) {
+            $this->addFlash('info', 'Your email address has already been verified. Please log in.');
+
+            return $this->redirectToRoute('login');
+        }
 
         try {
             $userChecker->checkPreAuth($user);
         } catch (AuthenticationException $e) {
-            // skip authenticating if any pre-auth check does not pass
+            $this->addFlash('error', $e->getMessageKey());
+
+            return $this->redirectToRoute('login');
         }
+
+        $this->addFlash('success', 'Your email address has been verified. You are now logged in.');
 
         if ($response = $userAuthenticator->authenticateUser($user, $authenticator, $request)) {
             return $response;
