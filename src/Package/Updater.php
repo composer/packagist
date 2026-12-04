@@ -192,7 +192,7 @@ class Updater
      * @param int                            $flags            a few of the constants of this class
      * @param ExistingVersionsForUpdate|null $existingVersions
      */
-    public function update(IOInterface $io, Config $config, HttpDownloader $httpDownloader, Package $package, VcsRepository $repository, int $flags = 0, ?array $existingVersions = null, ?VersionCache $versionCache = null): Package
+    public function update(IOInterface $io, Config $config, HttpDownloader $httpDownloader, Package $package, VcsRepository $repository, int $flags = 0, ?array $existingVersions = null, ?VersionCache $versionCache = null, ?PackagistValidatingLoader $loader = null): Package
     {
         $deleteDate = new \DateTimeImmutable('-1day');
 
@@ -435,6 +435,11 @@ class Updater
 
             // Intentionally-pulled versions (admin/maintainer/hidden): leave them as they are.
             if (!$isAutoOrEmpty) {
+                continue;
+            }
+
+            // Still upstream but now failing validation: stable versions are immutable, so keep them as they are.
+            if (!$isDev && $loader?->isRejected((string) $version['normalizedVersion'])) {
                 continue;
             }
 

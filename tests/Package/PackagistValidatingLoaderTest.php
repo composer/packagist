@@ -45,12 +45,28 @@ class PackagistValidatingLoaderTest extends TestCase
             'source' => ['type' => 'git', 'url' => 'https://github.com/foo/bar.git', 'reference' => 'abc'],
         ], false];
         yield 'no dist or source' => [[], false];
+        yield 'scp-style git source' => [['source' => ['type' => 'git', 'url' => 'git@bitbucket.org:foo/bar.git', 'reference' => 'abc']], false];
+        yield 'tar-zstd dist' => [['dist' => ['type' => 'tar-zstd', 'url' => 'https://example.org/foo.tar.zst']], false];
         yield 'path dist' => [['dist' => ['type' => 'path', 'url' => 'vendor/composer']], true];
-        yield 'uppercase path dist' => [['dist' => ['type' => 'PATH', 'url' => 'https://example.org']], true];
+        yield 'git dist' => [['dist' => ['type' => 'git', 'url' => 'git@github.com:foo/bar.git']], true];
         yield 'file dist url' => [['dist' => ['type' => 'zip', 'url' => 'FILE:///etc/foo.zip']], true];
         yield 'absolute dist url' => [['dist' => ['type' => 'zip', 'url' => '/etc/foo.zip']], true];
-        yield 'perforce source' => [['source' => ['type' => 'perforce', 'url' => 'ssl:perforce.example.org:1666', 'reference' => 'abc']], true];
+        yield 'empty dist url' => [['dist' => ['type' => 'tar', 'url' => '']], true];
+        yield 'svn source' => [['source' => ['type' => 'svn', 'url' => 'https://plugins.svn.example.org/foo', 'reference' => 'abc']], true];
         yield 'uppercase fossil source' => [['source' => ['type' => 'Fossil', 'url' => 'https://fossil.example.org/repo', 'reference' => 'abc']], true];
         yield 'relative source url' => [['source' => ['type' => 'git', 'url' => '../foo', 'reference' => 'abc']], true];
+        yield 'file source url' => [['source' => ['type' => 'git', 'url' => 'file:///srv/foo.git', 'reference' => 'abc']], true];
+    }
+
+    public function testRejectedVersionsAreTracked(): void
+    {
+        $loader = new PackagistValidatingLoader(new ArrayLoader());
+        try {
+            $loader->load(['name' => 'foo/bar', 'version' => 'v1.0', 'source' => ['type' => 'hg', 'url' => 'https://example.org/hg', 'reference' => 'abc']]);
+        } catch (\UnexpectedValueException) {
+        }
+
+        $this->assertTrue($loader->isRejected('1.0.0.0'));
+        $this->assertFalse($loader->isRejected('1.1.0.0'));
     }
 }

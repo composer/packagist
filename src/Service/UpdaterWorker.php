@@ -202,7 +202,7 @@ class UpdaterWorker
             $repository->setLoader($loader);
 
             // perform the actual update (fetch and re-scan the repository's source)
-            $package = $this->updater->update($io, $config, $httpDownloader, $package, $repository, $flags, $existingVersions, $versionCache);
+            $package = $this->updater->update($io, $config, $httpDownloader, $package, $repository, $flags, $existingVersions, $versionCache, $loader);
 
             $emptyRefCache->setEmptyReferences($repository->getEmptyReferences());
             $em->persist($emptyRefCache);
