@@ -73,6 +73,22 @@ class EmailVerifierTest extends IntegrationTestCase
         $this->assertCount(1, $records);
     }
 
+    public function testLinkConfirmsTheAddressOfAnEnabledAccount(): void
+    {
+        // Enabled, but the address is not confirmed, for example after an address change.
+        $user = self::createUser('user', 'user@example.org', emailVerified: false);
+        $this->store($user);
+        $signedUrl = $this->sendConfirmation($user);
+
+        $this->assertTrue($this->emailVerifier->handleEmailConfirmation(Request::create($signedUrl), $user));
+        $this->assertTrue($user->isEnabled());
+        $this->assertTrue($user->isEmailVerified());
+
+        $this->assertFalse($this->emailVerifier->handleEmailConfirmation(Request::create($signedUrl), $user));
+        $records = self::getEM()->getRepository(AuditRecord::class)->findBy(['type' => AuditLogEventType::UserVerified, 'userId' => $user->getId()]);
+        $this->assertCount(1, $records);
+    }
+
     public function testInvalidLinkIsRejectedForVerifiedUser(): void
     {
         $user = self::createUser('user', 'user@example.org');

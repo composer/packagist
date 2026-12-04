@@ -36,6 +36,8 @@ use Pagerfanta\Doctrine\ORM\QueryAdapter;
 use Pagerfanta\Pagerfanta;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Form\FormError;
+use Symfony\Component\HttpFoundation\Exception\ExpiredSignedUriException;
+use Symfony\Component\HttpFoundation\Exception\SignedUriException;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
@@ -43,7 +45,6 @@ use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 use Symfony\Component\Security\Csrf\CsrfTokenManagerInterface;
 use Symfony\Component\Security\Http\Attribute\CurrentUser;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
-use SymfonyCasts\Bundle\VerifyEmail\Exception\VerifyEmailExceptionInterface;
 
 class ProfileController extends Controller
 {
@@ -285,14 +286,17 @@ class ProfileController extends Controller
     public function confirmEmailAction(Request $request, #[CurrentUser] User $user, EmailVerifier $emailVerifier): Response
     {
         try {
-            $emailVerifier->handleEmailConfirmation($request, $user);
-        } catch (VerifyEmailExceptionInterface $e) {
-            $this->addFlash('error', $e->getReason());
+            $confirmed = $emailVerifier->handleEmailConfirmation($request, $user);
+        } catch (SignedUriException $e) {
+            $this->addFlash('error', \sprintf(
+                'The link to confirm your email address %s. Please request a new link.',
+                $e instanceof ExpiredSignedUriException ? 'has expired' : 'is invalid'
+            ));
 
             return $this->redirectToRoute('edit_profile');
         }
 
-        $this->addFlash('success', 'Your email address '.$user->getEmail().' is confirmed.');
+        $this->addFlash('success', 'Your email address '.$user->getEmail().($confirmed ? ' is confirmed.' : ' was already confirmed.'));
 
         return $this->redirectToRoute('edit_profile');
     }
