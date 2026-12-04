@@ -1868,6 +1868,13 @@ input:focus:user-invalid, textarea:focus:user-invalid, select:focus:user-invalid
   font-size: 13px;
   padding: 3px 26px 3px 8px;
 }
+// inset shadow instead of the global 2px border so focus can't shift the list by subpixels
+.package .versions-filter .form-control:focus {
+  padding: 3px 26px 3px 8px;
+  border-width: 1px;
+  border-radius: var(--bs-border-radius-sm);
+  box-shadow: inset 0 0 0 1px var(--color-focus);
+}
 .package .versions-filter-field {
   position: relative;
 }
