@@ -19,7 +19,9 @@ use App\Entity\User;
 use App\Log\AuditLogEventType;
 use App\Model\MaintainerChangeException;
 use App\Model\PackageManager;
+use App\Model\ProviderManager;
 use App\Tests\IntegrationTestCase;
+use Doctrine\DBAL\Connection;
 use PHPUnit\Framework\Attributes\TestWith;
 use Predis\Client;
 
@@ -278,5 +280,28 @@ class PackageManagerTest extends IntegrationTestCase
         }
 
         $redis->del([$key]);
+    }
+
+    public function testCreateStoresThePackage(): void
+    {
+        $package = self::createPackage('acme/created', 'https://example.org/acme/created');
+
+        self::assertTrue($this->packageManager->create($package));
+
+        self::assertSame(1, (int) self::getService(Connection::class)->fetchOne('SELECT COUNT(*) FROM package WHERE name = ?', ['acme/created']));
+        self::assertSame(1, (int) self::getService(Connection::class)->fetchOne('SELECT COUNT(*) FROM vendor WHERE name = ?', ['acme']));
+        self::assertTrue(self::getService(ProviderManager::class)->packageExists('acme/created'));
+    }
+
+    public function testCreateReportsANameTakenSinceValidation(): void
+    {
+        // the form/API validator passed for both, as happens with a double submit
+        $this->store(self::createPackage('acme/twice', 'https://example.org/acme/twice'));
+        $duplicate = self::createPackage('acme/twice', 'https://example.org/acme/twice-again');
+
+        self::assertFalse($this->packageManager->create($duplicate));
+
+        self::assertSame(1, (int) self::getService(Connection::class)->fetchOne('SELECT COUNT(*) FROM package WHERE name = ?', ['acme/twice']));
+        self::assertFalse(self::getService(ProviderManager::class)->packageExists('acme/twice'));
     }
 }

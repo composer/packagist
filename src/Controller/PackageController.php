@@ -324,13 +324,11 @@ class PackageController extends Controller
         $form->handleRequest($req);
         if ($form->isSubmitted() && $form->isValid()) {
             try {
-                $em = $this->getEM();
+                if (!$this->packageManager->create($package)) {
+                    $form->get('repository')->addError(new FormError('A package with the name '.$package->getName().' already exists.'));
 
-                $em->getRepository(Vendor::class)->createIfNotExists($package->getVendor());
-                $em->persist($package);
-                $em->flush();
-
-                $this->providerManager->insertPackage($package);
+                    return $this->render('package/submit_package.html.twig', ['form' => $form, 'page' => 'submit']);
+                }
 
                 // a moderator may have assigned the package to someone else, and it is their token
                 // that can install the hook and that later syncs reuse
