@@ -19,6 +19,8 @@
                                         {% for source in advisory.sources %}
                                             {% if source.source == 'GitHub' and source.remoteId is not empty %}
                                                 <a href="https://github.com/advisories/{{ source.remoteId }}">{{ source.remoteId }}</a>
+                                            {% elseif source.source == 'GitHubRepository' and source.remoteId is not empty and advisory.findSecurityAdvisorySource('GitHub') is null %}
+                                                <a href="{{ advisory.link }}">{{ source.remoteId }}</a>
                                             {% endif %}
                                         {% endfor %}
                                     </p>
@@ -26,7 +28,7 @@
                                     <p>Affected version: {{ advisory.affectedVersions }}</p>
                                 </div>
                                 <div class="col-md-4 col-xl-3">
-                                    <p>Reported by:<br/>{% for source in advisory.sources %}{{ source.source }}{% if not loop.last %}, {% endif %}{% endfor %}</p>
+                                    <p>Reported by:<br/>{% for source in advisory.sources %}{{ source.displayName }}{% if not loop.last %}, {% endif %}{% endfor %}</p>
                                 </div>
                             </div>
                         </div>

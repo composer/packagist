@@ -14,6 +14,7 @@ namespace App\Log\Display;
 
 use App\Audit\UserRegistrationMethod;
 use App\Entity\AuditRecord;
+use App\Entity\SecurityAdvisorySource;
 use App\Entity\User;
 use App\FilterList\FilterLists;
 use App\FilterList\FilterSources;
@@ -299,7 +300,7 @@ class AuditLogDisplayFactory extends AbstractLogDisplayFactory
                 $record->attributes['advisoryId'],
                 $record->attributes['cve'] ?? null,
                 $record->attributes['title'],
-                $record->attributes['source'],
+                SecurityAdvisorySource::getDisplayNameOf($record->attributes['source']),
                 $this->buildActor($record->attributes['actor'] ?? null),
                 $record->ip,
             ),
@@ -309,7 +310,7 @@ class AuditLogDisplayFactory extends AbstractLogDisplayFactory
                 $record->attributes['advisoryId'],
                 $record->attributes['cve'] ?? null,
                 $record->attributes['title'],
-                $record->attributes['source'],
+                SecurityAdvisorySource::getDisplayNameOf($record->attributes['source']),
                 $record->attributes['changes'] ?? [],
                 $this->buildActor($record->attributes['actor'] ?? null),
                 $record->ip,
@@ -320,7 +321,7 @@ class AuditLogDisplayFactory extends AbstractLogDisplayFactory
                 $record->attributes['advisoryId'],
                 $record->attributes['cve'] ?? null,
                 $record->attributes['title'],
-                $record->attributes['source'],
+                SecurityAdvisorySource::getDisplayNameOf($record->attributes['source']),
                 $this->buildActor($record->attributes['actor'] ?? null),
                 $record->ip,
             ),

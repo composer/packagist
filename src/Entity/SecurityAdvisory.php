@@ -14,6 +14,8 @@ namespace App\Entity;
 
 use App\SecurityAdvisory\AdvisoryParser;
 use App\SecurityAdvisory\FriendsOfPhpSecurityAdvisoriesSource;
+use App\SecurityAdvisory\GitHubRepositorySecurityAdvisoriesSource;
+use App\SecurityAdvisory\GitHubSecurityAdvisoriesSource;
 use App\SecurityAdvisory\RemoteSecurityAdvisory;
 use App\SecurityAdvisory\Severity;
 use App\Service\IdGenerator;
@@ -103,6 +105,12 @@ class SecurityAdvisory
             $this->severity = $advisory->severity;
         }
 
+        // a CVE is often only assigned later, and is what users ignore advisories by, so any source may fill it in
+        if (null === $this->cve && null !== $advisory->cve) {
+            $this->updatedAt = $now;
+            $this->cve = $advisory->cve;
+        }
+
         if (!\in_array($advisory->source, [null, $this->source], true)) {
             return;
         }
@@ -112,7 +120,7 @@ class SecurityAdvisory
             || $this->packageName !== $advisory->packageName
             || $this->title !== $advisory->title
             || $this->link !== $advisory->link
-            || $this->cve !== $advisory->cve
+            || ($this->cve !== $advisory->cve && null !== $advisory->cve)
             || $this->affectedVersions !== $advisory->affectedVersions
             || $this->reportedAt != $advisory->date
             || $this->composerRepository !== $advisory->composerRepository
@@ -130,7 +138,9 @@ class SecurityAdvisory
         $this->packageName = $advisory->packageName;
         $this->title = $advisory->title;
         $this->link = $advisory->link;
-        $this->cve = $advisory->cve;
+        if ($initialCopy || null !== $advisory->cve) {
+            $this->cve = $advisory->cve;
+        }
         $this->affectedVersions = $advisory->affectedVersions;
         $this->composerRepository = $advisory->composerRepository;
 
@@ -194,6 +204,15 @@ class SecurityAdvisory
         // Regard advisories where CVE + package name match as identical as the remaining data on GitHub and FriendsOfPhp can be quite different
         if ($advisory->cve !== null && $advisory->cve === $this->getCve() && $advisory->packageName === $this->getPackageName()) {
             return 0;
+        }
+
+        // A GHSA id names one advisory, whether it comes from the repository or the global GitHub database
+        if ($advisory->packageName === $this->getPackageName() && str_starts_with($advisory->id, 'GHSA-')) {
+            foreach ($this->sources as $source) {
+                if ($source->getRemoteId() === $advisory->id) {
+                    return 0;
+                }
+            }
         }
 
         $score = 0;
@@ -264,12 +283,25 @@ class SecurityAdvisory
         if (null === $this->getSourceRemoteId($source)) {
             $this->sources->add(new SecurityAdvisorySource($this, $remoteId, $source, $severity));
 
-            // FriendsOfPhp source is curated by PHP developer, trust that data over data from GitHub
-            if ($source === FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME) {
+            if (self::getSourcePriority($source) > self::getSourcePriority($this->source)) {
                 $this->source = $source;
                 $this->remoteId = $remoteId;
             }
         }
+    }
+
+    /**
+     * Which source's data the advisory shows: the maintainers' own repository advisory, which they can edit
+     * directly, then FriendsOfPHP, curated by PHP developers, then the GitHub Advisory Database.
+     */
+    private static function getSourcePriority(string $sourceName): int
+    {
+        return match (true) {
+            GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME === $sourceName => 3,
+            FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME === $sourceName => 2,
+            GitHubSecurityAdvisoriesSource::SOURCE_NAME === $sourceName => 1,
+            default => 0,
+        };
     }
 
     public function removeSource(string $sourceName): bool
@@ -279,9 +311,17 @@ class SecurityAdvisory
                 $this->sources->removeElement($source);
 
                 // Removing the main source that is used synchronize all the data needs "promote" a new source to make sure the advisory keeps getting updated
-                if ($sourceName === $this->source && $newMainSource = $this->sources->first()) {
-                    $this->remoteId = $newMainSource->getRemoteId();
-                    $this->source = $newMainSource->getSource();
+                if ($sourceName === $this->source) {
+                    $newMainSource = null;
+                    foreach ($this->sources as $candidate) {
+                        if (null === $newMainSource || self::getSourcePriority($candidate->getSource()) > self::getSourcePriority($newMainSource->getSource())) {
+                            $newMainSource = $candidate;
+                        }
+                    }
+                    if (null !== $newMainSource) {
+                        $this->remoteId = $newMainSource->getRemoteId();
+                        $this->source = $newMainSource->getSource();
+                    }
                 }
 
                 return true;

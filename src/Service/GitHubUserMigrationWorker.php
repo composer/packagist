@@ -304,6 +304,7 @@ class GitHubUserMigrationWorker
             ],
             'events' => [
                 'push',
+                'repository_advisory',
             ],
             'active' => true,
         ];

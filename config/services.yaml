@@ -147,6 +147,7 @@ services:
             'package:updates': '@App\Service\UpdaterWorker'
             'githubuser:migrate': '@App\Service\GitHubUserMigrationWorker'
             'security:advisory': '@App\Service\SecurityAdvisoryWorker'
+            'security:repository-advisory': '@App\Service\SecurityAdvisoryWorker'
             'filter:update': '@App\Service\FilterListWorker'
             'package:purge': '@App\Service\PackagePurgeWorker'
 

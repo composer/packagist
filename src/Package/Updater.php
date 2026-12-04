@@ -34,6 +34,8 @@ use App\HtmlSanitizer\ReadmeLinkSanitizer;
 use App\Model\PackageManager;
 use App\Model\ProviderManager;
 use App\Model\VersionIdCache;
+use App\SecurityAdvisory\GitHubRepositorySecurityAdvisoriesSource;
+use App\Service\Scheduler;
 use App\Service\VersionCache;
 use App\Util\DoctrineTrait;
 use cebe\markdown\GithubMarkdown;
@@ -160,6 +162,8 @@ class Updater
         private EventDispatcherInterface $eventDispatcher,
         private PackageManager $packageManager,
         private LoggerInterface $logger,
+        private Scheduler $scheduler,
+        private GitHubRepositorySecurityAdvisoriesSource $repositoryAdvisoriesSource,
     ) {
         ErrorHandler::register();
     }
@@ -1143,6 +1147,8 @@ class Updater
             $package->setGitHubOpenIssues((int) $repoData['open_issues_count']);
         }
 
+        $this->checkRepositoryAdvisories($package);
+
         if (!$refreshReadme) {
             return;
         }
@@ -1161,6 +1167,36 @@ class Updater
         // The content of all readmes, regardless of file type,
         // is returned as HTML by GitHub API
         $this->updatePackageReadme($package, $this->prepareReadme($readme, 'github.com', $owner, $repo));
+    }
+
+    /**
+     * Advisories published in the repository can take days to reach the GitHub Advisory Database, so
+     * every update checks with one request whether they changed, and schedules a full fetch if so.
+     */
+    private function checkRepositoryAdvisories(Package $package): void
+    {
+        $repositoryId = GitHubRepositorySecurityAdvisoriesSource::getRepositoryId($package->getRemoteId());
+        if (null === $repositoryId) {
+            return;
+        }
+
+        $changeKey = $this->repositoryAdvisoriesSource->fetchChangeKey($repositoryId);
+        if (null === $changeKey) {
+            return;
+        }
+
+        if ($changeKey === $package->getRepositoryAdvisoriesChangeKey()) {
+            return;
+        }
+
+        // nothing to fetch for a repository that never had an advisory
+        if ('' === $changeKey && null === $package->getRepositoryAdvisoriesChangeKey()) {
+            $package->setRepositoryAdvisoriesChangeKey('');
+
+            return;
+        }
+
+        $this->scheduler->scheduleRepositorySecurityAdvisories($package);
     }
 
     private function updateGitLabInfo(HttpDownloader $httpDownloader, IOInterface $io, Package $package, string $owner, string $repo, VcsDriverInterface $driver, bool $refreshReadme): void

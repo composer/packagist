@@ -13,6 +13,8 @@
 namespace App\Entity;
 
 use App\SecurityAdvisory\FriendsOfPhpSecurityAdvisoriesSource;
+use App\SecurityAdvisory\GitHubRepositorySecurityAdvisoriesSource;
+use App\SecurityAdvisory\GitHubSecurityAdvisoriesSource;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\Persistence\ManagerRegistry;
@@ -28,6 +30,40 @@ class SecurityAdvisoryRepository extends ServiceEntityRepository
         private Client $redisCache,
     ) {
         parent::__construct($registry, SecurityAdvisory::class);
+    }
+
+    /**
+     * The repository advisories with the given GHSA ids, plus every advisory of the given packages for the
+     * resolver to match against
+     *
+     * @param string[] $packageNames
+     * @param string[] $ghsaIds
+     *
+     * @return SecurityAdvisory[]
+     */
+    public function getRepositoryAdvisoriesWithSources(array $packageNames, array $ghsaIds): array
+    {
+        if (\count($packageNames) === 0 && \count($ghsaIds) === 0) {
+            return [];
+        }
+
+        $qb = $this
+            ->createQueryBuilder('a')
+            ->addSelect('s')
+            ->innerJoin('a.sources', 's')
+            ->innerJoin('a.sources', 'query');
+
+        if (\count($ghsaIds) > 0) {
+            $qb->orWhere('query.source = :source AND query.remoteId IN (:ghsaIds)')
+                ->setParameter('source', GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME)
+                ->setParameter('ghsaIds', $ghsaIds, ArrayParameterType::STRING);
+        }
+        if (\count($packageNames) > 0) {
+            $qb->orWhere('a.packageName IN (:packageNames)')
+                ->setParameter('packageNames', $packageNames, ArrayParameterType::STRING);
+        }
+
+        return $qb->getQuery()->getResult();
     }
 
     /**
@@ -84,16 +120,17 @@ class SecurityAdvisoryRepository extends ServiceEntityRepository
     /**
      * @return list<SecurityAdvisory>
      */
-    public function findByRemoteId(string $source, string $id): array
+    public function findByGitHubAdvisoryId(string $ghsaId): array
     {
         return $this
             ->createQueryBuilder('a')
             ->addSelect('s')
-            ->leftJoin('a.sources', 's')
-            ->where('s.source = :source')
-            ->andWhere('s.remoteId = :id')
-            ->setParameter('source', $source)
-            ->setParameter('id', $id)
+            ->innerJoin('a.sources', 's')
+            ->innerJoin('a.sources', 'query')
+            ->where('query.remoteId = :id')
+            ->andWhere('query.source IN (:github)')
+            ->setParameter('id', $ghsaId)
+            ->setParameter('github', [GitHubSecurityAdvisoriesSource::SOURCE_NAME, GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME], ArrayParameterType::STRING)
             ->getQuery()
             ->getResult();
     }

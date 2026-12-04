@@ -14,6 +14,7 @@ namespace App\Tests\Controller;
 
 use App\Audit\VersionDeletionReason;
 use App\Entity\AuditRecord;
+use App\Entity\Job;
 use App\Entity\Package;
 use App\Entity\PackageFreezeReason;
 use App\Entity\SecurityAdvisory;
@@ -163,6 +164,100 @@ class ApiControllerTest extends IntegrationTestCase
         $body = json_decode((string) $this->client->getResponse()->getContent(), true);
         $this->assertSame([], $body['jobs']);
         $this->assertSame([$package->getName()], $body['skipped']);
+    }
+
+    public function testOnlyGitHubSignedHooksSetTheRemoteId(): void
+    {
+        $user = self::createUser();
+        $apiTokenPackage = self::createPackage('acme/api-token', 'https://github.com/acme/api-token', maintainers: [$user]);
+        $userSignedPackage = self::createPackage('acme/user-signed', 'https://github.com/acme/user-signed', maintainers: [$user]);
+        $githubSignedPackage = self::createPackage('acme/github-signed', 'https://github.com/acme/github-signed', maintainers: [$user]);
+        $this->store($user, $apiTokenPackage, $userSignedPackage, $githubSignedPackage);
+
+        $scheduler = $this->createStub(Scheduler::class);
+        $scheduler->method('scheduleUpdate')->willReturn(new Job('job', 'package:updates', []));
+        static::$kernel->getContainer()->set('doctrine.orm.entity_manager', self::getEM());
+        static::$kernel->getContainer()->set(Scheduler::class, $scheduler);
+
+        $payload = json_encode(['repository' => ['url' => 'https://github.com/acme/api-token', 'id' => 12345]], \JSON_THROW_ON_ERROR);
+        $this->client->request('POST', '/api/github?username=test&apiToken=api-token', ['payload' => $payload], [], ['HTTP_X-GitHub-Event' => 'push']);
+        $this->assertEquals(Response::HTTP_ACCEPTED, $this->client->getResponse()->getStatusCode(), $this->client->getResponse()->getContent());
+
+        $payload = json_encode(['repository' => ['url' => 'https://github.com/acme/user-signed', 'id' => 12346]], \JSON_THROW_ON_ERROR);
+        $this->client->request('POST', '/api/github?username=test', [], [], ['HTTP_X-GitHub-Event' => 'push', 'HTTP_X-Hub-Signature-256' => 'sha256='.hash_hmac('sha256', $payload, 'api-token'), 'CONTENT_TYPE' => 'application/json'], $payload);
+        $this->assertEquals(Response::HTTP_ACCEPTED, $this->client->getResponse()->getStatusCode(), $this->client->getResponse()->getContent());
+
+        $payload = json_encode(['repository' => ['url' => 'https://github.com/acme/github-signed', 'id' => 12347]], \JSON_THROW_ON_ERROR);
+        $this->client->request('POST', '/api/github', [], [], ['HTTP_X-GitHub-Event' => 'push', 'HTTP_X-Hub-Signature-256' => 'sha256='.hash_hmac('sha256', $payload, self::githubWebhookSecret()), 'CONTENT_TYPE' => 'application/json'], $payload);
+        $this->assertEquals(Response::HTTP_ACCEPTED, $this->client->getResponse()->getStatusCode(), $this->client->getResponse()->getContent());
+
+        $this->assertNull($this->reloadPackage($apiTokenPackage)->getRemoteId());
+        $this->assertNull($this->reloadPackage($userSignedPackage)->getRemoteId());
+        $this->assertSame('github.com/12347', $this->reloadPackage($githubSignedPackage)->getRemoteId());
+    }
+
+    public function testGitHubRepositoryAdvisoryHookSchedulesAFetch(): void
+    {
+        $package = self::createPackage('acme/widget', 'https://github.com/acme/widget', 'github.com/4242');
+        $this->store($package);
+
+        $scheduler = $this->createMock(Scheduler::class);
+        $scheduler->expects($this->once())->method('scheduleRepositorySecurityAdvisories')->with($package)->willReturn(new Job('advisory-job', 'security:repository-advisory', []));
+        $scheduler->expects($this->never())->method('scheduleUpdate');
+        static::$kernel->getContainer()->set('doctrine.orm.entity_manager', self::getEM());
+        static::$kernel->getContainer()->set(Scheduler::class, $scheduler);
+
+        $this->sendRepositoryAdvisoryEvent(['action' => 'published', 'repository' => ['id' => 4242, 'url' => 'https://github.com/acme/widget']], self::githubWebhookSecret());
+        $this->assertEquals(Response::HTTP_ACCEPTED, $this->client->getResponse()->getStatusCode(), $this->client->getResponse()->getContent());
+        $this->assertSame(['advisory-job'], json_decode((string) $this->client->getResponse()->getContent(), true)['jobs']);
+    }
+
+    public function testGitHubRepositoryAdvisoryHookIgnoresWhatItCannotTrustOrUse(): void
+    {
+        $package = self::createPackage('acme/widget', 'https://github.com/acme/widget', 'github.com/4242');
+        $frozen = self::createPackage('acme/frozen', 'https://github.com/acme/frozen', 'github.com/4243');
+        $frozen->freeze(PackageFreezeReason::Spam);
+        $user = self::createUser();
+        $package->addMaintainer($user);
+        $this->store($user, $package, $frozen);
+
+        $scheduler = $this->createMock(Scheduler::class);
+        $scheduler->expects($this->never())->method('scheduleRepositorySecurityAdvisories');
+        $scheduler->expects($this->never())->method('scheduleUpdate');
+        static::$kernel->getContainer()->set('doctrine.orm.entity_manager', self::getEM());
+        static::$kernel->getContainer()->set(Scheduler::class, $scheduler);
+
+        $published = ['action' => 'published', 'repository' => ['id' => 4242, 'url' => 'https://github.com/acme/widget']];
+
+        // a maintainer's own hook signed with their API token is ignored like any other event it does not use,
+        // as before, so GitHub does not count it as failing
+        $this->sendRepositoryAdvisoryEvent($published, 'api-token', '?username=test');
+        $this->assertEquals(Response::HTTP_OK, $this->client->getResponse()->getStatusCode(), $this->client->getResponse()->getContent());
+        $this->assertStringContainsString('Ignored repository_advisory event', (string) $this->client->getResponse()->getContent());
+
+        // a private vulnerability report is not public yet
+        $this->sendRepositoryAdvisoryEvent(['action' => 'reported'] + $published, self::githubWebhookSecret());
+        $this->assertEquals(Response::HTTP_OK, $this->client->getResponse()->getStatusCode(), $this->client->getResponse()->getContent());
+
+        $this->sendRepositoryAdvisoryEvent(['action' => 'published', 'repository' => ['id' => 4243, 'url' => 'https://github.com/acme/frozen']], self::githubWebhookSecret());
+        $this->assertEquals(Response::HTTP_NOT_FOUND, $this->client->getResponse()->getStatusCode(), $this->client->getResponse()->getContent());
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     */
+    private function sendRepositoryAdvisoryEvent(array $payload, string $secret, string $query = ''): void
+    {
+        $body = json_encode($payload, \JSON_THROW_ON_ERROR);
+        $this->client->request('POST', '/api/github'.$query, [], [], ['HTTP_X-GitHub-Event' => 'repository_advisory', 'HTTP_X-Hub-Signature-256' => 'sha256='.hash_hmac('sha256', $body, $secret), 'CONTENT_TYPE' => 'application/json'], $body);
+    }
+
+    private static function githubWebhookSecret(): string
+    {
+        $secret = static::getContainer()->getParameter('github.webhook_secret');
+        \assert(\is_string($secret));
+
+        return $secret;
     }
 
     /**

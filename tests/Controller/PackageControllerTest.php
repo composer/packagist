@@ -22,6 +22,7 @@ use App\Entity\Package;
 use App\Entity\PackageFreezeReason;
 use App\Entity\PackageReadme;
 use App\Entity\PackageRepository;
+use App\Entity\SecurityAdvisory;
 use App\Entity\User;
 use App\Entity\Vendor;
 use App\Entity\Version;
@@ -31,6 +32,8 @@ use App\FilterList\RemoteFilterListEntry;
 use App\Log\AuditLogEventType;
 use App\Model\ProviderManager;
 use App\Package\PackageListCache;
+use App\SecurityAdvisory\GitHubRepositorySecurityAdvisoriesSource;
+use App\SecurityAdvisory\RemoteSecurityAdvisory;
 use App\Service\Spam\FeatureExtractor;
 use App\Service\Spam\SpamClassifier;
 use App\Tests\IntegrationTestCase;
@@ -2289,5 +2292,30 @@ class PackageControllerTest extends IntegrationTestCase
         } finally {
             $cache->clear();
         }
+    }
+
+    public function testRepositoryAdvisoriesAreShownAsReportedByTheMaintainer(): void
+    {
+        $package = self::createPackage('acme/forms', 'https://github.com/acme/forms', 'github.com/1');
+        $advisory = new SecurityAdvisory(new RemoteSecurityAdvisory(
+            'GHSA-1234-1234-1234',
+            'Forms accept anything',
+            'acme/forms',
+            '<1.0.1',
+            'https://github.com/acme/forms/security/advisories/GHSA-1234-1234-1234',
+            null,
+            new \DateTimeImmutable('2026-12-01'),
+            SecurityAdvisory::PACKAGIST_ORG,
+            [],
+            GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME,
+            null,
+        ), GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME);
+        $this->store($package, $advisory);
+
+        $crawler = $this->client->request('GET', '/packages/acme/forms/advisories');
+        self::assertResponseIsSuccessful();
+        self::assertStringContainsString('Maintainer (via GitHub)', $crawler->filter('.security-advisories, body')->last()->text());
+        self::assertStringNotContainsString('GitHubRepository', (string) $this->client->getResponse()->getContent());
+        self::assertCount(1, $crawler->filter('a[href="https://github.com/acme/forms/security/advisories/GHSA-1234-1234-1234"]:contains("GHSA-1234-1234-1234")'));
     }
 }
