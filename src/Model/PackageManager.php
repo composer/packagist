@@ -21,6 +21,7 @@ use App\Entity\Package;
 use App\Entity\PackageFreezeReason;
 use App\Entity\PhpStat;
 use App\Entity\User;
+use App\Entity\Vendor;
 use App\Entity\Version;
 use App\Package\PackageListCache;
 use App\Search\PackageIndex;
@@ -28,7 +29,9 @@ use App\Security\MaintainerAdditionRateLimiter;
 use App\Service\CdnClient;
 use App\Service\GitHubUserMigrationWorker;
 use App\Service\Scheduler;
+use App\Util\DoctrineTrait;
 use Composer\Pcre\Preg;
+use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\Persistence\ManagerRegistry;
 use Predis\Client;
 use Psr\Log\LoggerInterface;
@@ -46,6 +49,8 @@ use Twig\Environment;
  */
 class PackageManager
 {
+    use DoctrineTrait;
+
     public function __construct(
         private ManagerRegistry $doctrine,
         private MailerInterface $mailer,
@@ -66,6 +71,25 @@ class PackageManager
         private readonly DownloadManager $downloadManager,
         private readonly MaintainerAdditionRateLimiter $maintainerRateLimiter,
     ) {
+    }
+
+    /**
+     * @return bool false if the name was taken since validation ran (e.g. a double submit); the entity manager is then closed
+     */
+    public function create(Package $package): bool
+    {
+        $em = $this->getEM();
+        $em->getRepository(Vendor::class)->createIfNotExists($package->getVendor());
+        $em->persist($package);
+        try {
+            $em->flush();
+        } catch (UniqueConstraintViolationException) {
+            return false;
+        }
+
+        $this->providerManager->insertPackage($package);
+
+        return true;
     }
 
     /**
