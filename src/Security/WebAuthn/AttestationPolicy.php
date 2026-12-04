@@ -43,8 +43,10 @@ class AttestationPolicy
         $aaguid = $record->aaguid->toRfc4122();
         $statement = $this->metadata->findOneByAAGUID($aaguid);
 
+        // The repository throws while the feed is unavailable, so a missing entry means a fresh feed no
+        // longer lists the model, which will not change by trying again
         if ($statement === null) {
-            throw new FidoMetadataUnavailableException('The authenticator has no trusted metadata');
+            throw new AttestationRejectedException('The authenticator has no trusted metadata');
         }
 
         $this->verifyStatus($aaguid);
@@ -80,7 +82,7 @@ class AttestationPolicy
         $reports = $this->metadata->findStatusReportsByAAGUID($aaguid);
 
         if ($reports === []) {
-            throw new FidoMetadataUnavailableException('The authenticator has no trusted status report');
+            throw new AttestationRejectedException('The authenticator has no trusted status report');
         }
 
         foreach ($reports as $report) {
