@@ -94,16 +94,16 @@ class EmailVerifierTest extends IntegrationTestCase
         }
     }
 
-    public function testLinkForAnotherUserIsRejected(): void
+    public function testLinkWithTamperedUserIdIsRejected(): void
     {
         $user = $this->createDisabledUser();
-        $other = self::createUser('other', 'other@example.org', enabled: false);
-        $this->store($other);
+        $signedUrl = $this->sendConfirmation($user);
+        $tamperedUrl = str_replace('id='.$user->getId(), 'id='.($user->getId() + 1), $signedUrl);
+        $this->assertNotSame($signedUrl, $tamperedUrl);
 
-        $signedUrl = str_replace('id='.$user->getId(), 'id='.$other->getId(), $this->sendConfirmation($user));
-
+        // verified against the same user, so only the id differs from what was signed
         $this->expectException(UnverifiedSignedUriException::class);
-        $this->emailVerifier->handleEmailConfirmation(Request::create($signedUrl), $other);
+        $this->emailVerifier->handleEmailConfirmation(Request::create($tamperedUrl), $user);
     }
 
     public function testLinkIsRejectedAfterEmailChange(): void
