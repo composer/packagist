@@ -260,7 +260,7 @@ class ProfileControllerTest extends IntegrationTestCase
         $crawler = $this->client->request('GET', '/profile/edit');
         $this->client->submit($crawler->filter('#send-email-confirmation')->form());
         self::assertResponseRedirects('/profile/edit');
-        self::assertEmailCount(0);
+        self::assertEmailCount(1);
 
         $crawler = $this->client->followRedirect();
         self::assertStringContainsString('Please wait before you request another link.', $crawler->filter('.flash-container')->text());
@@ -276,13 +276,14 @@ class ProfileControllerTest extends IntegrationTestCase
         $this->client->submit($crawler->filter('#send-email-confirmation')->form());
 
         $crawler = $this->client->request('GET', '/profile/edit');
+        $before = \count(self::getMailerMessages());
         $this->client->submit($crawler->selectButton('Update')->form(), [
             'packagist_user_profile[email]' => 'new-email@example.org',
         ]);
         self::assertResponseRedirects('/profile/');
 
         self::assertSame('new-email@example.org', $this->reloadUser($user)->getEmail());
-        foreach ($this->getMailerMessages() as $mail) {
+        foreach (self::mailerMessagesSince($before) as $mail) {
             self::assertInstanceOf(Email::class, $mail);
             self::assertNotSame('Please confirm your email', $mail->getSubject());
         }
@@ -303,12 +304,13 @@ class ProfileControllerTest extends IntegrationTestCase
         }
 
         $crawler = $this->client->request('GET', '/profile/edit');
+        $before = \count(self::getMailerMessages());
         $crawler = $this->client->submit($crawler->selectButton('Update')->form(), [
             'packagist_user_profile[email]' => 'one-too-many@example.org',
         ]);
         self::assertResponseStatusCodeSame(422);
         self::assertStringContainsString('You changed your email address too often.', $crawler->text());
-        self::assertEmailCount(0);
+        self::assertSame([], self::mailerMessagesSince($before));
         self::assertSame('change'.EmailChangeRateLimiter::MAX_PER_HOUR.'@example.org', $this->reloadUser($user)->getEmail());
     }
 
@@ -318,7 +320,7 @@ class ProfileControllerTest extends IntegrationTestCase
         $user = self::createUser('johndoe', 'john@example.org');
         $this->store($admin, $user);
 
-        $this->client->loginUser($admin);
+        $this->loginWithAdvancedAccountProtection($admin);
         $this->changeEmailAsAdmin('johndoe', 'john@example.com');
 
         $mails = [];
@@ -350,7 +352,7 @@ class ProfileControllerTest extends IntegrationTestCase
         $this->client->submit($crawler->filter('#send-email-confirmation')->form());
         self::assertEmailCount(1);
 
-        $this->client->loginUser($admin);
+        $this->loginWithAdvancedAccountProtection($admin);
         $this->changeEmailAsAdmin('johndoe', 'john@example.com');
 
         $this->confirmationLink('john@example.com');
@@ -386,7 +388,28 @@ class ProfileControllerTest extends IntegrationTestCase
         // The link was sent to test@example.org, which is no longer the address on the account.
         $this->client->request('GET', $link);
         self::assertResponseRedirects('/profile/edit');
+        $crawler = $this->client->followRedirect();
+        self::assertStringContainsString('The link to confirm your email address is invalid.', $crawler->filter('.flash-container')->text());
         self::assertFalse($this->reloadUser($user)->isEmailVerified());
+    }
+
+    public function testAConfirmationLinkOpenedTwiceSaysTheAddressWasAlreadyConfirmed(): void
+    {
+        $user = self::createUser(emailVerified: false);
+        $this->store($user);
+        $this->client->loginUser($user);
+
+        $crawler = $this->client->request('GET', '/profile/edit');
+        $this->client->submit($crawler->filter('#send-email-confirmation')->form());
+        $link = $this->confirmationLink('test@example.org');
+
+        $this->client->request('GET', $link);
+        $crawler = $this->client->followRedirect();
+        self::assertStringContainsString('Your email address test@example.org is confirmed.', $crawler->filter('.flash-container')->text());
+
+        $this->client->request('GET', $link);
+        $crawler = $this->client->followRedirect();
+        self::assertStringContainsString('Your email address test@example.org was already confirmed.', $crawler->filter('.flash-container')->text());
     }
 
     public function testAConfirmationLinkOnlyWorksForTheAccountItWasSentFor(): void
