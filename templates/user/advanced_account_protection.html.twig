@@ -9,6 +9,20 @@
     </div>
     <p class="text-body-secondary">Every sensitive action, such as changing your account, packages or organizations, requires a recent confirmation with a strong second factor. Currently, that is a verified hardware security key, and a confirmation is valid for 10 minutes.</p>
 
+    {% if required_by is not empty %}
+        <div class="alert {{ user.hasAdvancedAccountProtection ? 'alert-info' : 'alert-warning' }}">
+            <p class="mb-2"><strong>Advanced Account Protection is required for your account.</strong></p>
+            <ul class="mb-{{ user.hasAdvancedAccountProtection ? '0' : '2' }}">
+                {% for rule in required_by %}
+                    <li>{{ rule.describe }}</li>
+                {% endfor %}
+            </ul>
+            {% if not user.hasAdvancedAccountProtection %}
+                <p class="mb-0">Sensitive actions are refused until you turn it on.</p>
+            {% endif %}
+        </div>
+    {% endif %}
+
     {% if user.hasAdvancedAccountProtection %}
         {% if authenticators|length == 1 %}
             <div class="alert alert-warning">
@@ -40,16 +54,18 @@
             </div>
         </section>
 
-        <section class="card mb-3" aria-labelledby="advanced-account-protection-disable">
-            <div class="card-body">
-                <h4 class="h5" id="advanced-account-protection-disable">Turn off</h4>
-                <p>Turning it off requires a recent confirmation. You will receive an email, and an entry is added to the transparency log of your packages.</p>
-                <form method="post" action="{{ path('advanced_account_protection_disable') }}">
-                    <input type="hidden" name="_token" value="{{ csrf_token('advanced_account_protection_disable') }}">
-                    <button type="submit" class="btn btn-danger">Turn off Advanced Account Protection</button>
-                </form>
-            </div>
-        </section>
+        {% if can_disable %}
+            <section class="card mb-3" aria-labelledby="advanced-account-protection-disable">
+                <div class="card-body">
+                    <h4 class="h5" id="advanced-account-protection-disable">Turn off</h4>
+                    <p>Turning it off requires a recent confirmation. You will receive an email, and an entry is added to the transparency log of your packages.</p>
+                    <form method="post" action="{{ path('advanced_account_protection_disable') }}">
+                        <input type="hidden" name="_token" value="{{ csrf_token('advanced_account_protection_disable') }}">
+                        <button type="submit" class="btn btn-danger">Turn off Advanced Account Protection</button>
+                    </form>
+                </div>
+            </section>
+        {% endif %}
     {% else %}
         <section class="card mb-3" aria-labelledby="advanced-account-protection-enable">
             <div class="card-body">

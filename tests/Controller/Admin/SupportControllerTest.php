@@ -401,7 +401,7 @@ class SupportControllerTest extends IntegrationTestCase
         $request = SupportRequest::create($requester, 'Please move it.', new PackageTransferAttributes(['acme/thing']));
         $this->store($request);
 
-        $this->client->loginUser($admin);
+        $this->loginWithAdvancedAccountProtection($admin);
         $this->client->request('POST', '/admin/support/'.$request->publicId.'/grant-second-factor-reset', ['token' => $this->csrfTokenFor($request)]);
 
         self::assertSame(400, $this->client->getResponse()->getStatusCode());
@@ -733,7 +733,7 @@ class SupportControllerTest extends IntegrationTestCase
         $requesterId = $requester->getId();
         $this->store(SupportRequestMessage::internalNote($request, 'Checked their packages.', $admin));
 
-        $this->client->loginUser($admin);
+        $this->loginWithAdvancedAccountProtection($admin);
         $crawler = $this->client->request('GET', '/admin/support/'.$request->publicId);
 
         $this->client->enableProfiler();
@@ -765,7 +765,7 @@ class SupportControllerTest extends IntegrationTestCase
         [$admin, $request, $requester] = $this->givenAccountDeletionRequest();
         $this->store(self::createPackage('acme/kept', 'https://example.org/acme/kept', maintainers: [$requester]));
 
-        $this->client->loginUser($admin);
+        $this->loginWithAdvancedAccountProtection($admin);
         $crawler = $this->client->request('GET', '/admin/support/'.$request->publicId);
         self::assertCount(0, $crawler->selectButton('Delete account'));
 
@@ -784,7 +784,7 @@ class SupportControllerTest extends IntegrationTestCase
         $request->close(new \DateTimeImmutable());
         $this->store($request);
 
-        $this->client->loginUser($admin);
+        $this->loginWithAdvancedAccountProtection($admin);
         $crawler = $this->client->request('GET', '/admin/support/'.$request->publicId);
         self::assertCount(0, $crawler->selectButton('Delete account'));
 
@@ -804,7 +804,7 @@ class SupportControllerTest extends IntegrationTestCase
         $request = SupportRequest::create($requester, 'Please move it.', new PackageTransferAttributes(['acme/thing']));
         $this->store($request);
 
-        $this->client->loginUser($admin);
+        $this->loginWithAdvancedAccountProtection($admin);
         $this->client->request('POST', '/admin/support/'.$request->publicId.'/delete-account', ['token' => $this->csrfTokenFor($request)]);
 
         self::assertSame(400, $this->client->getResponse()->getStatusCode());

@@ -16,6 +16,7 @@ use App\Entity\AuditRecord;
 use App\Entity\User;
 use App\Entity\WebAuthnCredential;
 use App\Event\SecondFactorRemovedEvent;
+use App\Security\AdvancedAccountProtection\Rule\ProtectionRule;
 use App\Security\SecondFactorManager;
 use App\Security\SecondFactorProofStore;
 use App\Security\UserNotifier;
@@ -27,6 +28,7 @@ use App\Security\WebAuthn\FidoMetadataUnavailableException;
 use Doctrine\ORM\EntityManagerInterface;
 use Psr\Clock\ClockInterface;
 use Symfony\Bundle\SecurityBundle\Security;
+use Symfony\Component\DependencyInjection\Attribute\AutowireIterator;
 use Symfony\Component\Security\Core\Authorization\AccessDecision;
 use Symfony\Component\Security\Core\Authorization\Voter\Vote;
 use Symfony\Component\Security\Core\Authorization\Voter\VoterInterface;
@@ -43,6 +45,8 @@ use Twig\Attribute\AsTwigFunction;
 class AdvancedAccountProtection implements ResetInterface
 {
     public const string CONFIRMATION_REQUIRED = 'Advanced Account Protection requires a recent confirmation for this action.';
+    public const string MUST_ENABLE = 'Advanced Account Protection is required for your account. Turn it on to continue.';
+
     // With a single key, losing it means account recovery, which would make support the judge of identity.
     // Only required for turning it on: a protected account may go down to one key, but is then warned.
     public const int MINIMUM_HARDWARE_KEYS = 2;
@@ -54,6 +58,9 @@ class AdvancedAccountProtection implements ResetInterface
      */
     private \WeakMap $attestations;
 
+    /**
+     * @param iterable<ProtectionRule> $rules
+     */
     public function __construct(
         private Security $security,
         private SecondFactorProofStore $proofs,
@@ -63,6 +70,7 @@ class AdvancedAccountProtection implements ResetInterface
         private UserNotifier $notifier,
         private ClockInterface $clock,
         private AttestationPolicy $attestation,
+        #[AutowireIterator(ProtectionRule::class)] private iterable $rules = [],
     ) {
         $this->attestations = new \WeakMap();
     }
@@ -81,9 +89,37 @@ class AdvancedAccountProtection implements ResetInterface
     }
 
     /**
-     * For showing an action: also true when only a recent confirmation is missing, so the action
-     * stays on the page and following it leads to the confirmation. Authorize the action itself
-     * with isGranted().
+     * Whether sensitive actions of the account are refused until it turns the mode on, as a rule requires it.
+     */
+    public function mustEnable(User $user): bool
+    {
+        return !$user->hasAdvancedAccountProtection() && $this->isRequired($user);
+    }
+
+    public function isRequired(User $user): bool
+    {
+        return $this->requiringRules($user) !== [];
+    }
+
+    /**
+     * @return list<ProtectionRule>
+     */
+    public function requiringRules(User $user): array
+    {
+        $rules = [];
+        foreach ($this->rules as $rule) {
+            if ($rule->requiresProtection($user)) {
+                $rules[] = $rule;
+            }
+        }
+
+        return $rules;
+    }
+
+    /**
+     * For showing an action: also true when only a recent confirmation, or turning the mode on, is
+     * missing, so the action stays on the page and following it leads there. Authorize the action
+     * itself with isGranted().
      */
     #[AsTwigFunction(name: 'is_granted_or_confirmable')]
     public function isGrantedOrConfirmable(mixed $attribute, mixed $subject = null): bool
@@ -121,6 +157,11 @@ class AdvancedAccountProtection implements ResetInterface
     public function canEnable(User $user): bool
     {
         return !$user->hasAdvancedAccountProtection() && \count($this->getQualifyingAuthenticators($user)) >= self::MINIMUM_HARDWARE_KEYS;
+    }
+
+    public function canDisable(User $user): bool
+    {
+        return $user->hasAdvancedAccountProtection() && !$this->isRequired($user);
     }
 
     /**
@@ -189,6 +230,9 @@ class AdvancedAccountProtection implements ResetInterface
         $this->secondFactors->withAccountLock($user, function () use ($user): void {
             if (!$user->hasAdvancedAccountProtection()) {
                 throw new BadCredentialsException('Advanced Account Protection is already turned off.');
+            }
+            if ($this->isRequired($user)) {
+                throw new BadCredentialsException('Advanced Account Protection is required for your account and cannot be turned off.');
             }
             if (!$this->hasRecentConfirmation($user)) {
                 throw new BadCredentialsException('Confirm your identity before turning off Advanced Account Protection.');

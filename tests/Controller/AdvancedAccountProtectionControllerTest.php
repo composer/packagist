@@ -95,6 +95,69 @@ class AdvancedAccountProtectionControllerTest extends IntegrationTestCase
         self::assertNotSame('api-token', $this->freshUser($user)->getApiToken());
     }
 
+    public function testRequiredAccountIsSentToTurnItOn(): void
+    {
+        $admin = $this->createAccount(protected: false, roles: ['ROLE_ADMIN']);
+        $this->client->loginUser($admin);
+        $token = $this->rotateCsrfToken();
+        // Even a recent confirmation does not help while the mode is off
+        $this->prove($admin);
+
+        $this->client->request('POST', '/profile/token/rotate', ['token' => $token]);
+        self::assertResponseRedirects('/profile/security/advanced-account-protection');
+        self::assertSame('api-token', $this->freshUser($admin)->getApiToken());
+
+        $this->client->followRedirect();
+        self::assertAnySelectorTextContains('.alert-warning', 'Advanced Account Protection is required for your account.');
+        self::assertAnySelectorTextContains('.alert', 'Turn it on to continue.');
+        self::assertSelectorExists('form[action="/profile/security/advanced-account-protection/enable"]');
+    }
+
+    public function testRequiredAccountGetsAJsonErrorPointingToTurningItOn(): void
+    {
+        $admin = $this->createAccount(protected: false, roles: ['ROLE_ADMIN']);
+        $this->client->loginUser($admin);
+
+        $this->client->request('POST', '/profile/token/rotate', ['token' => $this->rotateCsrfToken()], server: ['HTTP_ACCEPT' => 'application/json']);
+        self::assertResponseStatusCodeSame(403);
+        $data = json_decode((string) $this->client->getResponse()->getContent(), true);
+        self::assertSame('/profile/security/advanced-account-protection', $data['redirect']);
+        self::assertSame('Advanced Account Protection is required for your account. Turn it on to continue.', $data['message']);
+    }
+
+    #[TestWith(['ROLE_ADMIN'])]
+    #[TestWith(['ROLE_DISABLE_PACKAGES'])]
+    #[TestWith(['ROLE_AUDITOR'])]
+    public function testElevatedRolesRequireTheModeForEverySensitiveAction(string $role): void
+    {
+        $user = $this->createAccount(protected: false, roles: [$role, 'ROLE_BETA_USER']);
+        $this->client->loginUser($user);
+
+        $this->client->request('POST', '/profile/token/rotate', ['token' => $this->rotateCsrfToken()]);
+        self::assertResponseRedirects('/profile/security/advanced-account-protection');
+        self::assertSame('api-token', $this->freshUser($user)->getApiToken());
+    }
+
+    public function testElevatedRolesWithoutTheBetaRoleDoNotRequireTheModeYet(): void
+    {
+        $user = $this->createAccount(protected: false, roles: ['ROLE_DISABLE_PACKAGES']);
+        $this->client->loginUser($user);
+
+        $this->client->request('POST', '/profile/token/rotate', ['token' => $this->rotateCsrfToken()]);
+        self::assertResponseRedirects('/profile/');
+        self::assertNotSame('api-token', $this->freshUser($user)->getApiToken());
+    }
+
+    public function testBetaRolesDoNotRequireTheMode(): void
+    {
+        $user = $this->createAccount(protected: false, roles: ['ROLE_BETA_USER']);
+        $this->client->loginUser($user);
+
+        $this->client->request('POST', '/profile/token/rotate', ['token' => $this->rotateCsrfToken()]);
+        self::assertResponseRedirects('/profile/');
+        self::assertNotSame('api-token', $this->freshUser($user)->getApiToken());
+    }
+
     public function testAMissingPermissionIsReportedBeforeAMissingConfirmation(): void
     {
         $user = $this->createAccount(protected: true);
@@ -344,6 +407,37 @@ class AdvancedAccountProtectionControllerTest extends IntegrationTestCase
         self::assertResponseRedirects();
         self::assertStringStartsWith('/profile/security/confirm?return_to=', (string) $this->client->getResponse()->headers->get('Location'));
         self::assertFalse($this->freshUser($user)->hasAdvancedAccountProtection());
+    }
+
+    public function testDisableIsRefusedWhileARuleRequiresTheMode(): void
+    {
+        $admin = $this->createAccount(protected: true, roles: ['ROLE_ADMIN']);
+        $this->client->loginUser($admin);
+        $this->prove($admin);
+
+        $this->client->request('GET', '/profile/security/advanced-account-protection');
+        self::assertResponseIsSuccessful();
+        self::assertAnySelectorTextContains('.alert-info', 'Advanced Account Protection is required for your account.');
+        self::assertSelectorNotExists('form[action="/profile/security/advanced-account-protection/disable"]');
+    }
+
+    public function testDisableIsRefusedWhenARuleStartsToApply(): void
+    {
+        $user = $this->createAccount(protected: true);
+        $this->client->loginUser($user);
+        $this->prove($user);
+        $token = $this->formToken('/profile/security/advanced-account-protection', 'form[action="/profile/security/advanced-account-protection/disable"]');
+
+        $user = $this->freshUser($user);
+        $user->setRoles(['ROLE_BETA_USER', 'ROLE_DISABLE_PACKAGES']);
+        $this->store($user);
+        $this->client->loginUser($user);
+        $this->prove($user);
+
+        $this->client->request('POST', '/profile/security/advanced-account-protection/disable', ['_token' => $token]);
+        self::assertResponseRedirects('/profile/security/advanced-account-protection');
+        self::assertTrue($this->freshUser($user)->hasAdvancedAccountProtection());
+        self::assertCount(0, $this->auditRecords($user, AuditLogEventType::AdvancedAccountProtectionDisabled));
     }
 
     public function testOnlyAvailableWithItsBetaRole(): void

@@ -1532,7 +1532,7 @@ class PackageControllerTest extends IntegrationTestCase
         $this->store($maintainer, $admin, $package, $target, $live);
         $targetId = $target->getId();
 
-        $this->client->loginUser($admin);
+        $this->loginWithAdvancedAccountProtection($admin);
         $crawler = $this->client->request('GET', '/packages/test/pkg');
         self::assertResponseIsSuccessful();
 
