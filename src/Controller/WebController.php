@@ -24,6 +24,7 @@ use Doctrine\DBAL\Exception as DBALException;
 use Predis\Client as RedisClient;
 use Predis\PredisException;
 use Psr\Cache\CacheItemInterface;
+use Psr\Clock\ClockInterface;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\RedirectResponse;
 use Symfony\Component\HttpFoundation\Request;
@@ -118,7 +119,7 @@ class WebController extends Controller
     }
 
     #[Route('/statistics', name: 'stats', methods: 'GET')]
-    public function statsAction(RedisClient $redis): Response
+    public function statsAction(RedisClient $redis, ClockInterface $clock): Response
     {
         if (!Killswitch::isEnabled(Killswitch::DOWNLOADS_ENABLED)) {
             return new Response('This page is temporarily disabled, please come back later.', Response::HTTP_BAD_GATEWAY);
@@ -192,6 +193,11 @@ class WebController extends Controller
             $dlChart = $dlChartMonthly = null;
         }
 
+        $now = $clock->now();
+        $monthStart = $now->modify('first day of this month midnight');
+        $dayElapsed = $now->getTimestamp() - $now->modify('today')->getTimestamp();
+        $monthElapsed = $now->getTimestamp() - $monthStart->getTimestamp();
+
         return $this->render('web/stats.html.twig', [
             'chart' => $chart,
             'packages' => !empty($chart['packages']) ? max($chart['packages']) : 0,
@@ -202,6 +208,8 @@ class WebController extends Controller
             'downloadsChartMonthly' => $dlChartMonthly,
             'maxMonthlyDownloads' => !empty($dlChartMonthly) && \count($dlChartMonthly['values']) > 0 ? max($dlChartMonthly['values']) : null,
             'downloadsStartDate' => $downloadsStartDate,
+            'dayElapsedRatio' => round($dayElapsed / 86400, 4),
+            'monthElapsedRatio' => round($monthElapsed / ($monthStart->modify('+1 month')->getTimestamp() - $monthStart->getTimestamp()), 4),
         ]);
     }
 

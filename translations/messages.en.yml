@@ -139,8 +139,10 @@ statistics:
     title: Statistics
     over_time: Packages/versions over time
     last_partial: The last data point is for the current month and shows partial data.
-    last_partial_day: The last data point is for the current day (UTC) and shows partial data.
+    last_projected: The last data point is for the current month, the dotted line projects it at the current rate.
+    last_projected_day: The last data point is for the current day (UTC), the dotted line projects it at the current rate.
     last_month: Packages installed in the last 30 days
+    projected: "%count% so far, %projected% projected"
     monthly: Packages installed per month
     packages: Packages
     installs: Installs

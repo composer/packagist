@@ -17,16 +17,16 @@
             {% if downloadsChart %}
                 <h3>{{ 'statistics.last_month'|trans }}</h3>
                 <div class="row">
-                    <div class="chart col-12" data-labels="{{ downloadsChart.labels|join(',') }}" data-values="{{ 'statistics.installs'|trans }}:{{ downloadsChart.values|join(',') }}"></div>
+                    <div class="chart col-12" data-labels="{{ downloadsChart.labels|join(',') }}" data-values="{{ 'statistics.installs'|trans }}:{{ downloadsChart.values|join(',') }}" data-partial-ratio="{{ dayElapsedRatio }}" data-partial-label="{{ 'statistics.projected'|trans }}"></div>
                 </div>
-                <p>{{ 'statistics.last_partial_day'|trans }}</p>
+                <p>{{ 'statistics.last_projected_day'|trans }}</p>
             {% endif %}
             {% if downloadsChartMonthly %}
                 <h3>{{ 'statistics.monthly'|trans }}</h3>
                 <div class="row">
-                    <div class="chart col-12" data-labels="{{ downloadsChartMonthly.labels|join(',') }}" data-values="{{ 'statistics.installs'|trans }}:{{ downloadsChartMonthly.values|join(',') }}"></div>
+                    <div class="chart col-12" data-labels="{{ downloadsChartMonthly.labels|join(',') }}" data-values="{{ 'statistics.installs'|trans }}:{{ downloadsChartMonthly.values|join(',') }}" data-partial-ratio="{{ monthElapsedRatio }}" data-partial-label="{{ 'statistics.projected'|trans }}"></div>
                 </div>
-                <p>{{ 'statistics.last_partial'|trans }}</p>
+                <p>{{ 'statistics.last_projected'|trans }}</p>
             {% endif %}
 
             <h3>{{ 'statistics.totals'|trans }}</h3>
