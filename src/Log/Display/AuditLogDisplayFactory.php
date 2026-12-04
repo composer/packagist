@@ -201,7 +201,8 @@ class AuditLogDisplayFactory extends AbstractLogDisplayFactory
                 $this->buildActor($record->attributes['actor']),
                 $record->ip,
             ),
-            AuditLogEventType::PasswordResetRequested, AuditLogEventType::PasswordReset, AuditLogEventType::PasswordChanged => new Event\GenericUserDisplay(
+            AuditLogEventType::PasswordResetRequested, AuditLogEventType::PasswordReset, AuditLogEventType::PasswordChanged,
+            AuditLogEventType::AdvancedAccountProtectionEnabled, AuditLogEventType::AdvancedAccountProtectionDisabled => new Event\GenericUserDisplay(
                 $record->type,
                 $record->datetime,
                 $record->attributes['user']['username'],

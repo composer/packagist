@@ -16,6 +16,7 @@ use App\Entity\AuditRecord;
 use App\Entity\User;
 use App\Form\ChangePasswordFormType;
 use App\Security\UserNotifier;
+use App\Security\Voter\AccountActions;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
@@ -25,7 +26,7 @@ use Symfony\Component\Security\Http\Attribute\IsGranted;
 
 class ChangePasswordController extends Controller
 {
-    #[IsGranted('ROLE_USER')]
+    #[IsGranted(AccountActions::ChangePassword->value)]
     #[Route(path: '/profile/security/password', name: 'change_password')]
     public function changePasswordAction(Request $request, UserPasswordHasherInterface $passwordHasher, UserNotifier $userNotifier, #[CurrentUser] User $user): Response
     {

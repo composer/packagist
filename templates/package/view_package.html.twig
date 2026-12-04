@@ -32,7 +32,7 @@
 
 {% block content %}
     <div class="row" id="view-package-page">
-        <div class="col-12 package"{% if app.user and package.crawledAt is null and is_granted('update', package) and not package.isFrozen() %} data-force-crawl="true"{% endif %}>
+        <div class="col-12 package"{% if app.user and package.crawledAt is null and is_granted_or_confirmable('update', package) and not package.isFrozen() %} data-force-crawl="true"{% endif %}>
             <div class="package-header">
                 <div class="row align-items-end g-2">
                     <div class="col-12 col-md">
@@ -66,7 +66,7 @@
                     <div class="alert alert-warning deleted-malware-notice"><i class="bi bi-exclamation-triangle"></i> Versions of this package were <a href="{{ path('view_package_filter_lists', {name: package.name, list: 'malware'}) }}">flagged as malware by {{ listsFlaggingDeletedVersionsAsMalware|map(l => l.displayName)|join(', ', ' and ') }}</a> and have since been deleted. If your project installed one of them (check your composer.lock), treat it as compromised. This notice will be removed on {{ deletedMalwareNoticeExpiresAt|date('M j, Y') }}.</div>
                     {% endif %}
 
-                    {% if not package.isAutoUpdated() and is_granted('update', package) %}
+                    {% if not package.isAutoUpdated() and is_granted_or_confirmable('update', package) %}
                         {% if "github.com" in package.repository %}
                             <div class="alert alert-danger">This package is not auto-updated. Please set up the <a href="{{ path('about') }}#how-to-update-packages">GitHub Hook</a> for Packagist so that it gets updated whenever you push!</div>
                         {% elseif "bitbucket.org" in package.repository %}
@@ -85,13 +85,13 @@
                                 {% endif %}
                             {% else %}
                                 No replacement package was suggested.
-                                {% if is_granted('abandon', package) %}
+                                {% if is_granted_or_confirmable('abandon', package) %}
                                     <a href="{{ path('abandon_package', {name: package.name}) }}">Suggest a replacement.</a>
                                 {% endif %}
                             {% endif %}
                         </div>
                     {% endif %}
-                    {% if package.updateFailureNotified and is_granted('update', package) %}
+                    {% if package.updateFailureNotified and is_granted_or_confirmable('update', package) %}
                         <div class="alert alert-danger">This package is in a broken state and will not update anymore. Some branches contain invalid data and until you fix them the entire package is frozen. Click "Update" in the Manage menu to see details.</div>
                     {% endif %}
 
@@ -124,7 +124,7 @@
                                     <i class="bi bi-sliders"></i> Manage
                                 </button>
                                 <ul class="dropdown-menu">
-                                    {% if is_granted('abandon', package) %}
+                                    {% if is_granted_or_confirmable('abandon', package) %}
                                         {% if package.abandoned %}
                                             <li><form class="un-abandon" action="{{ path('unabandon_package', {name: package.name}) }}" method="POST">
                                                 <input class="dropdown-item" type="submit" value="Un-abandon" />
@@ -135,13 +135,13 @@
                                             </form></li>
                                         {% endif %}
                                     {% endif %}
-                                    {% if is_granted('update', package) %}
+                                    {% if is_granted_or_confirmable('update', package) %}
                                         <li><form class="force-update" action="{{ path('update_package', {name: package.name}) }}" method="PUT">
                                             <input type="hidden" name="update" value="1" />
                                             <input class="dropdown-item" type="submit" value="Update" />
                                         </form></li>
                                     {% endif %}
-                                    {% if is_granted('edit', package) %}
+                                    {% if is_granted_or_confirmable('edit', package) %}
                                         <li><form action="{{ path("edit_package", {name: package.name}) }}">
                                             <input class="dropdown-item" type="submit" value="Edit" />
                                         </form></li>
@@ -153,7 +153,7 @@
                                             <input class="dropdown-item" type="submit" value="Mark Not Spam" />
                                         </form></li>
                                     {% endif %}
-                                    {% if is_granted('delete', package) and deleteForm is defined %}
+                                    {% if is_granted_or_confirmable('delete', package) and deleteForm is defined %}
                                         <li><hr class="dropdown-divider"></li>
                                         <li><form class="delete" action="{{ path('delete_package', {name: package.name}) }}" method="DELETE"{% if is_granted('ROLE_DELETE_PACKAGES') %} data-admin="1"{% endif %}>
                                             {{ form_widget(deleteForm._token) }}

@@ -118,6 +118,12 @@ class ResetPasswordController extends Controller
             $this->getEM()->persist(AuditRecord::passwordReset($user, $user));
             $this->getEM()->flush();
 
+            if ($user->hasAdvancedAccountProtection()) {
+                $this->addFlash('success', 'Your password has been changed. Sign in with your new password and a second factor.');
+
+                return $this->redirectToRoute('login');
+            }
+
             try {
                 $userChecker->checkPreAuth($user);
             } catch (AuthenticationException) {

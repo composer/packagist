@@ -29,6 +29,8 @@ class TransparencyLogEventTypeTest extends TestCase
             AuditLogEventType::WebAuthnCredentialDisabled,
             AuditLogEventType::TotpAuthenticationActivated,
             AuditLogEventType::TotpAuthenticationDeactivated,
+            AuditLogEventType::AdvancedAccountProtectionEnabled,
+            AuditLogEventType::AdvancedAccountProtectionDisabled,
             AuditLogEventType::PasswordReset,
             AuditLogEventType::PasswordChanged,
             AuditLogEventType::EmailChanged,

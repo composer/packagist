@@ -17,11 +17,11 @@ use App\Entity\PackageLink;
 use App\Entity\UserRepository;
 use App\Entity\VersionSummary;
 use App\Model\ProviderManager;
+use App\Security\AdvancedAccountProtection\AdvancedAccountProtection;
 use App\Security\RecaptchaHelper;
 use App\Security\Voter\PackageActions;
 use Composer\Pcre\Preg;
 use Composer\Repository\PlatformRepository;
-use Symfony\Bundle\SecurityBundle\Security;
 use Twig\Attribute\AsTwigFilter;
 use Twig\Attribute\AsTwigFunction;
 use Twig\Attribute\AsTwigTest;
@@ -30,15 +30,15 @@ class PackagistExtension
 {
     private ProviderManager $providerManager;
     private RecaptchaHelper $recaptchaHelper;
-    private Security $security;
+    private AdvancedAccountProtection $advancedAccountProtection;
     private OrganizationRepository $organizationRepo;
     private UserRepository $userRepo;
 
-    public function __construct(ProviderManager $providerManager, RecaptchaHelper $recaptchaHelper, OrganizationRepository $organizationRepo, UserRepository $userRepo, Security $security)
+    public function __construct(ProviderManager $providerManager, RecaptchaHelper $recaptchaHelper, OrganizationRepository $organizationRepo, UserRepository $userRepo, AdvancedAccountProtection $advancedAccountProtection)
     {
         $this->providerManager = $providerManager;
         $this->recaptchaHelper = $recaptchaHelper;
-        $this->security = $security;
+        $this->advancedAccountProtection = $advancedAccountProtection;
         $this->organizationRepo = $organizationRepo;
         $this->userRepo = $userRepo;
     }
@@ -175,7 +175,7 @@ class PackagistExtension
     public function deletionTitle(VersionSummary $version): ?string
     {
         return $version->getDeletionTitle(
-            $this->security->isGranted(PackageActions::AdminDeleteVersion->value, $version->getPackage())
+            $this->advancedAccountProtection->isGrantedOrConfirmable(PackageActions::AdminDeleteVersion->value, $version->getPackage())
         );
     }
 }

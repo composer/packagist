@@ -28,7 +28,9 @@
                 <span class="badge {{ user.totpAuthenticationEnabled ? 'text-bg-success' : 'text-bg-secondary' }}">{{ user.totpAuthenticationEnabled ? 'Enabled' : 'Not set up' }}</span>
             </div>
             <p>Use a time-based code from your authenticator app as your second factor when signing in.</p>
-            {% if isActualUser %}
+            {% if isActualUser and user.hasAdvancedAccountProtection %}
+                <p class="mb-0 text-body-secondary">Authenticator apps cannot be used while Advanced Account Protection is on.</p>
+            {% elseif isActualUser %}
                 <a class="btn {{ user.totpAuthenticationEnabled ? 'btn-secondary' : 'btn-primary' }}" href="{{ path('security_authenticator') }}">{{ user.totpAuthenticationEnabled ? 'View authenticator app settings' : 'Set up an authenticator app' }}</a>
             {% elseif user.totpAuthenticationEnabled %}
                 <a class="btn btn-danger" href="{{ path('user_totp_disable', {name: user.username}) }}">Remove authenticator app</a>
@@ -46,6 +48,18 @@
                 {% if isActualUser %}
                     <a class="btn {{ user.webAuthnCredentials is not empty ? 'btn-secondary' : 'btn-primary' }}" href="{{ path('user_webauthn_manage') }}">{{ user.webAuthnCredentials is not empty ? 'View passkeys and security keys' : 'Set up a passkey or security key' }}</a>
                 {% endif %}
+            </div>
+        </section>
+    {% endif %}
+    {% if isActualUser and (is_granted('ROLE_BETA_AAP') or user.hasAdvancedAccountProtection) %}
+        <section class="card mb-3" aria-labelledby="advanced-account-protection-heading">
+            <div class="card-body">
+                <div class="d-flex justify-content-between align-items-center gap-3 mb-2">
+                    <h4 class="h5 mb-0" id="advanced-account-protection-heading">Advanced Account Protection</h4>
+                    <span class="badge {{ user.hasAdvancedAccountProtection ? 'text-bg-success' : 'text-bg-secondary' }}">{{ user.hasAdvancedAccountProtection ? 'On' : 'Off' }}</span>
+                </div>
+                <p>Require a recent confirmation with a strong second factor, currently a verified hardware security key, for every sensitive action on your account.</p>
+                <a class="btn btn-secondary" href="{{ path('advanced_account_protection') }}">{{ user.hasAdvancedAccountProtection ? 'View Advanced Account Protection' : 'Set up Advanced Account Protection' }}</a>
             </div>
         </section>
     {% endif %}

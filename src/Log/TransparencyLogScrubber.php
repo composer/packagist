@@ -181,6 +181,7 @@ class TransparencyLogScrubber
             TransparencyLogEventType::WebAuthnCredentialAdded, TransparencyLogEventType::WebAuthnCredentialDeleted,
             TransparencyLogEventType::WebAuthnCredentialDisabled,
             TransparencyLogEventType::TotpAuthenticationActivated, TransparencyLogEventType::TotpAuthenticationDeactivated,
+            TransparencyLogEventType::AdvancedAccountProtectionEnabled, TransparencyLogEventType::AdvancedAccountProtectionDisabled,
             TransparencyLogEventType::PasswordReset, TransparencyLogEventType::PasswordChanged,
             TransparencyLogEventType::EmailChanged, TransparencyLogEventType::GitHubDisconnectedFromUser => [
                 'user' => Attribute::User,

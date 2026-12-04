@@ -16,6 +16,11 @@ security:
         packagist:
             id: App\Security\Provider\UserProvider
 
+    # Unanimous, so AdvancedAccountProtectionVoter can veto sensitive actions that other voters grant.
+    # Apart from that veto, no two voters vote on the same attribute.
+    access_decision_manager:
+        strategy: unanimous
+
     firewalls:
         dev:
             # Ensure dev tools and static assets are always allowed
@@ -52,6 +57,7 @@ security:
                     - storage
                     - cache
             lazy:         true
+            access_denied_handler: App\Security\AdvancedAccountProtection\AccessDeniedHandler
             two_factor:
                 auth_form_path: 2fa_login
                 check_path: 2fa_login_check
@@ -95,9 +101,10 @@ security:
 
         # Beta features: code checks the per-feature ROLE_BETA_* role so releasing a feature is a matter
         # of grepping for it and removing the checks. Accounts are granted ROLE_BETA_USER, not the feature roles.
-        ROLE_BETA_MFA: ~ # passkeys/security keys and Advanced Account Protection
+        ROLE_BETA_MFA: ~ # passkeys/security keys
+        ROLE_BETA_AAP: [ ROLE_BETA_MFA ] # Advanced Account Protection, which needs passkeys to add a hardware key
         ROLE_BETA_ORGS: ~ # organizations
-        ROLE_BETA_USER: [ ROLE_BETA_MFA, ROLE_BETA_ORGS ]
+        ROLE_BETA_USER: [ ROLE_BETA_MFA, ROLE_BETA_AAP, ROLE_BETA_ORGS ]
 
         ROLE_ADMIN:       [ ROLE_USER, ROLE_UPDATE_PACKAGES, ROLE_EDIT_PACKAGES, ROLE_DELETE_PACKAGES, ROLE_DISABLE_USERS, ROLE_DISABLE_PACKAGES, ROLE_DISABLE_2FA, ROLE_AUDITOR, ROLE_FILTER_LIST_ADMIN, ROLE_ADMIN_ORGS, ROLE_BETA_USER ]
         ROLE_SUPERADMIN:  [ ROLE_ADMIN ]

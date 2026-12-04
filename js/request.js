@@ -25,6 +25,16 @@ export function showRequestError(responseText) {
     notifier.log(message || "We're so sorry, something is wrong on our end.", {}, details);
 }
 
+// a refused request can say where to continue, e.g. to the confirmation Advanced Account Protection requires first
+function followRedirect(responseText) {
+    try {
+        const redirect = JSON.parse(responseText).redirect;
+        if (typeof redirect === 'string' && /^\/(?!\/)/.test(redirect)) {
+            window.location.assign(redirect);
+        }
+    } catch (e) {}
+}
+
 // the non-file fields of a form, as a browser would submit them
 export function formParams(form) {
     return new URLSearchParams(new FormData(form));
@@ -60,6 +70,7 @@ export function request(url, {method = 'GET', params = null, cache = true, showE
     })
         .then((response) => response.text().then((text) => {
             if (!response.ok) {
+                followRedirect(text);
                 throw new RequestError('HTTP ' + response.status, text);
             }
             try {

@@ -294,6 +294,16 @@ class MenuBuilder
             ]);
         }
 
+        $user = $this->security->getUser();
+        if ($this->security->isGranted('ROLE_BETA_AAP') || ($user instanceof User && $user->hasAdvancedAccountProtection())) {
+            $security->addChild($this->translator->trans('menu.advanced_account_protection'), [
+                'route' => 'advanced_account_protection',
+                'extras' => ['translation_domain' => false, 'routes' => [
+                    ['route' => 'advanced_account_protection_confirm'],
+                ]],
+            ]);
+        }
+
         $security->addChild($this->translator->trans('menu.security_audit_log'), [
             'route' => 'security_audit_log',
             'extras' => ['translation_domain' => false],
