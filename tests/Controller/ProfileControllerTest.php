@@ -392,21 +392,23 @@ class ProfileControllerTest extends IntegrationTestCase
         self::assertStringContainsString('noindex', (string) $auditLink->attr('rel'));
     }
 
-    public function testAdminSeesEmailConfirmedFlagOnProfile(): void
+    public function testAdminSeesAccountEnabledAndEmailConfirmedOnProfile(): void
     {
         $admin = self::createUser('admin', 'admin@example.org', roles: ['ROLE_ADMIN']);
-        $unconfirmed = self::createUser('bob', 'bob@example.org', enabled: false);
-        $this->store($admin, $unconfirmed);
+        $disabled = self::createUser('bob', 'bob@example.org', enabled: false, emailVerified: false);
+        // Enabled, but the current address is not confirmed, for example after an address change.
+        $unconfirmed = self::createUser('johndoe', 'john@example.org', emailVerified: false);
+        $confirmed = self::createUser('jane', 'jane@example.org');
+        $this->store($admin, $disabled, $unconfirmed, $confirmed);
 
         $this->client->loginUser($admin);
 
-        // An unconfirmed (disabled) account is flagged with a red "No".
-        $crawler = $this->client->request('GET', '/users/bob/');
-        self::assertResponseIsSuccessful();
-        $metadata = $crawler->filter('.dl-horizontal');
-        self::assertStringContainsString('Email Confirmed:', $metadata->text());
-        self::assertSame('No', $metadata->filter('.text-danger')->text());
-        self::assertCount(0, $metadata->filter('.text-success'));
+        foreach (['bob' => ['No', 'No'], 'johndoe' => ['Yes', 'No'], 'jane' => ['Yes', 'Yes']] as $username => [$enabled, $emailConfirmed]) {
+            $crawler = $this->client->request('GET', '/users/'.$username.'/');
+            self::assertResponseIsSuccessful();
+            self::assertSame($enabled, trim($crawler->filter('.account-enabled')->text()), $username);
+            self::assertSame($emailConfirmed, trim($crawler->filter('.email-confirmed')->text()), $username);
+        }
     }
 
     public function testEmailConfirmedFlagHiddenFromNonAdmins(): void
@@ -415,6 +417,7 @@ class ProfileControllerTest extends IntegrationTestCase
 
         $crawler = $this->client->request('GET', '/users/bob/');
         self::assertResponseIsSuccessful();
+        self::assertStringNotContainsString('Account Enabled:', $crawler->html());
         self::assertStringNotContainsString('Email Confirmed:', $crawler->html());
     }
 

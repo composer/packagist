@@ -48,9 +48,18 @@
                 <dt>Created At:</dt>
                 <dd>{{ user.createdAt|date('Y-m-d H:i:s') }}</dd>
 
-                <dt>Email Confirmed:</dt>
-                <dd>
+                <dt>Account Enabled:</dt>
+                <dd class="account-enabled">
                     {% if user.isEnabled() %}
+                        <span class="text-success">Yes</span>
+                    {% else %}
+                        <span class="text-danger">No</span>
+                    {% endif %}
+                </dd>
+
+                <dt>Email Confirmed:</dt>
+                <dd class="email-confirmed">
+                    {% if user.isEmailVerified() %}
                         <span class="text-success">Yes</span>
                     {% else %}
                         <span class="text-danger">No</span>
