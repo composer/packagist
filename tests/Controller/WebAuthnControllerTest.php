@@ -212,7 +212,7 @@ class WebAuthnControllerTest extends IntegrationTestCase
     #[TestWith(['software'])]
     #[TestWith(['backup'])]
     #[TestWith(['nil'])]
-    #[TestWith(['no_status', 503])]
+    #[TestWith(['no_status'])]
     #[TestWith(['revoked'])]
     #[TestWith(['compromised'])]
     #[TestWith(['untrusted'])]
@@ -558,22 +558,14 @@ class WebAuthnControllerTest extends IntegrationTestCase
         }
     }
 
-    #[TestWith(['unavailable', false])]
-    #[TestWith(['unavailable', true])]
-    #[TestWith(['missing', false])]
-    #[TestWith(['missing', true])]
-    #[TestWith(['no_status', false])]
-    #[TestWith(['no_status', true])]
-    public function testUnavailableMetadataTemporarilyBlocksHardwareAssertions(string $failure, bool $signIn): void
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testUnavailableMetadataTemporarilyBlocksHardwareAssertions(bool $signIn): void
     {
         $this->configureHardwareMetadata();
         $credential = $this->register('Hardware key', true);
         $version = $this->freshUser()->getSessionBuster();
-        $this->metadataFailure = $failure;
-
-        if ($failure === 'no_status') {
-            $this->metadataStatuses = [];
-        }
+        $this->metadataFailure = 'unavailable';
 
         $this->client->request('GET', '/profile/security/keys');
         self::assertResponseIsSuccessful();
@@ -626,14 +618,22 @@ class WebAuthnControllerTest extends IntegrationTestCase
         $this->assertWebAuthnProof(true, true);
     }
 
-    public function testHardwarePolicyMismatchBlocksAssertionsUntilTheModelQualifiesAgain(): void
+    // A fresh feed that no longer lists the model, or has no status for it, rejects it like a policy mismatch
+    #[TestWith(['policy'])]
+    #[TestWith(['missing'])]
+    #[TestWith(['no_status'])]
+    public function testHardwarePolicyMismatchBlocksAssertionsUntilTheModelQualifiesAgain(string $mismatch): void
     {
         $this->configureHardwareMetadata();
         $credential = $this->register('Hardware key', true);
         $version = $this->freshUser()->getSessionBuster();
         $statement = $this->metadata->findOneByAAGUID(AttestationAuthority::AAGUID);
         self::assertNotNull($statement);
-        $statement->keyProtection = ['software'];
+        match ($mismatch) {
+            'policy' => $statement->keyProtection = ['software'],
+            'missing' => $this->metadataFailure = 'missing',
+            'no_status' => $this->metadataStatuses = [],
+        };
 
         $this->client->request('POST', '/profile/security/keys/verify/options', ['_token' => $this->csrf]);
         self::assertResponseIsSuccessful();
@@ -650,6 +650,8 @@ class WebAuthnControllerTest extends IntegrationTestCase
         self::assertSame(0, self::getEM()->getRepository(AuditRecord::class)->count(['type' => AuditLogEventType::WebAuthnCredentialDisabled]));
 
         $statement->keyProtection = ['hardware'];
+        $this->metadataFailure = '';
+        $this->metadataStatuses = ['FIDO_CERTIFIED'];
         $this->verify();
         $this->assertWebAuthnProof(true, true);
     }

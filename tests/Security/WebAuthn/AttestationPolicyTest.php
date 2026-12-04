@@ -13,6 +13,7 @@
 namespace App\Tests\Security\WebAuthn;
 
 use App\Security\WebAuthn\AttestationPolicy;
+use App\Security\WebAuthn\AttestationRejectedException;
 use App\Security\WebAuthn\AuthenticatorRequirement;
 use App\Security\WebAuthn\CompromisedAuthenticatorException;
 use App\Security\WebAuthn\CredentialRequirement;
@@ -122,11 +123,30 @@ class AttestationPolicyTest extends TestCase
         $this->policy(['hardware'])->verify($record, [], [AuthenticatorRequirement::HardwareProtected]);
     }
 
-    public function testMissingStatusReportsMakeMetadataUnavailable(): void
+    public function testAModelMissingFromAFreshFeedIsRejected(): void
     {
-        $this->expectException(FidoMetadataUnavailableException::class);
+        $repository = $this->createStub(FidoMetadataRepository::class);
+        $repository->method('findOneByAAGUID')->willReturn(null);
+
+        $this->expectException(AttestationRejectedException::class);
+        $this->expectExceptionMessage('The authenticator has no trusted metadata');
+        new AttestationPolicy($repository)->verify($this->record());
+    }
+
+    public function testMissingStatusReportsAreRejected(): void
+    {
+        $this->expectException(AttestationRejectedException::class);
         $this->expectExceptionMessage('The authenticator has no trusted status report');
         $this->policy(['hardware'], [])->verify($this->record());
+    }
+
+    public function testAnUnavailableFeedStaysUnavailable(): void
+    {
+        $repository = $this->createStub(FidoMetadataRepository::class);
+        $repository->method('findOneByAAGUID')->willThrowException(new FidoMetadataUnavailableException('The FIDO metadata feed has expired'));
+
+        $this->expectException(FidoMetadataUnavailableException::class);
+        new AttestationPolicy($repository)->verify($this->record());
     }
 
     #[TestWith(['REVOKED'])]
