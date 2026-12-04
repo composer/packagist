@@ -17,10 +17,9 @@ use Composer\Package\Loader\LoaderInterface;
 use Composer\Util\Filesystem;
 
 /**
- * Refuses versions whose composer.json points the dist or source at a local path, which would
- * make Composer install files from the user's own filesystem.
+ * Packagist-specific validation on top of Composer's ValidatingArrayLoader
  */
-class LocalPathRefusingLoader implements LoaderInterface
+class PackagistValidatingLoader implements LoaderInterface
 {
     public function __construct(private readonly LoaderInterface $loader)
     {
@@ -28,6 +27,7 @@ class LocalPathRefusingLoader implements LoaderInterface
 
     public function load(array $config, string $class = 'Composer\Package\CompletePackage'): BasePackage
     {
+        // a local dist or source would make Composer install files from the user's own filesystem
         if (is_array($config['dist'] ?? null) && is_string($config['dist']['type'] ?? null) && strtolower(trim($config['dist']['type'])) === 'path') {
             throw new \UnexpectedValueException('dist.type "path" is not allowed');
         }

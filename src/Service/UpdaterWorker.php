@@ -19,7 +19,7 @@ use App\Entity\PackageFreezeReason;
 use App\Entity\Version;
 use App\Model\DownloadManager;
 use App\Model\PackageManager;
-use App\Package\LocalPathRefusingLoader;
+use App\Package\PackagistValidatingLoader;
 use App\Package\RepositoryApiChecker;
 use App\Package\RepositoryApiState;
 use App\Package\UpdateFailureClassifier;
@@ -178,7 +178,7 @@ class UpdaterWorker
             }
 
             // prepare dependencies
-            $loader = new LocalPathRefusingLoader(new ValidatingArrayLoader(new ArrayLoader()));
+            $loader = new PackagistValidatingLoader(new ValidatingArrayLoader(new ArrayLoader()));
 
             $versionCache = null;
             $existingVersions = null;

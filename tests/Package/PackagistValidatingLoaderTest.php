@@ -12,12 +12,12 @@
 
 namespace App\Tests\Package;
 
-use App\Package\LocalPathRefusingLoader;
+use App\Package\PackagistValidatingLoader;
 use Composer\Package\Loader\ArrayLoader;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
-class LocalPathRefusingLoaderTest extends TestCase
+class PackagistValidatingLoaderTest extends TestCase
 {
     /**
      * @param array<string, mixed> $extra
@@ -25,7 +25,7 @@ class LocalPathRefusingLoaderTest extends TestCase
     #[DataProvider('provideConfigs')]
     public function testLoad(array $extra, bool $expectRefused): void
     {
-        $loader = new LocalPathRefusingLoader(new ArrayLoader());
+        $loader = new PackagistValidatingLoader(new ArrayLoader());
 
         if ($expectRefused) {
             $this->expectException(\UnexpectedValueException::class);
