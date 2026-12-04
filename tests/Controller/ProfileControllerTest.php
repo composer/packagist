@@ -16,6 +16,7 @@ use App\Entity\AuditRecord;
 use App\Entity\PackageFreezeReason;
 use App\Entity\User;
 use App\Log\AuditLogEventType;
+use App\Security\EmailChangeRateLimiter;
 use App\Tests\IntegrationTestCase;
 use Symfony\Component\Mime\Email;
 
@@ -222,6 +223,74 @@ class ProfileControllerTest extends IntegrationTestCase
         }
     }
 
+    public function testTooManyEmailChangesAreRefused(): void
+    {
+        $user = self::createUser();
+        $this->store($user);
+        $this->client->loginUser($user);
+
+        for ($i = 1; $i <= EmailChangeRateLimiter::MAX_PER_HOUR; ++$i) {
+            $crawler = $this->client->request('GET', '/profile/edit');
+            $this->client->submit($crawler->selectButton('Update')->form(), [
+                'packagist_user_profile[email]' => 'change'.$i.'@example.org',
+            ]);
+            self::assertResponseRedirects('/profile/');
+        }
+
+        $crawler = $this->client->request('GET', '/profile/edit');
+        $crawler = $this->client->submit($crawler->selectButton('Update')->form(), [
+            'packagist_user_profile[email]' => 'one-too-many@example.org',
+        ]);
+        self::assertResponseStatusCodeSame(422);
+        self::assertStringContainsString('You changed your email address too often.', $crawler->text());
+        self::assertEmailCount(0);
+        self::assertSame('change'.EmailChangeRateLimiter::MAX_PER_HOUR.'@example.org', $this->reloadUser($user)->getEmail());
+    }
+
+    public function testAnAdminEmailChangeSendsAConfirmationLink(): void
+    {
+        $admin = self::createUser('admin', 'admin@example.org', roles: ['ROLE_ADMIN']);
+        $user = self::createUser('johndoe', 'john@example.org');
+        $this->store($admin, $user);
+
+        $this->client->loginUser($admin);
+        $this->changeEmailAsAdmin('johndoe', 'john@example.com');
+
+        $mails = [];
+        foreach ($this->getMailerMessages() as $mail) {
+            self::assertInstanceOf(Email::class, $mail);
+            $mails[] = [$mail->getTo()[0]->getAddress(), $mail->getSubject()];
+        }
+        self::assertContains(['john@example.org', 'A change has been made to your Packagist.org account'], $mails);
+        self::assertContains(['john@example.com', 'A change has been made to your Packagist.org account'], $mails);
+        $link = $this->confirmationLink('john@example.com');
+
+        $reloaded = $this->reloadUser($user);
+        self::assertSame('john@example.com', $reloaded->getEmail());
+        self::assertFalse($reloaded->isEmailVerified());
+
+        $this->client->loginUser($reloaded);
+        $this->client->request('GET', $link);
+        self::assertTrue($this->reloadUser($user)->isEmailVerified());
+    }
+
+    public function testAnAdminEmailChangeIsNotRateLimited(): void
+    {
+        $admin = self::createUser('admin', 'admin@example.org', roles: ['ROLE_ADMIN']);
+        $user = self::createUser('johndoe', 'john@example.org', emailVerified: false);
+        $this->store($admin, $user);
+
+        $this->client->loginUser($user);
+        $crawler = $this->client->request('GET', '/profile/edit');
+        $this->client->submit($crawler->filter('#send-email-confirmation')->form());
+        self::assertEmailCount(1);
+
+        $this->client->loginUser($admin);
+        $this->changeEmailAsAdmin('johndoe', 'john@example.com');
+
+        $this->confirmationLink('john@example.com');
+    }
+
     public function testAConfirmationLinkIsNotSentWithoutAValidToken(): void
     {
         $user = self::createUser(emailVerified: false);
@@ -272,6 +341,15 @@ class ProfileControllerTest extends IntegrationTestCase
 
         self::assertFalse($this->reloadUser($other)->isEmailVerified());
         self::assertFalse($this->reloadUser($owner)->isEmailVerified());
+    }
+
+    private function changeEmailAsAdmin(string $username, string $email): void
+    {
+        $crawler = $this->client->request('GET', '/users/'.$username.'/');
+        $this->client->submit($crawler->selectButton('Update Email')->form(), [
+            'admin_update_email_form[email]' => $email,
+        ]);
+        self::assertResponseRedirects('/users/'.$username.'/');
     }
 
     private function confirmationLink(string $address): string
