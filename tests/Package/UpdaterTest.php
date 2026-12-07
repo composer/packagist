@@ -24,6 +24,7 @@ use App\Log\AuditLogEventType;
 use App\Model\PackageManager;
 use App\Model\ProviderManager;
 use App\Model\VersionIdCache;
+use App\Package\PackagistValidatingLoader;
 use App\Package\Updater;
 use App\Tests\IntegrationTestCase;
 use Composer\Config;
@@ -32,6 +33,7 @@ use Composer\IO\IOInterface;
 use Composer\IO\NullIO;
 use Composer\Package\CompletePackage;
 use Composer\Package\Link;
+use Composer\Package\Loader\ArrayLoader;
 use Composer\Repository\RepositoryInterface;
 use Composer\Repository\Vcs\GitDriver;
 use Composer\Repository\Vcs\GitHubDriver;
@@ -1140,6 +1142,34 @@ class UpdaterTest extends IntegrationTestCase
         self::assertNotNull($recovered);
         self::assertNull($recovered->getSoftDeletedAt(), 'stable version must auto-recover when its tag reappears');
         self::assertNull($recovered->getDeletionReason());
+    }
+
+    public function testStableVersionRejectedByTheLoaderIsKeptWhileDevVersionIsSoftDeleted(): void
+    {
+        $em = self::getEM();
+        $stable = $this->seedVersion($this->package, '1.0.0', 'abcdef1234567890');
+        $dev = $this->seedVersion($this->package, 'dev-main', '1234567890abcdef');
+        $this->seedVersion($this->package, '1.1.0', 'fedcba0987654321');
+        $stableId = $stable->getId();
+        $devId = $dev->getId();
+
+        $loader = new PackagistValidatingLoader(new ArrayLoader());
+        foreach ([['1.0.0', '1.0.0.0'], ['dev-main', 'dev-main']] as [$version, $normalized]) {
+            try {
+                $loader->load(['name' => 'test/pkg', 'version' => $version, 'version_normalized' => $normalized, 'source' => ['type' => 'svn', 'url' => 'https://example.com/svn', 'reference' => 'trunk@1']]);
+                self::fail('The svn source should have been rejected');
+            } catch (\UnexpectedValueException) {
+            }
+        }
+
+        $repo = $this->createStub(VcsRepository::class);
+        $repo->method('getPackages')->willReturn([$this->buildCompletePackage('test/pkg', '1.1.0', '1.1.0.0', 'fedcba0987654321')]);
+        $repo->method('getDriver')->willReturn($this->stableDriver());
+        $this->updater->update($this->ioMock, $this->config, $this->httpDownloader, $this->package, $repo, 0, null, null, $loader);
+
+        $em->clear();
+        self::assertNull($em->getRepository(Version::class)->find($stableId)?->getSoftDeletedAt());
+        self::assertNotNull($em->getRepository(Version::class)->find($devId)?->getSoftDeletedAt());
     }
 
     public function testMarksForDumpWhenAVersionChanges(): void
