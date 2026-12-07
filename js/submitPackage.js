@@ -50,6 +50,7 @@ const init = function () {
                 );
                 submit.textContent = 'Submit';
                 form.removeEventListener('submit', onSubmit);
+                form.addEventListener('submit', onConfirm);
             }
         };
         request(form.dataset.checkUrl, {method: 'POST', params: formParams(form)})
@@ -59,13 +60,30 @@ const init = function () {
         submit.classList.add('loading');
     };
 
+    // the confirmed submit is a native POST, so guard it against double clicks too
+    var onConfirm = function (e) {
+        if (submit.classList.contains('loading')) {
+            e.preventDefault();
+            return;
+        }
+        submit.classList.add('loading');
+    };
+
     var onRepositoryChange = function () {
+        form.removeEventListener('submit', onConfirm);
         form.addEventListener('submit', onSubmit);
         submit.textContent = 'Check';
     };
 
     document.querySelector('#package_repository').addEventListener('change', onRepositoryChange);
     onRepositoryChange();
+
+    // going back to this page from the bfcache would otherwise keep the button stuck in its loading state
+    window.addEventListener('pageshow', function (e) {
+        if (e.persisted) {
+            submit.classList.remove('loading');
+        }
+    });
 };
 
 if (document.querySelector('#submit-package-page')) {

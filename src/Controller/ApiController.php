@@ -16,7 +16,6 @@ use App\Audit\VersionDeletionReason;
 use App\Entity\Package;
 use App\Entity\SecurityAdvisory;
 use App\Entity\User;
-use App\Entity\Vendor;
 use App\Entity\Version;
 use App\Model\DownloadManager;
 use App\Model\MaintainerAdditionRateLimitedException;
@@ -121,7 +120,7 @@ class ApiController extends Controller
 
     #[Route(path: '/api/create-package', name: 'generic_create', defaults: ['_format' => 'json'], methods: ['POST'])]
     #[IsGranted(PackageActions::Create->value)]
-    public function createPackageAction(Request $request, ProviderManager $providerManager, GitHubUserMigrationWorker $githubUserMigrationWorker, RouterInterface $router, ValidatorInterface $validator, #[CurrentUser] User $user): JsonResponse
+    public function createPackageAction(Request $request, PackageManager $packageManager, GitHubUserMigrationWorker $githubUserMigrationWorker, RouterInterface $router, ValidatorInterface $validator, #[CurrentUser] User $user): JsonResponse
     {
         $payload = json_decode((string) $request->request->get('payload'), true);
         if (!$payload && $request->headers->get('Content-Type') === 'application/json') {
@@ -152,12 +151,10 @@ class ApiController extends Controller
             return new JsonResponse(['status' => 'error', 'message' => $errorArray], Response::HTTP_NOT_ACCEPTABLE);
         }
         try {
-            $em = $this->getEM();
-            $em->getRepository(Vendor::class)->createIfNotExists($package->getVendor());
-            $em->persist($package);
-            $em->flush();
+            if (!$packageManager->create($package)) {
+                return new JsonResponse(['status' => 'error', 'message' => ['repository' => 'A package with the name '.$package->getName().' already exists.']], Response::HTTP_NOT_ACCEPTABLE);
+            }
 
-            $providerManager->insertPackage($package);
             if ($user->getGithubToken()) {
                 $githubUserMigrationWorker->setupWebHook($user->getGithubToken(), $package);
             }
