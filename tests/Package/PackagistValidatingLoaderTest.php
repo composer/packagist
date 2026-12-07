@@ -46,6 +46,7 @@ class PackagistValidatingLoaderTest extends TestCase
         ], false];
         yield 'no dist or source' => [[], false];
         yield 'scp-style git source' => [['source' => ['type' => 'git', 'url' => 'git@bitbucket.org:foo/bar.git', 'reference' => 'abc']], false];
+        yield 'empty source type' => [['source' => ['type' => '', 'url' => '', 'reference' => '']], false];
         yield 'tar-zstd dist' => [['dist' => ['type' => 'tar-zstd', 'url' => 'https://example.org/foo.tar.zst']], false];
         yield 'path dist' => [['dist' => ['type' => 'path', 'url' => 'vendor/composer']], true];
         yield 'git dist' => [['dist' => ['type' => 'git', 'url' => 'git@github.com:foo/bar.git']], true];

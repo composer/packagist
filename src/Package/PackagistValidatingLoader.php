@@ -69,7 +69,8 @@ class PackagistValidatingLoader implements LoaderInterface
 
     private function findSourceError(mixed $source): ?string
     {
-        if (null === $source) {
+        // an empty type marks the package as not installable from source (e.g. phpstan/phpstan), the Updater stores no source then
+        if (null === $source || (\is_array($source) && '' === ($source['type'] ?? null))) {
             return null;
         }
         if (!\is_array($source) || !\is_string($source['type'] ?? null) || !\is_string($source['url'] ?? null)) {
