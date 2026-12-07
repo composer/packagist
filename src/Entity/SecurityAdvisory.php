@@ -76,7 +76,7 @@ class SecurityAdvisory
     /**
      * @var Collection<int, SecurityAdvisorySource>&Selectable<int, SecurityAdvisorySource>
      */
-    #[ORM\OneToMany(targetEntity: SecurityAdvisorySource::class, mappedBy: 'securityAdvisory', cascade: ['persist'])]
+    #[ORM\OneToMany(targetEntity: SecurityAdvisorySource::class, mappedBy: 'securityAdvisory', cascade: ['persist'], orphanRemoval: true)]
     private Collection $sources;
 
     public function __construct(RemoteSecurityAdvisory $advisory, string $source)
@@ -89,7 +89,7 @@ class SecurityAdvisory
         $this->updatedAt = new \DateTimeImmutable();
 
         $this->copyAdvisory($advisory, true);
-        $this->addSource($advisory->id, $source, $advisory->severity);
+        $this->addSource($advisory->id, $source, $advisory->severity, $advisory->aliases);
     }
 
     public function updateAdvisory(RemoteSecurityAdvisory $advisory): void
@@ -144,6 +144,11 @@ class SecurityAdvisory
         }
     }
 
+    public function getId(): int
+    {
+        return $this->id;
+    }
+
     public function getPackagistAdvisoryId(): string
     {
         return $this->packagistAdvisoryId;
@@ -191,8 +196,8 @@ class SecurityAdvisory
 
     public function calculateDifferenceScore(RemoteSecurityAdvisory $advisory): int
     {
-        // Regard advisories where CVE + package name match as identical as the remaining data on GitHub and FriendsOfPhp can be quite different
-        if ($advisory->cve !== null && $advisory->cve === $this->getCve() && $advisory->packageName === $this->getPackageName()) {
+        // Regard advisories where a global identifier (CVE, GHSA, ...) + package name match as identical as the remaining data on GitHub and FriendsOfPhp can be quite different
+        if ($advisory->packageName === $this->getPackageName() && array_intersect($advisory->getIdentifiers(), $this->getIdentifiers()) !== []) {
             return 0;
         }
 
@@ -259,10 +264,13 @@ class SecurityAdvisory
         return !$this->sources->isEmpty();
     }
 
-    public function addSource(string $remoteId, string $source, ?Severity $severity): void
+    /**
+     * @param list<string> $aliases
+     */
+    public function addSource(string $remoteId, string $source, ?Severity $severity, array $aliases = []): void
     {
         if (null === $this->getSourceRemoteId($source)) {
-            $this->sources->add(new SecurityAdvisorySource($this, $remoteId, $source, $severity));
+            $this->sources->add(new SecurityAdvisorySource($this, $remoteId, $source, $severity, $aliases));
 
             // FriendsOfPhp source is curated by PHP developer, trust that data over data from GitHub
             if ($source === FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME) {
@@ -270,6 +278,35 @@ class SecurityAdvisory
                 $this->remoteId = $remoteId;
             }
         }
+    }
+
+    /**
+     * Global identifiers (CVE, GHSA, ...) of this advisory across all its sources
+     *
+     * @return list<string>
+     */
+    public function getIdentifiers(): array
+    {
+        $identifiers = [$this->getCve()];
+        foreach ($this->sources as $source) {
+            array_push($identifiers, ...$source->getAliases());
+        }
+
+        return AdvisoryParser::normalizeIdentifiers($identifiers);
+    }
+
+    /**
+     * Takes over the sources of an advisory describing the same vulnerability. The caller must
+     * delete $other (and flush) first, as its unique keys may be reused here. If a source gets
+     * promoted to main source, its data is copied on its next {@see self::updateAdvisory()}.
+     */
+    public function absorbSources(SecurityAdvisory $other): void
+    {
+        foreach ($other->getSources() as $source) {
+            $this->addSource($source->getRemoteId(), $source->getSource(), $source->getSeverity(), $source->getAliases());
+        }
+
+        $this->updatedAt = new \DateTimeImmutable();
     }
 
     public function removeSource(string $sourceName): bool

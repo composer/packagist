@@ -147,9 +147,10 @@ class SecurityAdvisoryWorkerTest extends TestCase
         $job->setPackageId(42);
         $this->worker->process($job, SignalHandler::create());
 
-        // The withdrawn advisory (and its source row) is removed and flushed on its own before the
-        // new advisory is persisted, freeing any (packageName, cve) unique key for reuse.
-        $this->assertSame(['remove:source', 'remove:advisory', 'flush', 'persist', 'flush'], $calls);
+        // The withdrawn advisory is removed and flushed on its own before the new advisory is
+        // persisted, freeing any (packageName, cve) unique key for reuse. Its source rows are
+        // removed by orphanRemoval.
+        $this->assertSame(['remove:advisory', 'flush', 'persist', 'flush'], $calls);
     }
 
     public function testProcessNoAdvisories(): void

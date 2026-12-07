@@ -78,18 +78,15 @@ class SecurityAdvisoryWorker
         // within a single flush, so deleting here frees any (packageName, cve) unique key that a
         // replacement advisory may reuse in the same run, avoiding a constraint violation.
         [$existingAdvisories, $withdrawn] = $this->securityAdvisoryResolver->removeWithdrawn($existingAdvisories, $remoteAdvisories, $sourceName);
-        if (\count($withdrawn) > 0) {
-            $manager = $this->doctrine->getManager();
-            foreach ($withdrawn as $advisory) {
-                // Remove the loaded source rows explicitly: the association only cascades persist, so
-                // otherwise they would dangle in the UnitOfWork and trip the later flush once their
-                // advisory is gone.
-                foreach ($advisory->getSources() as $source) {
-                    $manager->remove($source);
-                }
-                $manager->remove($advisory);
-            }
-            $manager->flush();
+        $this->removeAdvisories($withdrawn);
+
+        // Merge advisories that share an identifier. The merged-away advisory is deleted and flushed
+        // first for the same reason, as the survivor takes over its unique keys.
+        $this->securityAdvisoryResolver->refreshImportedSources($existingAdvisories, $remoteAdvisories, $sourceName);
+        [$existingAdvisories, $merges] = $this->securityAdvisoryResolver->findLinkedAdvisories($existingAdvisories);
+        $this->removeAdvisories(array_map(static fn (array $merge) => $merge[1], $merges));
+        foreach ($merges as [$survivor, $loser]) {
+            $survivor->absorbSources($loser);
         }
 
         [$new, $removed] = $this->securityAdvisoryResolver->resolve($existingAdvisories, $remoteAdvisories, $sourceName);
@@ -113,5 +110,21 @@ class SecurityAdvisoryWorker
             'message' => 'Update of '.$sourceName.' security advisory complete',
             'details' => '<pre>'.$io->getOutput().'</pre>',
         ];
+    }
+
+    /**
+     * @param SecurityAdvisory[] $advisories
+     */
+    private function removeAdvisories(array $advisories): void
+    {
+        if (\count($advisories) === 0) {
+            return;
+        }
+
+        $manager = $this->doctrine->getManager();
+        foreach ($advisories as $advisory) {
+            $manager->remove($advisory);
+        }
+        $manager->flush();
     }
 }

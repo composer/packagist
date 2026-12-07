@@ -13,6 +13,7 @@
 namespace App\SecurityAdvisory;
 
 use App\Entity\SecurityAdvisory;
+use App\Entity\SecurityAdvisorySource;
 
 class SecurityAdvisoryResolver
 {
@@ -60,6 +61,95 @@ class SecurityAdvisoryResolver
         }
 
         return false;
+    }
+
+    /**
+     * Stores what the current import reports for the sources (identifiers, severity) ahead of resolve(),
+     * so links it adds are merged before resolve() writes a value (e.g. a CVE) the not yet merged twin
+     * still holds.
+     *
+     * @param SecurityAdvisory[] $existingAdvisories
+     */
+    public function refreshImportedSources(array $existingAdvisories, RemoteSecurityAdvisoryCollection $remoteAdvisories, string $sourceName): void
+    {
+        foreach ($existingAdvisories as $advisory) {
+            $source = $advisory->findSecurityAdvisorySource($sourceName);
+            if (null === $source) {
+                continue;
+            }
+
+            foreach ($remoteAdvisories->getAdvisoriesForPackageName($advisory->getPackageName()) as $remoteAdvisory) {
+                if ($remoteAdvisory->id === $source->getRemoteId()) {
+                    $source->update($remoteAdvisory);
+                    break;
+                }
+            }
+        }
+    }
+
+    /**
+     * Find existing advisories of the same package that share a global identifier (CVE, GHSA, ...),
+     * directly or through another advisory. The oldest advisory of such a group survives and keeps
+     * its id. An advisory with a source of the same name as one already in the survivor is left
+     * alone, as an advisory holds one source per name.
+     *
+     * The caller is expected to delete the returned losers (and flush) before calling
+     * {@see SecurityAdvisory::absorbSources()} on the survivors, as their unique keys get reused.
+     *
+     * @param SecurityAdvisory[] $existingAdvisories
+     *
+     * @return array{SecurityAdvisory[], list<array{SecurityAdvisory, SecurityAdvisory}>} [$remaining, [[$survivor, $loser], ...]]
+     */
+    public function findLinkedAdvisories(array $existingAdvisories): array
+    {
+        // Groups stay disjoint: a new advisory joins every group it shares an identifier with
+        /** @var array<string, array<int, array{advisories: list<SecurityAdvisory>, identifiers: list<string>}>> $groups */
+        $groups = [];
+        foreach ($existingAdvisories as $advisory) {
+            $packageName = $advisory->getPackageName();
+            $group = ['advisories' => [$advisory], 'identifiers' => $advisory->getIdentifiers()];
+            foreach ($groups[$packageName] ?? [] as $index => $other) {
+                if (array_intersect($group['identifiers'], $other['identifiers']) !== []) {
+                    $group = [
+                        'advisories' => [...$other['advisories'], ...$group['advisories']],
+                        'identifiers' => [...$other['identifiers'], ...$group['identifiers']],
+                    ];
+                    unset($groups[$packageName][$index]);
+                }
+            }
+            $groups[$packageName][] = $group;
+        }
+
+        $remaining = [];
+        $merges = [];
+        foreach ($groups as $packageGroups) {
+            foreach ($packageGroups as $group) {
+                $advisories = $group['advisories'];
+                usort($advisories, static fn (SecurityAdvisory $a, SecurityAdvisory $b) => $a->getId() <=> $b->getId());
+                [$survivor] = $advisories;
+                $remaining[] = $survivor;
+                $sources = $this->getSourceNames($survivor);
+                foreach (\array_slice($advisories, 1) as $advisory) {
+                    if (array_intersect($sources, $this->getSourceNames($advisory)) !== []) {
+                        $remaining[] = $advisory;
+                        continue;
+                    }
+
+                    $merges[] = [$survivor, $advisory];
+                    $sources = [...$sources, ...$this->getSourceNames($advisory)];
+                }
+            }
+        }
+
+        return [$remaining, $merges];
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function getSourceNames(SecurityAdvisory $advisory): array
+    {
+        return $advisory->getSources()->map(static fn (SecurityAdvisorySource $source) => $source->getSource())->getValues();
     }
 
     /**
@@ -147,7 +237,7 @@ class SecurityAdvisoryResolver
                     }
                 } else {
                     // Update advisory and make sure the new source is added
-                    $matchedAdvisory->addSource($remoteAdvisory->id, $sourceName, $remoteAdvisory->severity);
+                    $matchedAdvisory->addSource($remoteAdvisory->id, $sourceName, $remoteAdvisory->severity, $remoteAdvisory->aliases);
                     $this->updateTrackingCve($matchedAdvisory, $remoteAdvisory, $cveOwners);
                     unset($unmatchedExistingAdvisories[$packageName][$matchedAdvisory->getPackagistAdvisoryId()]);
                 }

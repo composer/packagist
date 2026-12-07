@@ -147,7 +147,78 @@ class SecurityAdvisoryTest extends TestCase
         $this->assertSame(Severity::HIGH, $advisory->findSecurityAdvisorySource(GitHubSecurityAdvisoriesSource::SOURCE_NAME)?->getSeverity(), 'GitHub should update the source data');
     }
 
-    private function generateGitHubAdvisory(?Severity $severity): RemoteSecurityAdvisory
+    public function testCalculateDifferenceScoreSharedGhsa(): void
+    {
+        $advisory = new SecurityAdvisory($this->generateGitHubAdvisory(null, ['GHSA-h58v-c6rf-g9f7']), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
+        $fopAdvisory = $this->generateFriendsOfPhpRemoteAdvisory('Completely different title', 'https://example.org', 'CVE-2022-24894', 'GHSA-h58v-c6rf-g9f7');
+
+        $this->assertSame(0, $advisory->calculateDifferenceScore($fopAdvisory));
+        $this->assertGreaterThan(3, $advisory->calculateDifferenceScore($this->generateFriendsOfPhpRemoteAdvisory('Completely different title', 'https://example.org', 'CVE-2022-24894')));
+    }
+
+    public function testCalculateDifferenceScoreSharedGhsaOtherPackage(): void
+    {
+        $advisory = new SecurityAdvisory($this->generateGitHubAdvisory(null, ['GHSA-h58v-c6rf-g9f7']), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
+        $remote = new RemoteSecurityAdvisory('GHSA-h58v-c6rf-g9f7', 'Tile', 'symfony/http-kernel', '', 'https://github.com/advisories/GHSA-h58v-c6rf-g9f7', null, new \DateTimeImmutable(), null, [], GitHubSecurityAdvisoriesSource::SOURCE_NAME, null, ['GHSA-h58v-c6rf-g9f7']);
+
+        $this->assertGreaterThan(3, $advisory->calculateDifferenceScore($remote));
+    }
+
+    public function testGetIdentifiers(): void
+    {
+        $advisory = new SecurityAdvisory($this->generateFriendsOfPhpRemoteAdvisory('Title', 'https://example.org', 'CVE-2022-24894'), FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME);
+        $advisory->addSource('GHSA-1234-1234-1234', GitHubSecurityAdvisoriesSource::SOURCE_NAME, null, ['GHSA-1234-1234-1234', 'CVE-2022-24894']);
+
+        $this->assertSame(['CVE-2022-24894', 'GHSA-1234-1234-1234'], $advisory->getIdentifiers());
+    }
+
+    public function testAbsorbSourcesPromotesFriendsOfPhpSource(): void
+    {
+        $advisory = new SecurityAdvisory($this->generateGitHubAdvisory(Severity::HIGH), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
+        $fopRemote = $this->generateFriendsOfPhpRemoteAdvisory('FriendsOfPHP title', 'https://example.org', 'CVE-2022-24894');
+        $other = new SecurityAdvisory($fopRemote, FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME);
+
+        $advisory->absorbSources($other);
+
+        $this->assertSame(FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME, $advisory->getSource());
+        $this->assertSame($fopRemote->id, $advisory->getRemoteId());
+        $this->assertSame('GHSA-1234-1234-1234', $advisory->getSourceRemoteId(GitHubSecurityAdvisoriesSource::SOURCE_NAME));
+        $this->assertSame(['CVE-2022-24894'], $advisory->findSecurityAdvisorySource(FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME)?->getAliases());
+
+        // The data of the new main source is taken over on its next update, as for any other added source
+        $advisory->updateAdvisory($fopRemote);
+        $this->assertSame('FriendsOfPHP title', $advisory->getTitle());
+        $this->assertSame('CVE-2022-24894', $advisory->getCve());
+        $this->assertSame(Severity::HIGH, $advisory->getSeverity());
+    }
+
+    public function testAbsorbSourcesBumpsUpdatedAt(): void
+    {
+        $advisory = new SecurityAdvisory($this->generateGitHubAdvisory(null), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
+        $updatedAt = new \ReflectionProperty(SecurityAdvisory::class, 'updatedAt');
+        $updatedAt->setValue($advisory, new \DateTimeImmutable('2020-01-01'));
+
+        $advisory->absorbSources(new SecurityAdvisory($this->generateFriendsOfPhpRemoteAdvisory('Title', 'https://example.org', 'CVE-2022-24894'), FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME));
+
+        $this->assertGreaterThan(new \DateTimeImmutable('2020-01-01'), $updatedAt->getValue($advisory));
+    }
+
+    public function testAbsorbSourcesKeepsFriendsOfPhpData(): void
+    {
+        $advisory = new SecurityAdvisory($this->generateFriendsOfPhpRemoteAdvisory('FriendsOfPHP title', 'https://example.org', 'CVE-2022-24894'), FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME);
+        $other = new SecurityAdvisory($this->generateGitHubAdvisory(Severity::HIGH), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
+
+        $advisory->absorbSources($other);
+
+        $this->assertSame(FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME, $advisory->getSource());
+        $this->assertSame('FriendsOfPHP title', $advisory->getTitle());
+        $this->assertSame('GHSA-1234-1234-1234', $advisory->getSourceRemoteId(GitHubSecurityAdvisoriesSource::SOURCE_NAME));
+    }
+
+    /**
+     * @param list<string> $aliases
+     */
+    private function generateGitHubAdvisory(?Severity $severity, array $aliases = [], ?string $cve = null): RemoteSecurityAdvisory
     {
         return new RemoteSecurityAdvisory(
             'GHSA-1234-1234-1234',
@@ -155,21 +226,23 @@ class SecurityAdvisoryTest extends TestCase
             'symfony/framework-bundle',
             '',
             'https://github.com/advisories/GHSA-1234-1234-1234',
-            null,
+            $cve,
             new \DateTimeImmutable(),
             null,
             [],
             GitHubSecurityAdvisoriesSource::SOURCE_NAME,
             $severity,
+            $aliases,
         );
     }
 
-    private function generateFriendsOfPhpRemoteAdvisory(string $title, string $link, string $cve): RemoteSecurityAdvisory
+    private function generateFriendsOfPhpRemoteAdvisory(string $title, string $link, string $cve, ?string $ghsa = null): RemoteSecurityAdvisory
     {
         return RemoteSecurityAdvisory::createFromFriendsOfPhp(\sprintf('symfony/framework-bundle/%s.yaml', $cve), [
             'title' => $title,
             'link' => $link,
             'cve' => $cve,
+            'ghsa' => $ghsa,
             'branches' => [
                 '5.3.x' => [
                     'time' => '2022-01-29 12:00:00',

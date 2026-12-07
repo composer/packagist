@@ -53,7 +53,7 @@ class GitHubSecurityAdvisoriesSource implements SecurityAdvisorySourceInterface
     {
         /** @var array<string, array<string, RemoteSecurityAdvisory>> $advisoryMap */
         $advisoryMap = [];
-        /** @var array<string, array<string, true>> $foundPackageCves */
+        /** @var array<string, array<string, string>> $foundPackageCves package => cve => remote id of the advisory kept for it */
         $foundPackageCves = [];
         /** @var array<string, array<string, true>> $withdrawnAdvisories */
         $withdrawnAdvisories = [];
@@ -101,14 +101,17 @@ class GitHubSecurityAdvisoriesSource implements SecurityAdvisorySourceInterface
             foreach ($data['securityVulnerabilities']['nodes'] as $node) {
                 $remoteId = null;
                 $cve = null;
+                $aliases = [];
 
                 foreach ($node['advisory']['identifiers'] as $identifier) {
                     if ('GHSA' === $identifier['type']) {
                         $remoteId = $identifier['value'];
+                        $aliases[] = $identifier['value'];
                         continue;
                     }
                     if ('CVE' === $identifier['type']) {
                         $cve = $identifier['value'];
+                        $aliases[] = $identifier['value'];
                     }
                 }
                 if (null === $remoteId) {
@@ -136,13 +139,16 @@ class GitHubSecurityAdvisoriesSource implements SecurityAdvisorySourceInterface
                     continue;
                 }
 
-                // GitHub can have multiple advisories per CVE and package
+                // GitHub can have multiple advisories per CVE and package, keep the first and record the
+                // others as aliases so FriendsOfPHP advisories referencing them still get linked
                 if ($cve !== null) {
                     if (isset($foundPackageCves[$packageName][$cve])) {
+                        $keptId = $foundPackageCves[$packageName][$cve];
+                        $advisoryMap[$packageName][$keptId] = $advisoryMap[$packageName][$keptId]->withAddedAlias($remoteId);
                         continue;
                     }
 
-                    $foundPackageCves[$packageName][$cve] = true;
+                    $foundPackageCves[$packageName][$cve] = $remoteId;
                 }
 
                 $references = [];
@@ -169,6 +175,7 @@ class GitHubSecurityAdvisoriesSource implements SecurityAdvisorySourceInterface
                     $references,
                     self::SOURCE_NAME,
                     Severity::fromGitHub($node['advisory']['severity']),
+                    $aliases,
                 );
             }
 

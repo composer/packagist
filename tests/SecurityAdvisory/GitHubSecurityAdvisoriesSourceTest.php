@@ -69,6 +69,7 @@ class GitHubSecurityAdvisoriesSourceTest extends TestCase
         $this->assertSame('2021-07-01T17:00:04+0000', $advisories[0]->date->format(\DateTimeInterface::ISO8601));
         $this->assertNull($advisories[0]->composerRepository);
         $this->assertSame(Severity::MEDIUM, $advisories[0]->severity);
+        $this->assertSame(['GHSA-h58v-c6rf-g9f7', 'CVE-2021-35210'], $advisories[0]->aliases);
 
         $this->assertSame('GHSA-f7wm-x4gw-6m23', $advisories[1]->id);
         $this->assertSame('Insert tag injection in forms', $advisories[1]->title);
@@ -168,6 +169,7 @@ class GitHubSecurityAdvisoriesSourceTest extends TestCase
         $this->assertCount(1, $advisories);
 
         $this->assertSame('GHSA-h58v-c6rf-abcd', $advisories[0]->id);
+        $this->assertSame(['GHSA-h58v-c6rf-abcd', 'CVE-2020-25768', 'GHSA-f7wm-x4gw-abcd'], $advisories[0]->aliases, 'The dropped advisory stays linkable');
         $this->assertSame('Insert tag injection', $advisories[0]->title);
         $this->assertSame('vendor/package', $advisories[0]->packageName);
         $this->assertSame('=4.10.0', $advisories[0]->affectedVersions);

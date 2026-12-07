@@ -21,6 +21,30 @@ class AdvisoryParser
         return $cve && Preg::isMatch('#^CVE-[0-9]{4}-[0-9]{4,}$#', $cve);
     }
 
+    public static function isValidGhsa(?string $ghsa): bool
+    {
+        return $ghsa && Preg::isMatch('#^GHSA(-[23456789cfghjmpqrvwx]{4}){3}$#D', $ghsa);
+    }
+
+    /**
+     * Identifiers are compared case-insensitively, as CVE and GHSA ids are case-insensitive.
+     *
+     * @param array<string|null> $identifiers
+     *
+     * @return list<string>
+     */
+    public static function normalizeIdentifiers(array $identifiers): array
+    {
+        $normalized = [];
+        foreach ($identifiers as $identifier) {
+            if ($identifier !== null && $identifier !== '') {
+                $normalized[strtoupper($identifier)] = true;
+            }
+        }
+
+        return array_keys($normalized);
+    }
+
     public static function titleWithoutCve(string $title): string
     {
         if (Preg::isMatchStrictGroups('#^(CVE-[0-9a-z*?-]+:)(.*)$#i', $title, $matches)) {
