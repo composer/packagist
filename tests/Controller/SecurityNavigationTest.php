@@ -115,13 +115,16 @@ class SecurityNavigationTest extends IntegrationTestCase
         }
     }
 
-    public function testAccountSidebarShowsWhereverTheMobileAccountMenuIsHidden(): void
+    public function testAccountNavigationIsAvailableAtEveryWidth(): void
     {
         foreach (['/profile/', '/profile/security', '/users/alice/packages/', '/users/alice/favorites/'] as $url) {
             $crawler = $this->client->request('GET', $url);
             self::assertResponseIsSuccessful();
-            self::assertCount(1, $crawler->filter('header .mobile-account-menu.d-md-none'), $url);
-            self::assertCount(1, $crawler->filter('.d-none.d-md-block > ul.nav-tabs.flex-column'), $url);
+            self::assertCount(1, $crawler->filter('header .mobile-account-menu.d-md-none a[href="/profile/security"]'), $url);
+            self::assertCount(1, $crawler->filter('header .nav-user.d-md-block .nav-user-menu a[href="/profile/security"]'), $url);
+            // The sidebar only gets its own column from lg, below that it would stack above the content
+            self::assertCount(1, $crawler->filter('.col-lg-3.d-none.d-lg-block > ul.nav-tabs.flex-column'), $url);
+            self::assertCount(0, $crawler->filter('.d-md-block > ul.nav-tabs.flex-column'), $url);
         }
     }
 
