@@ -23,7 +23,7 @@ class AdvisoryParser
 
     public static function isValidGhsa(?string $ghsa): bool
     {
-        return $ghsa && Preg::isMatch('#^GHSA(-[23456789cfghjmpqrvwx]{4}){3}$#D', $ghsa);
+        return $ghsa && Preg::isMatch('#^GHSA(-[23456789cfghjmpqrvwx]{4}){3}$#Di', $ghsa);
     }
 
     /**

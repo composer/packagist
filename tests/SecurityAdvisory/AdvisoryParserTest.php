@@ -34,6 +34,7 @@ class AdvisoryParserTest extends TestCase
     }
 
     #[TestWith([true, 'GHSA-h58v-c6rf-g9f7'])]
+    #[TestWith([true, 'GHSA-H58V-C6RF-G9F7'])]
     #[TestWith([false, 'GHSA-h58v-c6rf-g9f7-x'])]
     #[TestWith([false, "GHSA-h58v-c6rf-g9f7\n"])]
     #[TestWith([false, 'GHSA-aaaa-c6rf-g9f7'])]
