@@ -380,7 +380,19 @@ class SecurityAdvisoryResolverTest extends TestCase
         [$remaining, $merges] = $this->link([$first, $second, $bridge], new RemoteSecurityAdvisoryCollection([]), 'three');
 
         $this->assertSame([$first], $remaining);
-        $this->assertSame([[$first, $second], [$first, $bridge]], $merges);
+        $this->assertSame([[$first, $bridge], [$first, $second]], $merges);
+    }
+
+    public function testFindLinkedAdvisoriesDoesNotMergeThroughSkippedAdvisory(): void
+    {
+        $first = $this->withId(new SecurityAdvisory($this->createRemoteAdvisory('fop', aliases: ['GHSA-h58v-c6rf-g9f7']), 'fop'), 1);
+        $skipped = $this->withId(new SecurityAdvisory($this->createRemoteAdvisory('fop', cve: 'CVE-2024-1234', aliases: ['GHSA-h58v-c6rf-g9f7']), 'fop'), 2);
+        $github = $this->withId(new SecurityAdvisory($this->createRemoteAdvisory('github', cve: 'CVE-2024-1234', aliases: ['GHSA-f7wm-x4gw-6m23']), 'github'), 3);
+
+        [$remaining, $merges] = $this->link([$first, $skipped, $github], new RemoteSecurityAdvisoryCollection([]), 'github');
+
+        $this->assertSame([$first, $skipped, $github], $remaining);
+        $this->assertSame([], $merges);
     }
 
     /**

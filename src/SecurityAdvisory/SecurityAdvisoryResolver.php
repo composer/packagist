@@ -91,7 +91,8 @@ class SecurityAdvisoryResolver
      * Find existing advisories of the same package that share a global identifier (CVE, GHSA, ...),
      * directly or through another advisory. The oldest advisory of such a group survives and keeps
      * its id. An advisory with a source of the same name as one already in the survivor is left
-     * alone, as an advisory holds one source per name.
+     * alone, as an advisory holds one source per name, and so are advisories linked to the survivor
+     * only through it.
      *
      * The caller is expected to delete the returned losers (and flush) before calling
      * {@see SecurityAdvisory::absorbSources()} on the survivors, as their unique keys get reused.
@@ -129,15 +130,24 @@ class SecurityAdvisoryResolver
                 [$survivor] = $advisories;
                 $remaining[] = $survivor;
                 $sources = $this->getSourceNames($survivor);
-                foreach (\array_slice($advisories, 1) as $advisory) {
-                    if (array_intersect($sources, $this->getSourceNames($advisory)) !== []) {
-                        $remaining[] = $advisory;
-                        continue;
-                    }
+                $identifiers = $survivor->getIdentifiers();
+                $pending = \array_slice($advisories, 1);
+                // Only merge what links to the survivor through merged advisories, not through skipped ones
+                do {
+                    $merged = false;
+                    foreach ($pending as $index => $advisory) {
+                        if (array_intersect($identifiers, $advisory->getIdentifiers()) === [] || array_intersect($sources, $this->getSourceNames($advisory)) !== []) {
+                            continue;
+                        }
 
-                    $merges[] = [$survivor, $advisory];
-                    $sources = [...$sources, ...$this->getSourceNames($advisory)];
-                }
+                        $merges[] = [$survivor, $advisory];
+                        $sources = [...$sources, ...$this->getSourceNames($advisory)];
+                        $identifiers = [...$identifiers, ...$advisory->getIdentifiers()];
+                        unset($pending[$index]);
+                        $merged = true;
+                    }
+                } while ($merged);
+                array_push($remaining, ...$pending);
             }
         }
 
