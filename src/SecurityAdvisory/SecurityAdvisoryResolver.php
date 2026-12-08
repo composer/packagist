@@ -217,6 +217,8 @@ class SecurityAdvisoryResolver
         // Try to match remaining remote advisories with remaining local advisories in case the remote id changed
         // Allow three changes e.g. filename, CVE, date on a rename
         $requiredDifferenceScore = 3;
+        /** @var array<string, array<string, SecurityAdvisory>> $remoteIdTakenBy */
+        $remoteIdTakenBy = [];
         foreach ($unmatchedRemoteAdvisories as $packageName => $packageAdvisories) {
             foreach ($packageAdvisories as $remoteAdvisory) {
                 $matchedAdvisory = null;
@@ -235,6 +237,7 @@ class SecurityAdvisoryResolver
                 // neither a new advisory nor a fuzzy-matched one may take it
                 $cveOwner = null !== $remoteAdvisory->cve ? ($cveOwners[$packageName][$remoteAdvisory->cve] ?? null) : null;
                 if (null !== $cveOwner && $cveOwner !== $matchedAdvisory) {
+                    $remoteIdTakenBy[$packageName][$remoteAdvisory->id] = $cveOwner;
                     continue;
                 }
 
@@ -249,14 +252,18 @@ class SecurityAdvisoryResolver
                     // Update advisory and make sure the new source is added
                     $matchedAdvisory->addSource($remoteAdvisory->id, $sourceName, $remoteAdvisory->severity, $remoteAdvisory->aliases);
                     $this->updateTrackingCve($matchedAdvisory, $remoteAdvisory, $cveOwners);
+                    $remoteIdTakenBy[$packageName][$remoteAdvisory->id] = $matchedAdvisory;
                     unset($unmatchedExistingAdvisories[$packageName][$matchedAdvisory->getPackagistAdvisoryId()]);
                 }
             }
         }
 
-        foreach ($unmatchedExistingAdvisories as $packageUnmatchedAdvisories) {
+        foreach ($unmatchedExistingAdvisories as $packageName => $packageUnmatchedAdvisories) {
             foreach ($packageUnmatchedAdvisories as $unmatchedAdvisory) {
+                $sourceRemoteId = $unmatchedAdvisory->getSourceRemoteId($sourceName);
                 if ($unmatchedAdvisory->removeSource($sourceName) && !$unmatchedAdvisory->hasSources()) {
+                    // Its remote advisory lives on in the advisory that took it or holds its CVE
+                    $unmatchedAdvisory->mergedInto = $remoteIdTakenBy[$packageName][$sourceRemoteId] ?? null;
                     $removedAdvisories[] = $unmatchedAdvisory;
                 }
             }

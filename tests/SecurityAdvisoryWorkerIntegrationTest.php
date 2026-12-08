@@ -65,6 +65,7 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
         $holder = new SecurityAdvisory($this->remoteAdvisory('acme/package/CVE-2024-10001.yaml', 'acme/package', 'CVE-2024-10001', source: FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME), FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME);
         $duplicate = new SecurityAdvisory($this->remoteAdvisory('GHSA-dup-0000-0000', 'acme/package', 'CVE-2024-20002'), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
         $this->store($holder, $duplicate);
+        $duplicateAdvisoryId = $duplicate->getPackagistAdvisoryId();
 
         // GitHub corrects the CVE of GHSA-dup to the one the FriendsOfPHP advisory already holds.
         $this->runWorkerWithSource(new RemoteSecurityAdvisoryCollection([$this->remoteAdvisory('GHSA-dup-0000-0000', 'acme/package', 'CVE-2024-10001')]));
@@ -77,6 +78,7 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
         $this->assertSame('CVE-2024-10001', $advisories[0]->getCve());
         $this->assertSame('GHSA-dup-0000-0000', $advisories[0]->getSourceRemoteId(GitHubSecurityAdvisoriesSource::SOURCE_NAME));
         $this->assertSame('acme/package/CVE-2024-10001.yaml', $advisories[0]->getSourceRemoteId(FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME));
+        $this->assertMergeAudited($duplicateAdvisoryId, $holder->getPackagistAdvisoryId());
     }
 
     public function testPureOrphanWithdrawnAdvisoryIsRemoved(): void
@@ -118,13 +120,7 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
         $this->assertSame('CVE-2024-40004', $advisories[0]->getCve());
         $this->assertSame('GHSA-h58v-c6rf-g9f7', $advisories[0]->getSourceRemoteId(GitHubSecurityAdvisoriesSource::SOURCE_NAME));
         $this->assertSame(['CVE-2024-40004', 'GHSA-h58v-c6rf-g9f7'], $advisories[0]->findSecurityAdvisorySource(FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME)?->getAliases());
-
-        $audit = $this->getEM()->getConnection()->fetchAllAssociative('SELECT type, attributes FROM audit_log WHERE type IN (?, ?)', [AuditLogEventType::SecurityAdvisoryMerged->value, AuditLogEventType::SecurityAdvisoryWithdrawn->value]);
-        $this->assertCount(1, $audit);
-        $this->assertSame(AuditLogEventType::SecurityAdvisoryMerged->value, $audit[0]['type']);
-        $attributes = json_decode($audit[0]['attributes'], true, flags: \JSON_THROW_ON_ERROR);
-        $this->assertSame($fopAdvisoryId, $attributes['advisoryId']);
-        $this->assertSame($githubAdvisoryId, $attributes['mergedInto']);
+        $this->assertMergeAudited($fopAdvisoryId, $githubAdvisoryId);
     }
 
     public function testGitHubRunLinksNewAdvisoryToFriendsOfPhpGhsa(): void
@@ -212,6 +208,16 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
         $this->assertCount(1, $advisories);
         $this->assertNull($advisories[0]->getSourceRemoteId(GitHubSecurityAdvisoriesSource::SOURCE_NAME));
         $this->assertNotNull($advisories[0]->getSourceRemoteId(FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME));
+    }
+
+    private function assertMergeAudited(string $advisoryId, string $mergedInto): void
+    {
+        $audit = $this->getEM()->getConnection()->fetchAllAssociative('SELECT type, attributes FROM audit_log WHERE type IN (?, ?)', [AuditLogEventType::SecurityAdvisoryMerged->value, AuditLogEventType::SecurityAdvisoryWithdrawn->value]);
+        $this->assertCount(1, $audit);
+        $this->assertSame(AuditLogEventType::SecurityAdvisoryMerged->value, $audit[0]['type']);
+        $attributes = json_decode($audit[0]['attributes'], true, flags: \JSON_THROW_ON_ERROR);
+        $this->assertSame($advisoryId, $attributes['advisoryId']);
+        $this->assertSame($mergedInto, $attributes['mergedInto']);
     }
 
     private function runWorkerWithSource(RemoteSecurityAdvisoryCollection $collection, string $sourceName = GitHubSecurityAdvisoriesSource::SOURCE_NAME): void

@@ -60,6 +60,7 @@ class SecurityAdvisoryResolverTest extends TestCase
 
         $this->assertSame([], $new);
         $this->assertSame([$advisory], $removed);
+        $this->assertNull($advisory->mergedInto);
     }
 
     public function testResolveDontRemoveAdvisoryFromOtherSource(): void
@@ -120,6 +121,7 @@ class SecurityAdvisoryResolverTest extends TestCase
 
         $this->assertSame([], $new);
         $this->assertSame([$advisory], $removed);
+        $this->assertSame($holder, $advisory->mergedInto);
         $this->assertSame('CVE-2024-1111', $advisory->getCve());
         $this->assertSame('GHSA-1', $holder->getSourceRemoteId('test'));
         $this->assertSame('CVE-2024-2222', $holder->getCve());
@@ -152,6 +154,7 @@ class SecurityAdvisoryResolverTest extends TestCase
 
         $this->assertSame([], $new);
         $this->assertSame([$advisory], $removed);
+        $this->assertSame($holder, $advisory->mergedInto);
         $this->assertSame('GHSA-2', $holder->getSourceRemoteId('test'));
     }
 
@@ -197,6 +200,7 @@ class SecurityAdvisoryResolverTest extends TestCase
 
         $this->assertSame([], $new);
         $this->assertSame([$similar], $removed);
+        $this->assertNull($similar->mergedInto);
         $this->assertNull($similar->getCve());
         $this->assertSame('GHSA-1', $holder->getSourceRemoteId('test'));
     }
