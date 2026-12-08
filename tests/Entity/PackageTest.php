@@ -175,4 +175,18 @@ class PackageTest extends TestCase
 
         return $v;
     }
+
+    public function testInstallableVersionsLeaveOutSoftDeletedOnes(): void
+    {
+        $package = new Package();
+        $released = self::versionForSort('1.0.0', '1.0.0.0', new \DateTimeImmutable('-2 hours'));
+        $pulled = self::versionForSort('2.0.0', '2.0.0.0', new \DateTimeImmutable('-1 hour'));
+        $pulled->setSoftDeletedAt(new \DateTimeImmutable());
+        $package->addVersion($released);
+        $package->addVersion($pulled);
+
+        self::assertSame([$released], $package->getInstallableVersions());
+        self::assertTrue($released->isInstallable());
+        self::assertFalse($pulled->isInstallable());
+    }
 }

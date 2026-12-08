@@ -48,6 +48,11 @@ interface VersionSummary
 
     public function isSoftDeleted(): bool;
 
+    /**
+     * Whether Composer can install the version, i.e. whether it belongs in metadata and public listings.
+     */
+    public function isInstallable(): bool;
+
     public function getSoftDeletedAt(): ?\DateTimeImmutable;
 
     public function getDeletionReason(): ?VersionDeletionReason;

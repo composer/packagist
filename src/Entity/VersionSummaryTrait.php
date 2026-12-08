@@ -85,4 +85,14 @@ trait VersionSummaryTrait
     {
         return $this->getSoftDeletedAt() !== null;
     }
+
+    /**
+     * Soft-deleted versions stay in the DB so maintainers and the UI can still see them, but they were
+     * pulled by a maintainer or an admin, or are gone upstream. Keep in line with
+     * VersionRepository::onlyInstallable(), which applies the same rule in queries.
+     */
+    public function isInstallable(): bool
+    {
+        return !$this->isSoftDeleted();
+    }
 }

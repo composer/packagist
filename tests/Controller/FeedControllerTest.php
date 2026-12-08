@@ -12,6 +12,7 @@
 
 namespace App\Tests\Controller;
 
+use App\Audit\VersionDeletionReason;
 use App\Tests\IntegrationTestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpFoundation\Response;
@@ -45,5 +46,22 @@ class FeedControllerTest extends IntegrationTestCase
             ['feed_vendor', 'rss', 'symfony'],
             ['feed_vendor', 'atom', 'symfony'],
         ];
+    }
+
+    public function testReleasesFeedLeavesOutPulledVersions(): void
+    {
+        $package = self::createPackage('acme/feed', 'https://example.com/acme/feed');
+        $released = self::createVersion($package, '1.0.0', releasedAt: new \DateTimeImmutable('-2 hours'));
+        $pulled = self::createVersion($package, '2.0.0', releasedAt: new \DateTimeImmutable('-1 hour'));
+        $pulled->setSoftDeletedAt(new \DateTimeImmutable());
+        $pulled->setDeletionReason(VersionDeletionReason::DeletedByAdmin);
+        $this->store($package, $released, $pulled);
+
+        $this->client->request('GET', '/feeds/releases.rss');
+
+        self::assertResponseIsSuccessful();
+        $content = (string) $this->client->getResponse()->getContent();
+        self::assertStringContainsString('acme/feed (1.0.0)', $content);
+        self::assertStringNotContainsString('acme/feed (2.0.0)', $content);
     }
 }
