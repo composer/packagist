@@ -12,7 +12,7 @@
     {% if user.hasAdvancedAccountProtection %}
         {% if authenticators|length == 1 %}
             <div class="alert alert-warning">
-                Your account has only one verified hardware security key. Add a second key and keep it somewhere safe. If you lose your only key, you have to go through account recovery to get back in.
+                Your account has only one verified hardware security key. <a href="{{ path('user_webauthn_manage') }}">Add a second key</a> and keep it somewhere safe. If you lose your only key, you have to go through account recovery to get back in.
             </div>
         {% elseif authenticators is empty %}
             <div class="alert alert-danger">
@@ -62,15 +62,15 @@
                     <li>You can no longer remove your last hardware security key.</li>
                 </ul>
                 {% if can_enable %}
-                    {% if authenticators|length == 1 %}
-                        <p class="text-body-secondary">We recommend adding a second hardware security key first and keeping it somewhere safe.</p>
-                    {% endif %}
                     <form method="post" action="{{ path('advanced_account_protection_enable') }}">
                         <input type="hidden" name="_token" value="{{ csrf_token('advanced_account_protection_enable') }}">
                         <button type="submit" class="btn btn-primary">Turn on Advanced Account Protection</button>
                     </form>
+                {% elseif authenticators|length == 1 %}
+                    <p class="mb-2">It requires two verified hardware security keys, so you can keep one somewhere safe in case you lose the other. Add a second key to your account first.</p>
+                    <a class="btn btn-primary" href="{{ path('user_webauthn_manage') }}">Add a hardware security key</a>
                 {% elseif can_add_hardware_key %}
-                    <p class="mb-2">Add a verified hardware security key to your account first.</p>
+                    <p class="mb-2">It requires two verified hardware security keys, so you can keep one somewhere safe in case you lose the other. Add them to your account first.</p>
                     <a class="btn btn-primary" href="{{ path('user_webauthn_manage') }}">Add a hardware security key</a>
                 {% else %}
                     <p class="mb-0">Your hardware security keys can no longer confirm, so a new one cannot be added either. To add one, <a href="{{ path('support_contact') }}#lost-totp">request a support reset</a> first.</p>

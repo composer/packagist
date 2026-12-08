@@ -375,7 +375,9 @@ class AdvancedAccountProtectionControllerTest extends IntegrationTestCase
 
         // Enrolled keys that can no longer confirm still need a confirmation to add another, so only a reset helps
         $user = $this->createAccount(protected: true, username: 'rejected');
-        $this->rejectedKeys[] = $user->getWebAuthnCredentials()[0]->toCredentialRecord()->publicKeyCredentialId;
+        foreach ($user->getWebAuthnCredentials() as $key) {
+            $this->rejectedKeys[] = $key->toCredentialRecord()->publicKeyCredentialId;
+        }
         $this->client->loginUser($user);
         $this->client->request('GET', '/profile/security/advanced-account-protection');
         self::assertSelectorTextContains('.alert-danger', 'request a support reset');
@@ -385,14 +387,32 @@ class AdvancedAccountProtectionControllerTest extends IntegrationTestCase
         self::assertSelectorNotExists('.alert-warning a[href="/profile/security/keys"]');
     }
 
-    public function testEnableRequiresAQualifyingAuthenticator(): void
+    #[TestWith([0, 'Add them to your account first.'])]
+    #[TestWith([1, 'Add a second key to your account first.'])]
+    public function testEnableRequiresTwoHardwareKeys(int $hardwareKeys, string $advice): void
     {
-        $user = $this->createAccount(protected: false, hardwareKeys: 0);
+        $user = $this->createAccount(protected: false, hardwareKeys: $hardwareKeys);
         $this->client->loginUser($user);
 
         $this->client->request('GET', '/profile/security/advanced-account-protection');
         self::assertSelectorNotExists('form[action="/profile/security/advanced-account-protection/enable"]');
-        self::assertSelectorTextContains('.card-body', 'Add a verified hardware security key to your account first.');
+        self::assertSelectorTextContains('#advanced-account-protection-enable + p + ul + p', $advice);
+        self::assertSelectorExists('a.btn[href="/profile/security/keys"]');
+    }
+
+    public function testEnableIsRefusedWhenAKeyStopsQualifying(): void
+    {
+        $user = $this->createAccount(protected: false);
+        $this->client->loginUser($user);
+        $this->prove($user);
+        $token = $this->formToken('/profile/security/advanced-account-protection', 'form[action="/profile/security/advanced-account-protection/enable"]');
+        $this->rejectedKeys[] = $user->getWebAuthnCredentials()[0]->toCredentialRecord()->publicKeyCredentialId;
+
+        $this->client->request('POST', '/profile/security/advanced-account-protection/enable', ['_token' => $token]);
+        self::assertResponseRedirects('/profile/security/advanced-account-protection');
+        self::assertFalse($this->freshUser($user)->hasAdvancedAccountProtection());
+        $this->client->followRedirect();
+        self::assertSelectorTextContains('.alert-danger, .alert-error', 'requires at least two verified hardware security keys');
     }
 
     public function testOnlyOneHardwareKeyShowsAPermanentWarning(): void
@@ -429,19 +449,28 @@ class AdvancedAccountProtectionControllerTest extends IntegrationTestCase
         self::assertContains('Advanced Account Protection turned off for your Packagist.org account', $subjects);
     }
 
-    public function testLastQualifyingAuthenticatorCannotBeRemoved(): void
+    public function testKeysCanBeRemovedDownToTheLastOne(): void
     {
-        $user = $this->createAccount(protected: true, hardwareKeys: 1);
+        $user = $this->createAccount(protected: true);
+        [$first, $last] = $user->getWebAuthnCredentials();
         $this->client->loginUser($user);
         $this->prove($user);
-        $key = $user->getWebAuthnCredentials()[0];
+        $token = $this->formToken('/profile/security/keys', 'form[action$="/edit"]');
 
-        $this->client->request('POST', '/profile/security/keys/'.$key->id.'/edit', ['_token' => $this->formToken('/profile/security/keys', 'form[action$="/edit"]'), 'action' => 'remove']);
+        // Two keys are only required for turning it on
+        $this->client->request('POST', '/profile/security/keys/'.$first->id.'/edit', ['_token' => $token, 'action' => 'remove']);
         self::assertResponseRedirects();
         self::getEM()->clear();
-        $key = self::getEM()->find(WebAuthnCredential::class, $key->id);
-        self::assertNotNull($key);
-        self::assertNull($key->revokedAt);
+        self::assertNotNull(self::getEM()->find(WebAuthnCredential::class, $first->id)?->revokedAt);
+        $this->client->request('GET', '/profile/security/advanced-account-protection');
+        self::assertSelectorTextContains('.alert-warning', 'only one verified hardware security key');
+
+        // Removing a key asks for a new confirmation before the next change
+        $this->prove($user);
+        $this->client->request('POST', '/profile/security/keys/'.$last->id.'/edit', ['_token' => $token, 'action' => 'remove']);
+        self::assertResponseRedirects();
+        self::getEM()->clear();
+        self::assertNull(self::getEM()->find(WebAuthnCredential::class, $last->id)?->revokedAt);
         $session = $this->client->getSession();
         self::assertNotNull($session);
         self::assertSame(['You cannot remove this key while Advanced Account Protection is on, as no other hardware security key on your account can confirm right now.'], $session->getFlashBag()->peek('error'));
@@ -528,7 +557,7 @@ class AdvancedAccountProtectionControllerTest extends IntegrationTestCase
     /**
      * @param list<string> $roles Beta users by default, as Advanced Account Protection is behind ROLE_BETA_AAP
      */
-    private function createAccount(bool $protected, array $roles = ['ROLE_BETA_USER'], int $hardwareKeys = 1, string $username = 'protected'): User
+    private function createAccount(bool $protected, array $roles = ['ROLE_BETA_USER'], int $hardwareKeys = 2, string $username = 'protected'): User
     {
         $user = self::createUser($username, $username.'@example.org', apiToken: 'api-token', safeApiToken: 'safe-api-token', githubId: (string) random_int(1000, 999999), roles: $roles);
         $this->store($user);

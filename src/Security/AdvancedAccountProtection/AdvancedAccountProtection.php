@@ -43,6 +43,9 @@ use Twig\Attribute\AsTwigFunction;
 class AdvancedAccountProtection implements ResetInterface
 {
     public const string CONFIRMATION_REQUIRED = 'Advanced Account Protection requires a recent confirmation for this action.';
+    // With a single key, losing it means account recovery, which would make support the judge of identity.
+    // Only required for turning it on: a protected account may go down to one key, but is then warned.
+    public const int MINIMUM_HARDWARE_KEYS = 2;
 
     /**
      * Attestation results of the current request, as one page asks about the same keys several times.
@@ -116,7 +119,7 @@ class AdvancedAccountProtection implements ResetInterface
 
     public function canEnable(User $user): bool
     {
-        return !$user->hasAdvancedAccountProtection() && $this->getQualifyingAuthenticators($user) !== [];
+        return !$user->hasAdvancedAccountProtection() && \count($this->getQualifyingAuthenticators($user)) >= self::MINIMUM_HARDWARE_KEYS;
     }
 
     /**
@@ -142,11 +145,11 @@ class AdvancedAccountProtection implements ResetInterface
             if ($user->hasAdvancedAccountProtection()) {
                 throw new BadCredentialsException('Advanced Account Protection is already turned on.');
             }
-            if ($this->getQualifyingAuthenticators($user) === []) {
-                throw new BadCredentialsException('Your account has no authenticator that Advanced Account Protection accepts.');
+            if (\count($this->getQualifyingAuthenticators($user)) < self::MINIMUM_HARDWARE_KEYS) {
+                throw new BadCredentialsException('Advanced Account Protection requires at least two verified hardware security keys.');
             }
-            // Turning it on removes the other second factors, so a key must verify now, not just possibly
-            if (!array_any($user->getWebAuthnCredentials(), fn (WebAuthnCredential $key): bool => $this->canConfirm($key) === true)) {
+            // Turning it on removes the other second factors, so the keys must verify now, not just possibly
+            if (\count(array_filter($user->getWebAuthnCredentials(), fn (WebAuthnCredential $key): bool => $this->canConfirm($key) === true)) < self::MINIMUM_HARDWARE_KEYS) {
                 throw new BadCredentialsException('Hardware security key verification is temporarily unavailable. Try again later.');
             }
             if (!$this->hasRecentConfirmation($user)) {
