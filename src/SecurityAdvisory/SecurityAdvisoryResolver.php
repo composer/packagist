@@ -76,7 +76,13 @@ class SecurityAdvisoryResolver
         $existingSourceAdvisoryMap = [];
         /** @var array<string, SecurityAdvisory[]> $unmatchedExistingAdvisories */
         $unmatchedExistingAdvisories = [];
+        /** @var array<string, array<string, SecurityAdvisory>> $cveOwners */
+        $cveOwners = [];
         foreach ($existingAdvisories as $advisory) {
+            if (null !== $advisory->getCve()) {
+                $cveOwners[$advisory->getPackageName()][$advisory->getCve()] = $advisory;
+            }
+
             $sourceRemoteId = $advisory->getSourceRemoteId($sourceName);
             if ($sourceRemoteId) {
                 $existingSourceAdvisoryMap[$advisory->getPackageName()][$sourceRemoteId] = $advisory;
@@ -89,8 +95,12 @@ class SecurityAdvisoryResolver
         $unmatchedRemoteAdvisories = [];
         foreach ($remoteAdvisories->getPackageNames() as $packageName) {
             foreach ($remoteAdvisories->getAdvisoriesForPackageName($packageName) as $remoteAdvisory) {
-                if (isset($existingSourceAdvisoryMap[$packageName][$remoteAdvisory->id])) {
-                    $existingSourceAdvisoryMap[$packageName][$remoteAdvisory->id]->updateAdvisory($remoteAdvisory);
+                $matchedAdvisory = $existingSourceAdvisoryMap[$packageName][$remoteAdvisory->id] ?? null;
+                $cveOwner = null !== $remoteAdvisory->cve ? ($cveOwners[$packageName][$remoteAdvisory->cve] ?? null) : null;
+                // If the remote advisory's CVE changed to one another advisory already holds, leave it
+                // unmatched so it merges into that advisory below instead of violating package_name_cve_idx
+                if (null !== $matchedAdvisory && (null === $cveOwner || $cveOwner === $matchedAdvisory)) {
+                    $this->updateTrackingCve($matchedAdvisory, $remoteAdvisory, $cveOwners);
                     unset($existingSourceAdvisoryMap[$packageName][$remoteAdvisory->id]);
                 } else {
                     $unmatchedRemoteAdvisories[$packageName][] = $remoteAdvisory;
@@ -121,13 +131,24 @@ class SecurityAdvisoryResolver
                     }
                 }
 
+                // Another advisory already covers this CVE (e.g. two remote ids with the same CVE), so
+                // neither a new advisory nor a fuzzy-matched one may take it
+                $cveOwner = null !== $remoteAdvisory->cve ? ($cveOwners[$packageName][$remoteAdvisory->cve] ?? null) : null;
+                if (null !== $cveOwner && $cveOwner !== $matchedAdvisory) {
+                    continue;
+                }
+
                 // No similar existing advisories found. Store them as new advisories
                 if ($matchedAdvisory === null) {
-                    $newAdvisories[] = new SecurityAdvisory($remoteAdvisory, $sourceName);
+                    $newAdvisory = new SecurityAdvisory($remoteAdvisory, $sourceName);
+                    $newAdvisories[] = $newAdvisory;
+                    if (null !== $remoteAdvisory->cve) {
+                        $cveOwners[$packageName][$remoteAdvisory->cve] = $newAdvisory;
+                    }
                 } else {
                     // Update advisory and make sure the new source is added
                     $matchedAdvisory->addSource($remoteAdvisory->id, $sourceName, $remoteAdvisory->severity);
-                    $matchedAdvisory->updateAdvisory($remoteAdvisory);
+                    $this->updateTrackingCve($matchedAdvisory, $remoteAdvisory, $cveOwners);
                     unset($unmatchedExistingAdvisories[$packageName][$matchedAdvisory->getPackagistAdvisoryId()]);
                 }
             }
@@ -142,5 +163,26 @@ class SecurityAdvisoryResolver
         }
 
         return [$newAdvisories, $removedAdvisories];
+    }
+
+    /**
+     * @param array<string, array<string, SecurityAdvisory>> $cveOwners
+     */
+    private function updateTrackingCve(SecurityAdvisory $advisory, RemoteSecurityAdvisory $remoteAdvisory, array &$cveOwners): void
+    {
+        $previousCve = $advisory->getCve();
+        $advisory->updateAdvisory($remoteAdvisory);
+        $cve = $advisory->getCve();
+        if ($previousCve === $cve) {
+            return;
+        }
+
+        $packageName = $advisory->getPackageName();
+        if (null !== $previousCve && ($cveOwners[$packageName][$previousCve] ?? null) === $advisory) {
+            unset($cveOwners[$packageName][$previousCve]);
+        }
+        if (null !== $cve) {
+            $cveOwners[$packageName][$cve] = $advisory;
+        }
     }
 }

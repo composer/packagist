@@ -110,6 +110,97 @@ class SecurityAdvisoryResolverTest extends TestCase
         $this->assertSame($remoteAdvisory->id, $advisory->getSourceRemoteId('test'));
     }
 
+    public function testResolveCveChangedToOneHeldByAnotherAdvisoryMergesIntoIt(): void
+    {
+        $advisory = new SecurityAdvisory($this->createRemoteAdvisory('test', cve: 'CVE-2024-1111', id: 'GHSA-1'), 'test');
+        $holder = new SecurityAdvisory($this->createRemoteAdvisory('other', cve: 'CVE-2024-2222'), 'other');
+        $remoteAdvisory = $this->createRemoteAdvisory('test', cve: 'CVE-2024-2222', id: 'GHSA-1');
+
+        [$new, $removed] = $this->resolver->resolve([$advisory, $holder], new RemoteSecurityAdvisoryCollection([$remoteAdvisory]), 'test');
+
+        $this->assertSame([], $new);
+        $this->assertSame([$advisory], $removed);
+        $this->assertSame('CVE-2024-1111', $advisory->getCve());
+        $this->assertSame('GHSA-1', $holder->getSourceRemoteId('test'));
+        $this->assertSame('CVE-2024-2222', $holder->getCve());
+    }
+
+    public function testResolveCveChangedToUnusedOneUpdatesInPlace(): void
+    {
+        $advisory = new SecurityAdvisory($this->createRemoteAdvisory('test', cve: 'CVE-2024-1111', id: 'GHSA-1'), 'test');
+        $other = new SecurityAdvisory($this->createRemoteAdvisory('other', cve: 'CVE-2024-3333'), 'other');
+        $remoteAdvisory = $this->createRemoteAdvisory('test', cve: 'CVE-2024-2222', id: 'GHSA-1');
+
+        [$new, $removed] = $this->resolver->resolve([$advisory, $other], new RemoteSecurityAdvisoryCollection([$remoteAdvisory]), 'test');
+
+        $this->assertSame([], $new);
+        $this->assertSame([], $removed);
+        $this->assertSame('CVE-2024-2222', $advisory->getCve());
+        $this->assertNull($other->getSourceRemoteId('test'));
+    }
+
+    public function testResolveCveChangedWhenHolderAlreadyHasSourceDropsDuplicate(): void
+    {
+        $advisory = new SecurityAdvisory($this->createRemoteAdvisory('test', cve: 'CVE-2024-1111', id: 'GHSA-1'), 'test');
+        $holder = new SecurityAdvisory($this->createRemoteAdvisory('test', cve: 'CVE-2024-2222', id: 'GHSA-2'), 'test');
+        $remoteAdvisories = [
+            $this->createRemoteAdvisory('test', cve: 'CVE-2024-2222', id: 'GHSA-1'),
+            $this->createRemoteAdvisory('test', cve: 'CVE-2024-2222', id: 'GHSA-2'),
+        ];
+
+        [$new, $removed] = $this->resolver->resolve([$advisory, $holder], new RemoteSecurityAdvisoryCollection($remoteAdvisories), 'test');
+
+        $this->assertSame([], $new);
+        $this->assertSame([$advisory], $removed);
+        $this->assertSame('GHSA-2', $holder->getSourceRemoteId('test'));
+    }
+
+    public function testResolveRemoteAdvisoriesSharingCveCreateOneAdvisory(): void
+    {
+        $remoteAdvisories = [
+            $this->createRemoteAdvisory('test', cve: 'CVE-2024-2222', id: 'GHSA-1'),
+            $this->createRemoteAdvisory('test', cve: 'CVE-2024-2222', id: 'GHSA-2'),
+            $this->createRemoteAdvisory('test', cve: 'CVE-2024-3333', id: 'GHSA-3'),
+        ];
+
+        [$new, $removed] = $this->resolver->resolve([], new RemoteSecurityAdvisoryCollection($remoteAdvisories), 'test');
+
+        $this->assertSame([], $removed);
+        $this->assertSame(['CVE-2024-2222', 'CVE-2024-3333'], array_map(static fn (SecurityAdvisory $advisory) => $advisory->getCve(), $new));
+    }
+
+    public function testResolveCveMovedToUnusedOneBlocksNewAdvisoryWithSameCve(): void
+    {
+        $advisory = new SecurityAdvisory($this->createRemoteAdvisory('test', cve: 'CVE-2024-1111', id: 'GHSA-1'), 'test');
+        $remoteAdvisories = [
+            $this->createRemoteAdvisory('test', cve: 'CVE-2024-2222', id: 'GHSA-1'),
+            $this->createRemoteAdvisory('test', cve: 'CVE-2024-2222', id: 'GHSA-2'),
+        ];
+
+        [$new, $removed] = $this->resolver->resolve([$advisory], new RemoteSecurityAdvisoryCollection($remoteAdvisories), 'test');
+
+        $this->assertSame([], $new);
+        $this->assertSame([], $removed);
+        $this->assertSame('CVE-2024-2222', $advisory->getCve());
+    }
+
+    public function testResolveFuzzyMatchDoesNotTakeCveHeldByAnotherAdvisory(): void
+    {
+        $holder = new SecurityAdvisory($this->createRemoteAdvisory('test', cve: 'CVE-2024-2222', id: 'GHSA-1'), 'test');
+        $similar = new SecurityAdvisory($this->createRemoteAdvisory('test', id: 'GHSA-old'), 'test');
+        $remoteAdvisories = [
+            $this->createRemoteAdvisory('test', cve: 'CVE-2024-2222', id: 'GHSA-1'),
+            $this->createRemoteAdvisory('test', cve: 'CVE-2024-2222', id: 'GHSA-new'),
+        ];
+
+        [$new, $removed] = $this->resolver->resolve([$holder, $similar], new RemoteSecurityAdvisoryCollection($remoteAdvisories), 'test');
+
+        $this->assertSame([], $new);
+        $this->assertSame([$similar], $removed);
+        $this->assertNull($similar->getCve());
+        $this->assertSame('GHSA-1', $holder->getSourceRemoteId('test'));
+    }
+
     public function testResolveEmpty(): void
     {
         [$new, $removed] = $this->resolver->resolve([], new RemoteSecurityAdvisoryCollection([]), 'test');
@@ -175,10 +266,10 @@ class SecurityAdvisoryResolverTest extends TestCase
         $this->assertTrue($advisory->hasSources());
     }
 
-    private function createRemoteAdvisory(string $source, string $packageName = 'acme/package', ?string $cve = null): RemoteSecurityAdvisory
+    private function createRemoteAdvisory(string $source, string $packageName = 'acme/package', ?string $cve = null, ?string $id = null): RemoteSecurityAdvisory
     {
         return new RemoteSecurityAdvisory(
-            uniqid('id-'),
+            $id ?? uniqid('id-'),
             'Security Advisory',
             $packageName,
             '^1.0',
