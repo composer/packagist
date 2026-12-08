@@ -429,6 +429,31 @@ class AdvancedAccountProtectionControllerTest extends IntegrationTestCase
         self::assertSelectorNotExists('.alert-warning');
     }
 
+    public function testFewerThanTwoKeysShowASiteWideWarning(): void
+    {
+        $user = $this->createAccount(protected: true, hardwareKeys: 1);
+        $this->client->loginUser($user);
+        $this->client->request('GET', '/profile/security');
+        self::assertSelectorTextContains('.banner.alert-warning', 'Only one security key left.');
+        self::assertSelectorExists('.banner.alert-warning a[href="/profile/security/advanced-account-protection"]');
+
+        // These pages have their own, more detailed advice
+        foreach (['/profile/security/advanced-account-protection', '/profile/security/confirm'] as $page) {
+            $this->client->request('GET', $page);
+            self::assertSelectorNotExists('.banner');
+        }
+
+        $this->rejectedKeys[] = $user->getWebAuthnCredentials()[0]->toCredentialRecord()->publicKeyCredentialId;
+        $this->client->request('GET', '/profile/security');
+        self::assertSelectorTextContains('.banner.alert-warning', 'No usable security key left.');
+
+        foreach ([$this->createAccount(protected: true, username: 'twokeys'), $this->createAccount(protected: false, hardwareKeys: 1, username: 'unprotected')] as $user) {
+            $this->client->loginUser($user);
+            $this->client->request('GET', '/profile/security');
+            self::assertSelectorNotExists('.banner');
+        }
+    }
+
     public function testDisableRequiresARecentConfirmation(): void
     {
         $user = $this->createAccount(protected: true);

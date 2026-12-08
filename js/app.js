@@ -56,7 +56,7 @@ document.querySelectorAll('.section-link').forEach(function (el) {
 const bannerClose = document.querySelector('.banner .banner-close');
 const currentBannerId = bannerClose?.dataset.bannerId;
 bannerClose?.addEventListener('click', function () {
-    document.querySelectorAll('.banner').forEach((el) => el.classList.add('d-none'));
+    bannerClose.closest('.banner').classList.add('d-none');
     try {
         window.localStorage.setItem('banner-read', currentBannerId);
     } catch (e) {}
@@ -64,7 +64,7 @@ bannerClose?.addEventListener('click', function () {
 if (currentBannerId !== undefined) {
     try {
         if (window.localStorage.getItem('banner-read') !== currentBannerId) {
-            document.querySelectorAll('.banner').forEach((el) => el.classList.remove('d-none'));
+            bannerClose.closest('.banner').classList.remove('d-none');
         }
     } catch (e) {}
 }

@@ -359,6 +359,13 @@ strong {
         content: '';
     }
     z-index: 500;
+    &.alert-warning {
+        width: max-content;
+        max-width: calc(100% - 20px);
+        height: auto;
+        margin-left: 0;
+        transform: translateX(-50%);
+    }
     .banner-close {
         float: right;
         padding-top: 2px;

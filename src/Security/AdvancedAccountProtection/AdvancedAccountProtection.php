@@ -106,6 +106,7 @@ class AdvancedAccountProtection implements ResetInterface
      *
      * @return list<WebAuthnCredential>
      */
+    #[AsTwigFunction(name: 'advanced_account_protection_authenticators')]
     public function getQualifyingAuthenticators(User $user): array
     {
         return array_values(array_filter($user->getWebAuthnCredentials(), fn (WebAuthnCredential $key): bool => $this->canConfirm($key) !== false));

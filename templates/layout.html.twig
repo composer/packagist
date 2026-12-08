@@ -56,6 +56,19 @@
                 <i class="bi bi-x-lg banner-close" data-banner-id="composer1eol"></i>
             </section>
             {% endif %}
+            {# Turning it on requires two keys, but a protected account may go down to one #}
+            {% if app.user and app.user.hasAdvancedAccountProtection and app.request.attributes.get('_route') not in ['advanced_account_protection', 'advanced_account_protection_confirm'] %}
+                {% set authenticators = advanced_account_protection_authenticators(app.user) %}
+                {% if authenticators|length < 2 %}
+                <section class="banner alert-warning" role="alert">
+                    {% if authenticators is empty %}
+                        No usable security key left. <a href="{{ path('advanced_account_protection') }}">See what to do</a>
+                    {% else %}
+                        Only one security key left. <a href="{{ path('advanced_account_protection') }}">Add another</a>
+                    {% endif %}
+                </section>
+                {% endif %}
+            {% endif %}
             <nav class="container">
                 <div class="navbar navbar-expand-md" role="navigation">
                     {%- if heroMode and not heroCollapsed %}
