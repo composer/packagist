@@ -79,6 +79,9 @@ class SecurityAdvisory
     #[ORM\OneToMany(targetEntity: SecurityAdvisorySource::class, mappedBy: 'securityAdvisory', cascade: ['persist'], orphanRemoval: true)]
     private Collection $sources;
 
+    /** Not persisted: set before removal so the audit log records a merge rather than a withdrawal */
+    public ?SecurityAdvisory $mergedInto = null;
+
     public function __construct(RemoteSecurityAdvisory $advisory, string $source)
     {
         $this->sources = new ArrayCollection();

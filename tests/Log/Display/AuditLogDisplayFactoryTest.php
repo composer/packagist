@@ -29,6 +29,7 @@ use App\Log\Display\Event\PackageWithRepositoryDisplay;
 use App\Log\Display\Event\PackageFrozenDisplay;
 use App\Log\Display\Event\SecurityAdvisoryCreatedDisplay;
 use App\Log\Display\Event\SecurityAdvisoryEditedDisplay;
+use App\Log\Display\Event\SecurityAdvisoryMergedDisplay;
 use App\Log\Display\Event\SecurityAdvisoryWithdrawnDisplay;
 use App\Log\Display\Event\TotpDeactivatedDisplay;
 use App\Log\Display\Event\UserFreezeDisplay;
@@ -807,6 +808,30 @@ class AuditLogDisplayFactoryTest extends TestCase
         self::assertNull($display->cve);
         self::assertSame(AuditLogEventType::SecurityAdvisoryWithdrawn, $display->getType());
         self::assertSame('log/display/security_advisory_withdrawn.html.twig', $display->getTemplateName());
+    }
+
+    public function testBuildSecurityAdvisoryMerged(): void
+    {
+        $auditRecord = $this->createAuditRecord(
+            AuditLogEventType::SecurityAdvisoryMerged,
+            [
+                'advisoryId' => 'PKSA-abcd-1234-5678',
+                'name' => 'acme/package',
+                'source' => 'GitHub',
+                'remoteId' => 'GHSA-aaaa-bbbb-cccc',
+                'cve' => 'CVE-2024-12345',
+                'title' => 'Merged advisory',
+                'mergedInto' => 'PKSA-wxyz-9876-5432',
+                'actor' => 'automation',
+            ]
+        );
+
+        $display = $this->factory->buildSingle($auditRecord);
+
+        self::assertInstanceOf(SecurityAdvisoryMergedDisplay::class, $display);
+        self::assertSame('PKSA-wxyz-9876-5432', $display->mergedInto);
+        self::assertSame(AuditLogEventType::SecurityAdvisoryMerged, $display->getType());
+        self::assertSame('log/display/security_advisory_merged.html.twig', $display->getTemplateName());
     }
 
     public function testBuildUserFrozenHidesInternalReasonForNonAuditor(): void

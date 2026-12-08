@@ -15,6 +15,7 @@ namespace App\Tests;
 use App\Entity\Job;
 use App\Entity\SecurityAdvisory;
 use App\EventListener\SecurityAdvisoryUpdateListener;
+use App\Log\AuditLogEventType;
 use App\SecurityAdvisory\FriendsOfPhpSecurityAdvisoriesSource;
 use App\SecurityAdvisory\GitHubSecurityAdvisoriesSource;
 use App\SecurityAdvisory\RemoteSecurityAdvisory;
@@ -102,6 +103,7 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
         $fop = new SecurityAdvisory($this->friendsOfPhpAdvisory(null, null), FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME);
         $this->store($fop);
         $githubAdvisoryId = $github->getPackagistAdvisoryId();
+        $fopAdvisoryId = $fop->getPackagistAdvisoryId();
 
         $this->runWorkerWithSource(new RemoteSecurityAdvisoryCollection([$this->friendsOfPhpAdvisory('CVE-2024-40004', 'GHSA-h58v-c6rf-g9f7')]), FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME);
 
@@ -116,6 +118,13 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
         $this->assertSame('CVE-2024-40004', $advisories[0]->getCve());
         $this->assertSame('GHSA-h58v-c6rf-g9f7', $advisories[0]->getSourceRemoteId(GitHubSecurityAdvisoriesSource::SOURCE_NAME));
         $this->assertSame(['CVE-2024-40004', 'GHSA-h58v-c6rf-g9f7'], $advisories[0]->findSecurityAdvisorySource(FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME)?->getAliases());
+
+        $audit = $this->getEM()->getConnection()->fetchAllAssociative('SELECT type, attributes FROM audit_log WHERE type IN (?, ?)', [AuditLogEventType::SecurityAdvisoryMerged->value, AuditLogEventType::SecurityAdvisoryWithdrawn->value]);
+        $this->assertCount(1, $audit);
+        $this->assertSame(AuditLogEventType::SecurityAdvisoryMerged->value, $audit[0]['type']);
+        $attributes = json_decode($audit[0]['attributes'], true, flags: \JSON_THROW_ON_ERROR);
+        $this->assertSame($fopAdvisoryId, $attributes['advisoryId']);
+        $this->assertSame($githubAdvisoryId, $attributes['mergedInto']);
     }
 
     public function testGitHubRunLinksNewAdvisoryToFriendsOfPhpGhsa(): void

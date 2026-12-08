@@ -107,7 +107,7 @@ enum TransparencyLogEventType: string implements LogEventType
             AuditLogEventType::FilterListEntryEdited,
             // Advisories already have their own public feed and API.
             AuditLogEventType::SecurityAdvisoryCreated, AuditLogEventType::SecurityAdvisoryEdited,
-            AuditLogEventType::SecurityAdvisoryWithdrawn,
+            AuditLogEventType::SecurityAdvisoryWithdrawn, AuditLogEventType::SecurityAdvisoryMerged,
             // Organization internals are not package events, an org may not want its membership
             // public, and invitations carry the invited email.
             AuditLogEventType::OrganizationCreated, AuditLogEventType::OrganizationNameChanged,

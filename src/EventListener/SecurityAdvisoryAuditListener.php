@@ -78,7 +78,10 @@ class SecurityAdvisoryAuditListener
      */
     public function preRemove(SecurityAdvisory $advisory, LifecycleEventArgs $event): void
     {
-        $this->getEM()->persist(AuditRecord::securityAdvisoryWithdrawn($advisory, $this->getUser(), $this->getPackageId($advisory)));
+        $record = null !== $advisory->mergedInto
+            ? AuditRecord::securityAdvisoryMerged($advisory, $advisory->mergedInto, $this->getUser(), $this->getPackageId($advisory))
+            : AuditRecord::securityAdvisoryWithdrawn($advisory, $this->getUser(), $this->getPackageId($advisory));
+        $this->getEM()->persist($record);
     }
 
     private function getUser(): ?User

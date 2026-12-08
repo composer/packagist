@@ -854,6 +854,17 @@ class AuditRecord
         );
     }
 
+    public static function securityAdvisoryMerged(SecurityAdvisory $advisory, SecurityAdvisory $mergedInto, ?User $actor, ?int $packageId): self
+    {
+        return new self(
+            AuditLogEventType::SecurityAdvisoryMerged,
+            [...self::getSecurityAdvisoryData($advisory, $actor), 'mergedInto' => $mergedInto->getPackagistAdvisoryId()],
+            vendor: self::vendorFromPackageName($advisory->getPackageName()),
+            actorId: $actor?->getId(),
+            packageId: $packageId,
+        );
+    }
+
     /**
      * @return array{id: int, username: string}|string
      */

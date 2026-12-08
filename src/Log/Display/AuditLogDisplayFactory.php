@@ -324,6 +324,17 @@ class AuditLogDisplayFactory extends AbstractLogDisplayFactory
                 $this->buildActor($record->attributes['actor'] ?? null),
                 $record->ip,
             ),
+            AuditLogEventType::SecurityAdvisoryMerged => new Event\SecurityAdvisoryMergedDisplay(
+                $record->datetime,
+                $record->attributes['name'],
+                $record->attributes['advisoryId'],
+                $record->attributes['cve'] ?? null,
+                $record->attributes['title'],
+                $record->attributes['source'],
+                $record->attributes['mergedInto'],
+                $this->buildActor($record->attributes['actor'] ?? null),
+                $record->ip,
+            ),
             AuditLogEventType::OrganizationCreated => new Event\OrganizationCreatedDisplay(
                 $record->datetime,
                 OrganizationDisplay::fromRecord($record->attributes['organization']),

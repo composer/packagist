@@ -79,6 +79,27 @@ class SecurityAdvisoryAuditRecordTest extends KernelTestCase
         self::assertSame(1, $this->auditCount(AuditLogEventType::SecurityAdvisoryWithdrawn));
     }
 
+    public function testMergedAdvisoryRemovalRecordsMergeInsteadOfWithdrawal(): void
+    {
+        $em = static::getContainer()->get(ManagerRegistry::class)->getManager();
+
+        $survivor = new SecurityAdvisory($this->remoteAdvisory('GHSA-aaaa-bbbb-cccc'), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
+        $merged = new SecurityAdvisory($this->remoteAdvisory('GHSA-dddd-eeee-ffff', cve: 'CVE-2024-54321'), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
+        $em->persist($survivor);
+        $em->persist($merged);
+        $em->flush();
+
+        $merged->mergedInto = $survivor;
+        $em->remove($merged);
+        $em->flush();
+
+        self::assertSame(0, $this->auditCount(AuditLogEventType::SecurityAdvisoryWithdrawn));
+        self::assertSame(1, $this->auditCount(AuditLogEventType::SecurityAdvisoryMerged));
+        $attributes = $this->latestAttributes(AuditLogEventType::SecurityAdvisoryMerged);
+        self::assertSame($merged->getPackagistAdvisoryId(), $attributes['advisoryId']);
+        self::assertSame($survivor->getPackagistAdvisoryId(), $attributes['mergedInto']);
+    }
+
     private function auditCount(AuditLogEventType $type): int
     {
         $connection = static::getContainer()->get(Connection::class);
@@ -110,7 +131,7 @@ class SecurityAdvisoryAuditRecordTest extends KernelTestCase
         return $packageId === false || $packageId === null ? null : (int) $packageId;
     }
 
-    private function remoteAdvisory(string $remoteId, string $affectedVersions = '^1.0'): RemoteSecurityAdvisory
+    private function remoteAdvisory(string $remoteId, string $affectedVersions = '^1.0', string $cve = 'CVE-2024-12345'): RemoteSecurityAdvisory
     {
         return new RemoteSecurityAdvisory(
             $remoteId,
@@ -118,7 +139,7 @@ class SecurityAdvisoryAuditRecordTest extends KernelTestCase
             'acme/package',
             $affectedVersions,
             'https://example.org/'.$remoteId,
-            'CVE-2024-12345',
+            $cve,
             new \DateTimeImmutable('2024-01-01 00:00:00'),
             null,
             [],

@@ -84,6 +84,9 @@ class SecurityAdvisoryWorker
         // first for the same reason, as the survivor takes over its unique keys.
         $this->securityAdvisoryResolver->refreshImportedSources($existingAdvisories, $remoteAdvisories, $sourceName);
         [$existingAdvisories, $merges] = $this->securityAdvisoryResolver->findLinkedAdvisories($existingAdvisories);
+        foreach ($merges as [$survivor, $loser]) {
+            $loser->mergedInto = $survivor;
+        }
         $this->removeAdvisories(array_map(static fn (array $merge) => $merge[1], $merges));
         foreach ($merges as [$survivor, $loser]) {
             $survivor->absorbSources($loser);

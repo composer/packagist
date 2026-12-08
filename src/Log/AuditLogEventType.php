@@ -66,6 +66,7 @@ enum AuditLogEventType: string implements LogEventType
     case SecurityAdvisoryCreated = 'security_advisory_created';
     case SecurityAdvisoryEdited = 'security_advisory_edited';
     case SecurityAdvisoryWithdrawn = 'security_advisory_withdrawn';
+    case SecurityAdvisoryMerged = 'security_advisory_merged';
 
     // organization
     case OrganizationCreated = 'organization_created';
@@ -127,7 +128,7 @@ enum AuditLogEventType: string implements LogEventType
             self::FilterListEntryDisabled, self::FilterListEntryEnabled,
             self::FilterListEntryEdited => 'filterlist',
             self::SecurityAdvisoryCreated, self::SecurityAdvisoryEdited,
-            self::SecurityAdvisoryWithdrawn => 'advisory',
+            self::SecurityAdvisoryWithdrawn, self::SecurityAdvisoryMerged => 'advisory',
             self::OrganizationCreated, self::OrganizationNameChanged, self::OrganizationSlugChanged,
             self::OrganizationTeamCreated, self::OrganizationTeamRenamed, self::OrganizationTeamDeleted,
             self::OrganizationTeamMemberAdded, self::OrganizationTeamMemberRemoved,
