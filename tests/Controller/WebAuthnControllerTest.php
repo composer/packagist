@@ -391,6 +391,7 @@ class WebAuthnControllerTest extends IntegrationTestCase
         self::assertNotNull($secondRow);
         self::assertCount(1, $firstRow->filter('[data-credential-verification]'));
         self::assertCount(0, $secondRow->filter('[data-credential-verification]'));
+        self::assertCount(1, $firstRow->filter('time.js-date'), 'last used date is marked for client-side formatting');
     }
 
     public function testLastUseInAnotherSessionDoesNotShowTheIndicator(): void

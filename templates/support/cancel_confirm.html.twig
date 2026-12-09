@@ -1,4 +1,5 @@
 {% extends "layout.html.twig" %}
+{% import "macros.html.twig" as packagist %}
 
 {% block title %}Cancel a two-factor reset request - {{ parent() }}{% endblock %}
 
@@ -13,8 +14,8 @@
                 <div class="alert alert-danger">
                     <p>
                         A request to reset two-factor authentication on your account
-                        ({{ supportRequest.publicId }}) was filed on
-                        {{ supportRequest.createdAt|date('Y-m-d H:i') }} UTC.
+                        ({{ supportRequest.publicId }}) was filed
+                        {{ packagist.date(supportRequest.createdAt) }}.
                         <strong>It has already been actioned.</strong>
                     </p>
                     <p class="mb-0">
@@ -25,8 +26,8 @@
             {% else %}
                 <p>
                     Somebody used your password to ask us to reset the two-factor authentication on
-                    your account, on {{ supportRequest.createdAt|date('Y-m-d H:i') }} UTC
-                    (reference {{ supportRequest.publicId }}).
+                    your account (reference {{ supportRequest.publicId }}). The request was filed
+                    {{ packagist.date(supportRequest.createdAt) }}.
                 </p>
                 <p>
                     If that was you, close this page and wait for our reply. If it was not, cancel it

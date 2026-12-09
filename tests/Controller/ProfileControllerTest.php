@@ -129,6 +129,22 @@ class ProfileControllerTest extends IntegrationTestCase
         $this->assertSame(DateDisplay::RelativeUtc, $reloaded->dateDisplay);
     }
 
+    public function testMemberSinceIsMarkedForClientSideFormatting(): void
+    {
+        $user = self::createUser();
+        $this->store($user);
+        $expected = $user->getCreatedAt()->setTimezone(new \DateTimeZone('UTC'));
+
+        foreach (['/users/test/', '/users/test/packages/', '/users/test/favorites/'] as $url) {
+            $crawler = $this->client->request('GET', $url);
+            self::assertResponseIsSuccessful();
+            $date = $crawler->filter('time.js-date[data-date-short]');
+            self::assertCount(1, $date, $url);
+            self::assertSame($expected->format('Y-m-d\\TH:i:s\\Z'), $date->attr('datetime'));
+            self::assertSame($expected->format('M d, Y'), $date->text());
+        }
+    }
+
     public function testPublicProfileLinksToAuditLog(): void
     {
         $user = self::createUser();

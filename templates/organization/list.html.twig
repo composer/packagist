@@ -1,4 +1,5 @@
 {% extends "user/layout.html.twig" %}
+{% import "macros.html.twig" as packagist %}
 
 {% block title %}{{ 'menu.my_organizations'|trans }} - {{ parent() }}{% endblock %}
 
@@ -30,7 +31,7 @@
                             {% endif %}
                         </td>
                         <td><code>{{ organization.slug }}</code></td>
-                        <td>{{ organization.createdAt|date('Y-m-d') }}</td>
+                        <td>{{ packagist.date(organization.createdAt, 'Y-m-d', true) }}</td>
                         <td class="text-end">
                             {% if is_granted(enum('App\\Security\\Voter\\OrganizationActions').Edit.value, organization) %}
                                 <a href="{{ path('organization_settings', { organization: organization.slug }) }}" class="btn btn-secondary btn-sm">Settings</a>

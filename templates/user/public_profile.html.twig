@@ -16,7 +16,7 @@
         {% if is_granted('ROLE_DISABLE_USERS') and user.isFrozen() %}
             [FROZEN: {{ ('user_freeze_reasons.' ~ user.freezeReason.value)|trans }}]
         {% endif %}
-        {{ 'user.member_since'|trans }}: {{ user.createdAt|date('M d, Y') }}
+        {{ 'user.member_since'|trans }}: {{ macros.date(user.createdAt, 'M d, Y', true) }}
         &middot; <a rel="nofollow noindex" href="{{ path('view_transparency_log', {user_id: user.id}) }}">Transparency log</a>
         {%- if is_granted('ROLE_AUDITOR') %}
             &middot; <a rel="nofollow noindex" href="{{ path('admin_audit_log', {user: user.username}) }}">Audit log</a>

@@ -1,4 +1,5 @@
 {% extends "admin/layout.html.twig" %}
+{% import "macros.html.twig" as packagist %}
 
 {% block title %}{{ supportRequest.publicId }} - Support - {{ parent() }}{% endblock %}
 
@@ -13,7 +14,7 @@
                 </h2>
                 <p>
                     From <a href="{{ path('user_profile', {name: supportRequest.user.username}) }}">{{ supportRequest.user.username }}</a>
-                    on {{ supportRequest.createdAt|date('Y-m-d H:i') }} UTC.
+                    filed {{ packagist.date(supportRequest.createdAt) }}.
                     {% if supportRequest.type.value == 'lost_totp' %}
                         <a href="{{ path('user_totp_configure', {name: supportRequest.user.username}) }}">Inspect their authenticator app settings</a>
                         - look only; resetting from there skips the hold, the reply and closing this task.
@@ -282,7 +283,7 @@
                 <div class="border rounded p-3 mb-2 {{ message.internal ? 'bg-body-tertiary' : '' }}">
                     <p class="mb-1">
                         <strong>{{ message.author ? message.author.username : 'deleted user' }}</strong>
-                        <small class="text-muted">{{ message.createdAt|date('Y-m-d H:i') }}</small>
+                        <small class="text-muted">{{ packagist.date(message.createdAt) }}</small>
                         {% if message.internal %}
                             <span class="badge bg-secondary">Internal - not visible to the user</span>
                         {% else %}
@@ -342,13 +343,13 @@
                 {% endif %}
 
                 <ul class="list-unstyled">
-                    <li>Account created {{ supportRequest.user.createdAt|date('Y-m-d') }}</li>
-                    {% if supportRequest.user.lastLogin %}<li>Last login {{ supportRequest.user.lastLogin|date('Y-m-d') }}</li>{% endif %}
+                    <li>Account created {{ packagist.date(supportRequest.user.createdAt, 'Y-m-d', true) }}</li>
+                    {% if supportRequest.user.lastLogin %}<li>Last login {{ packagist.date(supportRequest.user.lastLogin) }}</li>{% endif %}
                     {% if risk.totpEnabledAt %}
-                        <li>Authenticator app enabled {{ risk.totpEnabledAt|date('Y-m-d') }}</li>
+                        <li>Authenticator app enabled {{ packagist.date(risk.totpEnabledAt, 'Y-m-d', true) }}</li>
                     {% endif %}
                     {% if risk.lastPasskeyAddedAt %}
-                        <li>Last passkey or security key added {{ risk.lastPasskeyAddedAt|date('Y-m-d') }}</li>
+                        <li>Last passkey or security key added {{ packagist.date(risk.lastPasskeyAddedAt, 'Y-m-d', true) }}</li>
                     {% endif %}
                     {% set ipKnown = risk.requestIpIsKnown(supportRequest.ip) %}
                     {% if ipKnown is not null %}
@@ -378,7 +379,7 @@
                     <h4>Earlier reset requests</h4>
                     <ul>
                         {% for previous in previousRequests %}
-                            <li>{{ previous.createdAt|date('Y-m-d') }} - {{ previous.status.label }}</li>
+                            <li>{{ packagist.date(previous.createdAt, 'Y-m-d', true) }} - {{ previous.status.label }}</li>
                         {% endfor %}
                     </ul>
                 {% endif %}

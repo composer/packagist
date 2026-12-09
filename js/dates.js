@@ -48,6 +48,12 @@ export function formatDates(root = document) {
         }
 
         const relative = relativeTime(date);
+        const relativeFirst = display === 'relative_utc' || display === 'relative';
+        if ('dateShort' in el.dataset) {
+            el.textContent = relativeFirst ? relative : utc;
+            el.title = relativeFirst ? utc : relative;
+            return;
+        }
         if (display === 'relative') {
             el.textContent = relative;
             el.title = utc;

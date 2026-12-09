@@ -9,7 +9,7 @@
     {{ user.username }}
     {%- if not isActualUser %}
         <small>
-            member since: {{ user.createdAt|date('M d, Y') }}
+            member since: {{ macros.date(user.createdAt, 'M d, Y', true) }}
             {%- if is_granted('ROLE_ADMIN') %}
                 <a href="mailto:{{ user.email }}">{{ user.email }}</a>
             {%- endif %}
