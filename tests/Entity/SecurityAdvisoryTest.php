@@ -234,6 +234,7 @@ class SecurityAdvisoryTest extends TestCase
             [],
             GitHubSecurityAdvisoriesSource::SOURCE_NAME,
             null,
+            ['GHSA-1234-1234-1234', 'CVE-2026-1234'],
         );
         $this->assertSame(0, $advisory->calculateDifferenceScore($globalAdvisory));
 
@@ -298,6 +299,7 @@ class SecurityAdvisoryTest extends TestCase
             [],
             GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME,
             null,
+            [$ghsaId],
         );
     }
 

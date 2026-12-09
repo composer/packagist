@@ -363,7 +363,7 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
         $this->store($main);
 
         $this->runRepositoryWorker($main, new RemoteSecurityAdvisoryCollection([
-            $this->remoteAdvisory('GHSA-0001', 'acme/forms', null, source: GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME),
+            $this->remoteAdvisory('GHSA-0001', 'acme/forms', null, ['GHSA-0001'], GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME),
         ]));
         $this->getEM()->getConnection()->executeStatement('UPDATE package SET repositoryAdvisoriesChangeKey = NULL');
         $this->runRepositoryWorker($main, null, Job::STATUS_ERRORED);
@@ -381,12 +381,12 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
         $repositorySource = GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME;
 
         $this->runRepositoryWorker($main, new RemoteSecurityAdvisoryCollection([
-            $this->remoteAdvisory('GHSA-0001', 'acme/forms', null, source: $repositorySource),
+            $this->remoteAdvisory('GHSA-0001', 'acme/forms', null, ['GHSA-0001'], $repositorySource),
         ]));
 
         // the global database lists it days later, by then with a CVE
         $this->runWorkerWithSource(new RemoteSecurityAdvisoryCollection([
-            $this->remoteAdvisory('GHSA-0001', 'acme/forms', 'CVE-2026-0001'),
+            $this->remoteAdvisory('GHSA-0001', 'acme/forms', 'CVE-2026-0001', ['GHSA-0001', 'CVE-2026-0001']),
         ]));
 
         $this->getEM()->clear();
@@ -399,7 +399,7 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
 
         // nor does the next fetch of the repository copy, which still has no CVE, drop it
         $this->runRepositoryWorker($main, new RemoteSecurityAdvisoryCollection([
-            $this->remoteAdvisory('GHSA-0001', 'acme/forms', null, source: $repositorySource),
+            $this->remoteAdvisory('GHSA-0001', 'acme/forms', null, ['GHSA-0001'], $repositorySource),
         ]));
         $this->getEM()->clear();
         $advisories = $repo->findByPackageName('acme/forms');
@@ -410,7 +410,7 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
         // the repository withdraws it: the global copy remains and takes over
         $this->runRepositoryWorker($main, new RemoteSecurityAdvisoryCollection([]), withdrawnIds: ['GHSA-0001']);
         $this->runWorkerWithSource(new RemoteSecurityAdvisoryCollection([
-            $this->remoteAdvisory('GHSA-0001', 'acme/forms', 'CVE-2026-0001'),
+            $this->remoteAdvisory('GHSA-0001', 'acme/forms', 'CVE-2026-0001', ['GHSA-0001', 'CVE-2026-0001']),
         ]));
 
         $this->getEM()->clear();
@@ -426,10 +426,10 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
         $this->store($main);
 
         $this->runWorkerWithSource(new RemoteSecurityAdvisoryCollection([
-            $this->remoteAdvisory('GHSA-0001', 'acme/forms', 'CVE-2026-0001'),
+            $this->remoteAdvisory('GHSA-0001', 'acme/forms', 'CVE-2026-0001', ['GHSA-0001', 'CVE-2026-0001']),
         ]));
         $this->runRepositoryWorker($main, new RemoteSecurityAdvisoryCollection([
-            $this->remoteAdvisory('GHSA-0001', 'acme/forms', null, source: GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME),
+            $this->remoteAdvisory('GHSA-0001', 'acme/forms', null, ['GHSA-0001'], GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME),
         ]));
 
         $this->getEM()->clear();

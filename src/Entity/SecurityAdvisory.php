@@ -224,15 +224,6 @@ class SecurityAdvisory
             return 0;
         }
 
-        // A GHSA id names one advisory, whether it comes from the repository or the global GitHub database
-        if ($advisory->packageName === $this->getPackageName() && str_starts_with($advisory->id, 'GHSA-')) {
-            foreach ($this->sources as $source) {
-                if ($source->getRemoteId() === $advisory->id) {
-                    return 0;
-                }
-            }
-        }
-
         $score = 0;
         if ($advisory->id !== $this->getRemoteId() && $this->getSource() === $advisory->source) {
             $score++;
