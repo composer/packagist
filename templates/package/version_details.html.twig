@@ -12,7 +12,7 @@
     </span>
 
     <span class="release-date" title="Release Date (can be forged)">
-        {{ version.releasedAt|default(version.publishedAt)|date("Y-m-d H:i") }} UTC
+        {{ packagist.date(version.releasedAt|default(version.publishedAt)) }}
     </span>
     {% if softDeleted %}
     <br/><small>{{ version|version_deletion_title }}</small>
@@ -72,7 +72,7 @@
         </p>
     {% endif %}
 
-    <p class="publish-time"><i class="bi bi-clock-fill"></i> Published on Packagist.org on {{ version.publishedAt|date("Y-m-d H:i") }} UTC</p>
+    <p class="publish-time"><i class="bi bi-clock-fill"></i> Published on Packagist: {{ packagist.date(version.publishedAt) }}</p>
 </div>
 
 {% if version.isPiePackage() %}

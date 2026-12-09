@@ -105,3 +105,10 @@
         {{ packageName }}
     {%- endif -%}
 {% endmacro %}
+
+{# js/dates.js reformats these to the visitor's date display preference, the UTC text is the no-JS fallback #}
+{% macro date(date, format = 'Y-m-d H:i') %}
+    {%- if date -%}
+        <time class="js-date" datetime="{{ date|date('Y-m-d\\TH:i:s\\Z', 'UTC') }}">{{ date|date(format, 'UTC') }} UTC</time>
+    {%- endif -%}
+{% endmacro %}

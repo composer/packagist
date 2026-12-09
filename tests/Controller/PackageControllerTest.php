@@ -22,6 +22,7 @@ use App\Entity\Package;
 use App\Entity\PackageFreezeReason;
 use App\Entity\PackageReadme;
 use App\Entity\PackageRepository;
+use App\Entity\SecurityAdvisory;
 use App\Entity\User;
 use App\Entity\Vendor;
 use App\Entity\Version;
@@ -31,6 +32,9 @@ use App\FilterList\RemoteFilterListEntry;
 use App\Log\AuditLogEventType;
 use App\Model\ProviderManager;
 use App\Package\PackageListCache;
+use App\SecurityAdvisory\GitHubSecurityAdvisoriesSource;
+use App\SecurityAdvisory\RemoteSecurityAdvisory;
+use App\SecurityAdvisory\Severity;
 use App\Service\Spam\FeatureExtractor;
 use App\Service\Spam\SpamClassifier;
 use App\Tests\IntegrationTestCase;
@@ -164,6 +168,63 @@ class PackageControllerTest extends IntegrationTestCase
         self::assertCount(1, $link);
         self::assertSame('#1.0.0', $link->attr('href'));
         self::assertCount(0, $crawler->filter('.versions .version div.version-number'));
+    }
+
+    public function testVersionDetailsMarkDatesForClientSideFormatting(): void
+    {
+        $package = self::createPackage('test/pkg', 'https://example.com/test/pkg');
+        $version = self::createVersion(
+            $package,
+            '1.0.0',
+            releasedAt: new \DateTimeImmutable('2024-01-02 03:04:05', new \DateTimeZone('UTC')),
+            createdAt: new \DateTimeImmutable('2024-01-03 10:20:30', new \DateTimeZone('UTC')),
+        );
+        $this->store($package, $version);
+
+        $this->client->request('GET', '/versions/'.$version->getId().'.json');
+        self::assertResponseIsSuccessful();
+        $payload = json_decode((string) $this->client->getResponse()->getContent(), true, flags: \JSON_THROW_ON_ERROR);
+        $crawler = new Crawler($payload['content']);
+
+        $released = $crawler->filter('.release-date time.js-date');
+        self::assertCount(1, $released);
+        self::assertSame('2024-01-02T03:04:05Z', $released->attr('datetime'));
+        self::assertSame('2024-01-02 03:04 UTC', $released->text());
+
+        $published = $crawler->filter('.publish-time');
+        self::assertSame('Published on Packagist: 2024-01-03 10:20 UTC', $published->text());
+        self::assertSame('2024-01-03T10:20:30Z', $published->filter('time.js-date')->attr('datetime'));
+    }
+
+    public function testPackageAdvisoriesShowWhenTheyWereReportedAndUpdated(): void
+    {
+        $package = self::createPackage('acme/package', 'https://example.com/acme/package');
+        $advisory = new SecurityAdvisory(new RemoteSecurityAdvisory(
+            'GHSA-1234-1234-1234',
+            'Advisory Title',
+            'acme/package',
+            '<1.0.1',
+            'https://example.org',
+            null,
+            new \DateTimeImmutable('2025-05-06 07:08:09', new \DateTimeZone('UTC')),
+            SecurityAdvisory::PACKAGIST_ORG,
+            [],
+            GitHubSecurityAdvisoriesSource::SOURCE_NAME,
+            Severity::MEDIUM,
+        ), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
+        $this->store($package, $advisory);
+
+        $crawler = $this->client->request('GET', '/packages/acme/package/advisories');
+        self::assertResponseIsSuccessful();
+
+        $reported = $crawler->filter('.advisory-reported-at time.js-date');
+        self::assertCount(1, $reported);
+        self::assertSame('2025-05-06T07:08:09Z', $reported->attr('datetime'));
+        self::assertSame('2025-05-06 07:08 UTC', $reported->text());
+
+        $updated = $crawler->filter('.advisory-updated-at time.js-date');
+        self::assertCount(1, $updated);
+        self::assertSame($advisory->getUpdatedAt()->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\\TH:i:s\\Z'), $updated->attr('datetime'));
     }
 
     public function testPackagePageOmitsManagementFormsForVisitorsWhoCannotUseThem(): void

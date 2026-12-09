@@ -13,6 +13,7 @@
 namespace App\Tests\Controller;
 
 use App\Entity\AuditRecord;
+use App\Entity\DateDisplay;
 use App\Entity\PackageFreezeReason;
 use App\Entity\User;
 use App\Log\AuditLogEventType;
@@ -78,6 +79,54 @@ class ProfileControllerTest extends IntegrationTestCase
         $this->assertSame($oldUsername, $usernameAuditRecord->attributes['username_from'] ?? null);
         $this->assertSame($user->getUsernameCanonical(), $usernameAuditRecord->attributes['username_to'] ?? null);
         $this->assertSame($user->getUsernameCanonical(), $usernameAuditRecord->attributes['actor']['username'] ?? null);
+    }
+
+    public function testDateDisplayPreference(): void
+    {
+        $user = self::createUser();
+        $this->store($user);
+
+        $crawler = $this->client->request('GET', '/');
+        self::assertNull($crawler->filter('html')->attr('data-date-display'), 'anonymous visitors get the client-side default');
+
+        $this->client->loginUser($user);
+        $crawler = $this->client->request('GET', '/profile/edit');
+        self::assertSame('relative_utc', $crawler->filter('html')->attr('data-date-display'));
+        self::assertSame('relative_utc', $crawler->filter('select[name="packagist_user_profile[dateDisplay]"] option[selected]')->attr('value'));
+
+        $this->client->submit($crawler->selectButton('Update')->form(), [
+            'packagist_user_profile[dateDisplay]' => 'utc',
+        ]);
+        $this->assertResponseStatusCodeSame(302);
+
+        $em = self::getEM();
+        $em->clear();
+        $reloaded = $em->getRepository(User::class)->find($user->getId());
+        $this->assertNotNull($reloaded);
+        $this->assertSame(DateDisplay::Utc, $reloaded->dateDisplay);
+
+        $this->client->loginUser($reloaded);
+        $crawler = $this->client->request('GET', '/profile/edit');
+        self::assertSame('utc', $crawler->filter('html')->attr('data-date-display'));
+    }
+
+    public function testInvalidDateDisplayIsRejected(): void
+    {
+        $user = self::createUser();
+        $this->store($user);
+        $this->client->loginUser($user);
+
+        $crawler = $this->client->request('GET', '/profile/edit');
+        $form = $crawler->selectButton('Update')->form();
+        $form['packagist_user_profile[dateDisplay]']->disableValidation()->setValue('bogus');
+        $this->client->submit($form);
+        self::assertResponseStatusCodeSame(422);
+
+        $em = self::getEM();
+        $em->clear();
+        $reloaded = $em->getRepository(User::class)->find($user->getId());
+        $this->assertNotNull($reloaded);
+        $this->assertSame(DateDisplay::RelativeUtc, $reloaded->dateDisplay);
     }
 
     public function testPublicProfileLinksToAuditLog(): void

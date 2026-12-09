@@ -4,7 +4,7 @@
 {# the hero collapses as soon as a search is active, which moves the page h1 back into the navbar #}
 {% set heroCollapsed = heroMode and searchQuery is not empty %}
 <!DOCTYPE html>
-<html>
+<html{% if app.user %} data-date-display="{{ app.user.dateDisplay.value }}"{% endif %}>
     <head>
         <meta charset="UTF-8" />
 
