@@ -36,6 +36,5 @@ attributesForFaceting:
     - "type"
     - "searchable(tags)"
     - "meta.license"
-    - "searchable(package_organisation)"
-    - "language"
+    - "filterOnly(package_organisation)"
     - "filterOnly(abandoned)"

@@ -4,7 +4,7 @@ import { h, Fragment } from 'preact';
 import instantsearch from 'instantsearch.js';
 import { liteClient as algoliasearch } from 'algoliasearch/lite';
 import historyRouter from 'instantsearch.js/es/lib/routers/history';
-import { connectSearchBox, connectCurrentRefinements } from 'instantsearch.js/es/connectors';
+import { connectSearchBox, connectCurrentRefinements, connectRefinementList } from 'instantsearch.js/es/connectors';
 import { hits, pagination, clearRefinements, menu, numericMenu, refinementList, toggleRefinement, configure, panel } from 'instantsearch.js/es/widgets';
 
 // this file is imported by app.js ahead of every other module, so an unguarded lookup here would
@@ -83,7 +83,7 @@ function toggleHero(hasSearch) {
 // Show search container on initial load if URL has search params
 var urlParams = new URLSearchParams(window.location.search);
 var hasQuery = (urlParams.get('query') || '').trim() !== '' || (urlParams.get('q') || '').trim() !== '';
-var hasFilters = urlParams.get('type') || urlParams.get('tags') || urlParams.get('license') || urlParams.get('released') || urlParams.get('vendor') || urlParams.get('language') || urlParams.get('hide_abandoned');
+var hasFilters = urlParams.get('type') || urlParams.get('tags') || urlParams.get('license') || urlParams.get('released') || urlParams.get('vendor') || urlParams.get('hide_abandoned');
 if (!isSearchPage && !hasQuery && hasFilters) {
     // Redirect to canonical /search/ URL with the filter params
     location.replace('/search/' + location.search);
@@ -104,7 +104,6 @@ var opts = {
             || (refined.tags && refined.tags.length > 0)
             || (refined['meta.license'] && refined['meta.license'].length > 0)
             || (refined.package_organisation && refined.package_organisation.length > 0)
-            || (refined.language && refined.language.length > 0)
             || (indexState.toggle && indexState.toggle.abandoned)
             || (indexState.numericMenu && Object.keys(indexState.numericMenu).length > 0);
         var hasSearch = hasQuery || (isSearchPage && hasFilters);
@@ -157,7 +156,6 @@ var opts = {
                     license: refined['meta.license'] && refined['meta.license'].join('~'),
                     released: indexUiState.numericMenu && indexUiState.numericMenu['meta.released_ts'],
                     vendor: refined.package_organisation && refined.package_organisation.join('~'),
-                    language: refined.language && refined.language.join('~'),
                     hide_abandoned: indexUiState.toggle && indexUiState.toggle.abandoned ? '1' : undefined,
                     page: indexUiState.page,
                 };
@@ -173,7 +171,6 @@ var opts = {
                     || (routeState.license && routeState.license !== '')
                     || (routeState.released && routeState.released !== '')
                     || (routeState.vendor && routeState.vendor !== '')
-                    || (routeState.language && routeState.language !== '')
                     || routeState.hide_abandoned === '1';
                 if (!hasQuery && !(isSearchPage && hasFilters)) {
                     return { [indexName]: {} };
@@ -189,7 +186,6 @@ var opts = {
                             tags: routeState.tags && routeState.tags.replace(/[\s-]+/g, ' ').split('~'),
                             'meta.license': routeState.license && routeState.license.split('~'),
                             package_organisation: routeState.vendor && routeState.vendor.split('~'),
-                            language: routeState.language && routeState.language.split('~'),
                         },
                         toggle: routeState.hide_abandoned === '1' ? { abandoned: true } : undefined,
                         numericMenu: routeState.released ? { 'meta.released_ts': routeState.released } : undefined,
@@ -305,14 +301,8 @@ var panelLicense = panel({
     templates: { header: function () { return 'License'; } },
     hidden: function (_ref) { return _ref.items.length === 0; },
 })(refinementList);
-var panelVendor = panel({
-    templates: { header: function () { return 'Vendor'; } },
-    hidden: function (_ref) { return _ref.items.length === 0; },
-})(refinementList);
-var panelLanguage = panel({
-    templates: { header: function () { return 'Language'; } },
-    hidden: function (_ref) { return _ref.items.length === 0; },
-})(refinementList);
+// no sidebar panel, the vendor filter is only reachable via ?vendor= links such as the vendor page's search form
+var virtualVendorFilter = connectRefinementList(function () {});
 var panelReleased = panel({ templates: { header: function () { return 'Released'; } } })(numericMenu);
 
 var releasedNow = Date.now();
@@ -441,30 +431,7 @@ search.addWidgets([
         },
     }),
 
-    panelVendor({
-        container: '.search-facets-vendor',
-        attribute: 'package_organisation',
-        limit: 10,
-        showMore: true,
-        searchable: true,
-        cssClasses: {
-            checkbox: 'form-check-input',
-            searchableForm: 'input-group input-group-sm',
-            searchableInput: 'form-control',
-            searchableSubmit: 'search-facets-searchbox-btn',
-            searchableReset: 'search-facets-searchbox-btn',
-        },
-    }),
-
-    panelLanguage({
-        container: '.search-facets-language',
-        attribute: 'language',
-        limit: 10,
-        showMore: true,
-        cssClasses: {
-            checkbox: 'form-check-input',
-        },
-    }),
+    virtualVendorFilter({ attribute: 'package_organisation' }),
 
     panelLicense({
         container: '.search-facets-license',
