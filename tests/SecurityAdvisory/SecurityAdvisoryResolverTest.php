@@ -60,6 +60,7 @@ class SecurityAdvisoryResolverTest extends TestCase
 
         $this->assertSame([], $new);
         $this->assertSame([$advisory], $removed);
+        $this->assertNull($advisory->mergedInto);
     }
 
     public function testResolveDontRemoveAdvisoryFromOtherSource(): void
@@ -120,6 +121,7 @@ class SecurityAdvisoryResolverTest extends TestCase
 
         $this->assertSame([], $new);
         $this->assertSame([$advisory], $removed);
+        $this->assertSame($holder, $advisory->mergedInto);
         $this->assertSame('CVE-2024-1111', $advisory->getCve());
         $this->assertSame('GHSA-1', $holder->getSourceRemoteId('test'));
         $this->assertSame('CVE-2024-2222', $holder->getCve());
@@ -152,6 +154,7 @@ class SecurityAdvisoryResolverTest extends TestCase
 
         $this->assertSame([], $new);
         $this->assertSame([$advisory], $removed);
+        $this->assertSame($holder, $advisory->mergedInto);
         $this->assertSame('GHSA-2', $holder->getSourceRemoteId('test'));
     }
 
@@ -197,6 +200,7 @@ class SecurityAdvisoryResolverTest extends TestCase
 
         $this->assertSame([], $new);
         $this->assertSame([$similar], $removed);
+        $this->assertNull($similar->mergedInto);
         $this->assertNull($similar->getCve());
         $this->assertSame('GHSA-1', $holder->getSourceRemoteId('test'));
     }
@@ -266,7 +270,158 @@ class SecurityAdvisoryResolverTest extends TestCase
         $this->assertTrue($advisory->hasSources());
     }
 
-    private function createRemoteAdvisory(string $source, string $packageName = 'acme/package', ?string $cve = null, ?string $id = null): RemoteSecurityAdvisory
+    public function testResolveLinksSharedGhsaDespiteDifferentData(): void
+    {
+        $advisory = new SecurityAdvisory($this->createRemoteAdvisory('github', aliases: ['GHSA-h58v-c6rf-g9f7'], id: 'GHSA-h58v-c6rf-g9f7'), 'github');
+        $remoteAdvisory = new RemoteSecurityAdvisory('acme/package/2024-01-01.yaml', 'Totally different title', 'acme/package', '<2.0', 'https://example.com', 'CVE-2024-12345', new \DateTimeImmutable('2020-01-01'), null, [], 'fop', null, ['CVE-2024-12345', 'GHSA-h58v-c6rf-g9f7']);
+        [$new, $removed] = $this->resolver->resolve([$advisory], new RemoteSecurityAdvisoryCollection([$remoteAdvisory]), 'fop');
+
+        $this->assertSame([], $new);
+        $this->assertSame([], $removed);
+        $this->assertSame('acme/package/2024-01-01.yaml', $advisory->getSourceRemoteId('fop'));
+        $this->assertSame(['CVE-2024-12345', 'GHSA-h58v-c6rf-g9f7'], $advisory->findSecurityAdvisorySource('fop')?->getAliases());
+    }
+
+    public function testResolveDoesNotLinkSharedGhsaOfOtherPackage(): void
+    {
+        $advisory = new SecurityAdvisory($this->createRemoteAdvisory('github', 'acme/other', aliases: ['GHSA-h58v-c6rf-g9f7']), 'github');
+        $remoteAdvisory = $this->createRemoteAdvisory('fop', aliases: ['GHSA-h58v-c6rf-g9f7']);
+
+        [$new, $removed] = $this->resolver->resolve([$advisory], new RemoteSecurityAdvisoryCollection([$remoteAdvisory]), 'fop');
+
+        $this->assertCount(1, $new);
+        $this->assertNull($advisory->getSourceRemoteId('fop'));
+    }
+
+    public function testFindLinkedAdvisoriesMergesNewerIntoOlder(): void
+    {
+        $github = $this->withId(new SecurityAdvisory($this->createRemoteAdvisory('github', aliases: ['GHSA-h58v-c6rf-g9f7']), 'github'), 1);
+        $fopRemote = $this->createRemoteAdvisory('fop');
+        $fop = $this->withId(new SecurityAdvisory($fopRemote, 'fop'), 2);
+
+        // The FriendsOfPHP file now reports the GHSA id it did not have when it was stored
+        $collection = new RemoteSecurityAdvisoryCollection([$this->createRemoteAdvisory('fop', aliases: ['GHSA-h58v-c6rf-g9f7'], id: $fopRemote->id)]);
+        [$remaining, $merges] = $this->link([$fop, $github], $collection, 'fop');
+
+        $this->assertSame([$github], $remaining);
+        $this->assertSame([[$github, $fop]], $merges);
+    }
+
+    public function testFindLinkedAdvisoriesKeepsOlderFriendsOfPhpAdvisory(): void
+    {
+        $fop = $this->withId(new SecurityAdvisory($this->createRemoteAdvisory('fop', aliases: ['GHSA-h58v-c6rf-g9f7']), 'fop'), 1);
+        $github = $this->withId(new SecurityAdvisory($this->createRemoteAdvisory('github', aliases: ['GHSA-h58v-c6rf-g9f7']), 'github'), 2);
+
+        [$remaining, $merges] = $this->link([$github, $fop], new RemoteSecurityAdvisoryCollection([]), 'github');
+
+        $this->assertSame([$fop], $remaining);
+        $this->assertSame([[$fop, $github]], $merges);
+    }
+
+    public function testFindLinkedAdvisoriesUsesStoredCve(): void
+    {
+        $github = $this->withId(new SecurityAdvisory($this->createRemoteAdvisory('github', cve: 'CVE-2024-12345'), 'github'), 1);
+        $fop = $this->withId(new SecurityAdvisory($this->createRemoteAdvisory('fop', cve: 'CVE-2024-12345'), 'fop'), 2);
+
+        [, $merges] = $this->link([$github, $fop], new RemoteSecurityAdvisoryCollection([]), 'github');
+
+        $this->assertSame([[$github, $fop]], $merges);
+    }
+
+    public function testFindLinkedAdvisoriesIgnoresIdentifierDroppedByCurrentImport(): void
+    {
+        $github = $this->withId(new SecurityAdvisory($this->createRemoteAdvisory('github', aliases: ['GHSA-h58v-c6rf-g9f7']), 'github'), 1);
+        $fopRemote = $this->createRemoteAdvisory('fop', aliases: ['GHSA-h58v-c6rf-g9f7']);
+        $fop = $this->withId(new SecurityAdvisory($fopRemote, 'fop'), 2);
+
+        // A wrong GHSA id was removed from the FriendsOfPHP file again
+        $collection = new RemoteSecurityAdvisoryCollection([$this->createRemoteAdvisory('fop', id: $fopRemote->id)]);
+        [$remaining, $merges] = $this->link([$github, $fop], $collection, 'fop');
+
+        $this->assertSame([$github, $fop], $remaining);
+        $this->assertSame([], $merges);
+    }
+
+    public function testFindLinkedAdvisoriesDoesNotMergeAcrossPackages(): void
+    {
+        $github = $this->withId(new SecurityAdvisory($this->createRemoteAdvisory('github', 'acme/other', aliases: ['GHSA-h58v-c6rf-g9f7']), 'github'), 1);
+        $fop = $this->withId(new SecurityAdvisory($this->createRemoteAdvisory('fop', aliases: ['GHSA-h58v-c6rf-g9f7']), 'fop'), 2);
+
+        [$remaining, $merges] = $this->link([$github, $fop], new RemoteSecurityAdvisoryCollection([]), 'fop');
+
+        $this->assertCount(2, $remaining);
+        $this->assertSame([], $merges);
+    }
+
+    public function testFindLinkedAdvisoriesDoesNotMergeAdvisoriesOfTheSameSource(): void
+    {
+        $first = $this->withId(new SecurityAdvisory($this->createRemoteAdvisory('fop', aliases: ['GHSA-h58v-c6rf-g9f7']), 'fop'), 1);
+        $second = $this->withId(new SecurityAdvisory($this->createRemoteAdvisory('fop', aliases: ['GHSA-h58v-c6rf-g9f7']), 'fop'), 2);
+
+        [$remaining, $merges] = $this->link([$first, $second], new RemoteSecurityAdvisoryCollection([]), 'fop');
+
+        $this->assertSame([$first, $second], $remaining);
+        $this->assertSame([], $merges);
+    }
+
+    public function testFindLinkedAdvisoriesWithoutSharedIdentifier(): void
+    {
+        $github = $this->withId(new SecurityAdvisory($this->createRemoteAdvisory('github', aliases: ['GHSA-h58v-c6rf-g9f7']), 'github'), 1);
+        $fop = $this->withId(new SecurityAdvisory($this->createRemoteAdvisory('fop', aliases: ['GHSA-f7wm-x4gw-6m23']), 'fop'), 2);
+
+        [$remaining, $merges] = $this->link([$github, $fop], new RemoteSecurityAdvisoryCollection([]), 'fop');
+
+        $this->assertSame([$github, $fop], $remaining);
+        $this->assertSame([], $merges);
+    }
+
+    public function testFindLinkedAdvisoriesMergesChainThroughThirdSource(): void
+    {
+        $first = $this->withId(new SecurityAdvisory($this->createRemoteAdvisory('one', aliases: ['GHSA-h58v-c6rf-g9f7']), 'one'), 1);
+        $second = $this->withId(new SecurityAdvisory($this->createRemoteAdvisory('two', aliases: ['GHSA-f7wm-x4gw-6m23']), 'two'), 2);
+        $bridge = $this->withId(new SecurityAdvisory($this->createRemoteAdvisory('three', aliases: ['GHSA-h58v-c6rf-g9f7', 'GHSA-f7wm-x4gw-6m23']), 'three'), 3);
+
+        [$remaining, $merges] = $this->link([$first, $second, $bridge], new RemoteSecurityAdvisoryCollection([]), 'three');
+
+        $this->assertSame([$first], $remaining);
+        $this->assertSame([[$first, $bridge], [$first, $second]], $merges);
+    }
+
+    public function testFindLinkedAdvisoriesDoesNotMergeThroughSkippedAdvisory(): void
+    {
+        $first = $this->withId(new SecurityAdvisory($this->createRemoteAdvisory('fop', aliases: ['GHSA-h58v-c6rf-g9f7']), 'fop'), 1);
+        $skipped = $this->withId(new SecurityAdvisory($this->createRemoteAdvisory('fop', cve: 'CVE-2024-1234', aliases: ['GHSA-h58v-c6rf-g9f7']), 'fop'), 2);
+        $github = $this->withId(new SecurityAdvisory($this->createRemoteAdvisory('github', cve: 'CVE-2024-1234', aliases: ['GHSA-f7wm-x4gw-6m23']), 'github'), 3);
+
+        [$remaining, $merges] = $this->link([$first, $skipped, $github], new RemoteSecurityAdvisoryCollection([]), 'github');
+
+        $this->assertSame([$first, $skipped, $github], $remaining);
+        $this->assertSame([], $merges);
+    }
+
+    /**
+     * @param SecurityAdvisory[] $advisories
+     *
+     * @return array{SecurityAdvisory[], list<array{SecurityAdvisory, SecurityAdvisory}>}
+     */
+    private function link(array $advisories, RemoteSecurityAdvisoryCollection $collection, string $sourceName): array
+    {
+        $this->resolver->refreshImportedSources($advisories, $collection, $sourceName);
+
+        return $this->resolver->findLinkedAdvisories($advisories);
+    }
+
+    private function withId(SecurityAdvisory $advisory, int $id): SecurityAdvisory
+    {
+        new \ReflectionProperty(SecurityAdvisory::class, 'id')->setValue($advisory, $id);
+
+        return $advisory;
+    }
+
+    /**
+     * @param list<string> $aliases
+     */
+    private function createRemoteAdvisory(string $source, string $packageName = 'acme/package', ?string $cve = null, array $aliases = [], ?string $id = null): RemoteSecurityAdvisory
     {
         return new RemoteSecurityAdvisory(
             $id ?? uniqid('id-'),
@@ -280,6 +435,7 @@ class SecurityAdvisoryResolverTest extends TestCase
             [],
             $source,
             null,
+            $aliases,
         );
     }
 }

@@ -42,6 +42,45 @@ class RemoteSecurityAdvisoryTest extends TestCase
         $this->assertSame('2017-05-15 00:00:00', $advisory->date->format('Y-m-d H:i:s'));
         $this->assertSame(SecurityAdvisory::PACKAGIST_ORG, $advisory->composerRepository);
         $this->assertNull($advisory->severity);
+        $this->assertSame([], $advisory->aliases);
+    }
+
+    public function testCreateFromFriendsOfPhpWithGhsa(): void
+    {
+        $advisory = RemoteSecurityAdvisory::createFromFriendsOfPhp('acme/package/CVE-2024-12345.yaml', [
+            'title' => 'Remote Code Execution',
+            'link' => 'https://github.com/advisories/GHSA-h58v-c6rf-g9f7',
+            'cve' => 'CVE-2024-12345',
+            'ghsa' => 'GHSA-h58v-c6rf-g9f7',
+            'branches' => [
+                '1.x' => [
+                    'time' => 1494806400,
+                    'versions' => ['<1.2'],
+                ],
+            ],
+            'reference' => 'composer://acme/package',
+        ]);
+
+        $this->assertSame(['CVE-2024-12345', 'GHSA-h58v-c6rf-g9f7'], $advisory->aliases);
+        $this->assertSame(['CVE-2024-12345', 'GHSA-H58V-C6RF-G9F7'], $advisory->getIdentifiers());
+    }
+
+    public function testCreateFromFriendsOfPhpIgnoresInvalidGhsa(): void
+    {
+        $advisory = RemoteSecurityAdvisory::createFromFriendsOfPhp('acme/package/2017-05-15.yaml', [
+            'title' => 'Remote Code Execution',
+            'link' => 'https://example.org',
+            'ghsa' => 'GHSA-invalid',
+            'branches' => [
+                '1.x' => [
+                    'time' => 1494806400,
+                    'versions' => ['<1.2'],
+                ],
+            ],
+            'reference' => 'composer://acme/package',
+        ]);
+
+        $this->assertSame([], $advisory->aliases);
     }
 
     public function testCreateFromFriendsOfPhpOnlyYearAvailable(): void

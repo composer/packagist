@@ -25,6 +25,7 @@ use Composer\Pcre\Preg;
  *        time?: int|string
  *     }>,
  *     cve?: string|null,
+ *     ghsa?: string|null,
  *     composer-repository?: false|string
  * }
  */
@@ -32,6 +33,7 @@ class RemoteSecurityAdvisory
 {
     /**
      * @param list<string> $references
+     * @param list<string> $aliases Global identifiers (CVE, GHSA, ...) the source reports for this advisory
      */
     public function __construct(
         public readonly string $id,
@@ -45,7 +47,38 @@ class RemoteSecurityAdvisory
         public readonly array $references,
         public readonly string $source,
         public readonly ?Severity $severity,
+        public readonly array $aliases = [],
     ) {
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function getIdentifiers(): array
+    {
+        return AdvisoryParser::normalizeIdentifiers([...$this->aliases, $this->cve]);
+    }
+
+    public function withAddedAlias(string $alias): self
+    {
+        if (\in_array($alias, $this->aliases, true)) {
+            return $this;
+        }
+
+        return new self(
+            $this->id,
+            $this->title,
+            $this->packageName,
+            $this->affectedVersions,
+            $this->link,
+            $this->cve,
+            $this->date,
+            $this->composerRepository,
+            $this->references,
+            $this->source,
+            $this->severity,
+            [...$this->aliases, $alias],
+        );
     }
 
     public function withAddedAffectedVersion(string $version): self
@@ -62,6 +95,7 @@ class RemoteSecurityAdvisory
             $this->references,
             $this->source,
             $this->severity,
+            $this->aliases,
         );
     }
 
@@ -124,6 +158,11 @@ class RemoteSecurityAdvisory
             $cve = $info['cve'];
         }
 
+        $ghsa = null;
+        if (isset($info['ghsa']) && AdvisoryParser::isValidGhsa((string) $info['ghsa'])) {
+            $ghsa = $info['ghsa'];
+        }
+
         return new self(
             $fileNameWithPath,
             $info['title'],
@@ -136,6 +175,7 @@ class RemoteSecurityAdvisory
             [],
             FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME,
             null, // The FriendsOfPHP database doesn't contain severity values
+            array_values(array_filter([$cve, $ghsa])),
         );
     }
 }

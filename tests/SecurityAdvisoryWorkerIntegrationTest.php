@@ -15,6 +15,7 @@ namespace App\Tests;
 use App\Entity\Job;
 use App\Entity\SecurityAdvisory;
 use App\EventListener\SecurityAdvisoryUpdateListener;
+use App\Log\AuditLogEventType;
 use App\SecurityAdvisory\FriendsOfPhpSecurityAdvisoriesSource;
 use App\SecurityAdvisory\GitHubSecurityAdvisoriesSource;
 use App\SecurityAdvisory\RemoteSecurityAdvisory;
@@ -61,9 +62,10 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
 
     public function testCveCorrectedToOneHeldByAnotherSourceMergesAdvisories(): void
     {
-        $holder = new SecurityAdvisory($this->remoteAdvisory('acme/package/CVE-2024-10001.yaml', 'acme/package', 'CVE-2024-10001', FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME), FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME);
+        $holder = new SecurityAdvisory($this->remoteAdvisory('acme/package/CVE-2024-10001.yaml', 'acme/package', 'CVE-2024-10001', source: FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME), FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME);
         $duplicate = new SecurityAdvisory($this->remoteAdvisory('GHSA-dup-0000-0000', 'acme/package', 'CVE-2024-20002'), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
         $this->store($holder, $duplicate);
+        $duplicateAdvisoryId = $duplicate->getPackagistAdvisoryId();
 
         // GitHub corrects the CVE of GHSA-dup to the one the FriendsOfPHP advisory already holds.
         $this->runWorkerWithSource(new RemoteSecurityAdvisoryCollection([$this->remoteAdvisory('GHSA-dup-0000-0000', 'acme/package', 'CVE-2024-10001')]));
@@ -76,6 +78,7 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
         $this->assertSame('CVE-2024-10001', $advisories[0]->getCve());
         $this->assertSame('GHSA-dup-0000-0000', $advisories[0]->getSourceRemoteId(GitHubSecurityAdvisoriesSource::SOURCE_NAME));
         $this->assertSame('acme/package/CVE-2024-10001.yaml', $advisories[0]->getSourceRemoteId(FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME));
+        $this->assertMergeAudited($duplicateAdvisoryId, $holder->getPackagistAdvisoryId());
     }
 
     public function testPureOrphanWithdrawnAdvisoryIsRemoved(): void
@@ -94,7 +97,130 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
         $this->assertSame([], $advisories);
     }
 
-    private function runWorkerWithSource(RemoteSecurityAdvisoryCollection $collection): void
+    public function testFriendsOfPhpGhsaMergesSeparateGitHubAdvisory(): void
+    {
+        $github = new SecurityAdvisory($this->remoteAdvisory('GHSA-h58v-c6rf-g9f7', 'acme/package', 'CVE-2024-40004', ['GHSA-h58v-c6rf-g9f7', 'CVE-2024-40004']), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
+        $this->store($github);
+        // Stored separately as the FriendsOfPHP file did not have the CVE assigned yet
+        $fop = new SecurityAdvisory($this->friendsOfPhpAdvisory(null, null), FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME);
+        $this->store($fop);
+        $githubAdvisoryId = $github->getPackagistAdvisoryId();
+        $fopAdvisoryId = $fop->getPackagistAdvisoryId();
+
+        $this->runWorkerWithSource(new RemoteSecurityAdvisoryCollection([$this->friendsOfPhpAdvisory('CVE-2024-40004', 'GHSA-h58v-c6rf-g9f7')]), FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME);
+
+        $this->getEM()->clear();
+        $advisories = $this->getEM()->getRepository(SecurityAdvisory::class)->findByPackageName('acme/package');
+
+        $this->assertCount(1, $advisories);
+        $this->assertSame($githubAdvisoryId, $advisories[0]->getPackagistAdvisoryId());
+        $this->assertSame(FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME, $advisories[0]->getSource());
+        $this->assertSame('acme/package/2024-01-01.yaml', $advisories[0]->getRemoteId());
+        $this->assertSame('FriendsOfPHP title', $advisories[0]->getTitle());
+        $this->assertSame('CVE-2024-40004', $advisories[0]->getCve());
+        $this->assertSame('GHSA-h58v-c6rf-g9f7', $advisories[0]->getSourceRemoteId(GitHubSecurityAdvisoriesSource::SOURCE_NAME));
+        $this->assertSame(['CVE-2024-40004', 'GHSA-h58v-c6rf-g9f7'], $advisories[0]->findSecurityAdvisorySource(FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME)?->getAliases());
+        $this->assertMergeAudited($fopAdvisoryId, $githubAdvisoryId);
+    }
+
+    public function testGitHubRunLinksNewAdvisoryToFriendsOfPhpGhsa(): void
+    {
+        $fop = new SecurityAdvisory($this->friendsOfPhpAdvisory(null, 'GHSA-h58v-c6rf-g9f7'), FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME);
+        $this->store($fop);
+
+        $this->runWorkerWithSource(new RemoteSecurityAdvisoryCollection([$this->remoteAdvisory('GHSA-h58v-c6rf-g9f7', 'acme/package', 'CVE-2024-50005', ['GHSA-h58v-c6rf-g9f7', 'CVE-2024-50005'])]));
+
+        $this->getEM()->clear();
+        $advisories = $this->getEM()->getRepository(SecurityAdvisory::class)->findByPackageName('acme/package');
+
+        $this->assertCount(1, $advisories);
+        $this->assertSame($fop->getPackagistAdvisoryId(), $advisories[0]->getPackagistAdvisoryId());
+        $this->assertSame('GHSA-h58v-c6rf-g9f7', $advisories[0]->getSourceRemoteId(GitHubSecurityAdvisoriesSource::SOURCE_NAME));
+    }
+
+    public function testGitHubRunMergesIntoOlderFriendsOfPhpAdvisory(): void
+    {
+        $fop = new SecurityAdvisory($this->friendsOfPhpAdvisory(null, 'GHSA-h58v-c6rf-g9f7'), FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME);
+        $this->store($fop);
+        $github = new SecurityAdvisory($this->remoteAdvisory('GHSA-h58v-c6rf-g9f7', 'acme/package', 'CVE-2024-60006', ['GHSA-h58v-c6rf-g9f7', 'CVE-2024-60006']), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
+        $this->store($github);
+
+        $this->runWorkerWithSource(new RemoteSecurityAdvisoryCollection([$this->remoteAdvisory('GHSA-h58v-c6rf-g9f7', 'acme/package', 'CVE-2024-60006', ['GHSA-h58v-c6rf-g9f7', 'CVE-2024-60006'])]));
+
+        $this->getEM()->clear();
+        $advisories = $this->getEM()->getRepository(SecurityAdvisory::class)->findByPackageName('acme/package');
+
+        $this->assertCount(1, $advisories);
+        $this->assertSame($fop->getPackagistAdvisoryId(), $advisories[0]->getPackagistAdvisoryId());
+        $this->assertSame(FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME, $advisories[0]->getSource());
+        $this->assertSame('FriendsOfPHP title', $advisories[0]->getTitle());
+        $this->assertSame('GHSA-h58v-c6rf-g9f7', $advisories[0]->getSourceRemoteId(GitHubSecurityAdvisoriesSource::SOURCE_NAME));
+    }
+
+    public function testFriendsOfPhpCveMergesSeparateGitHubAdvisory(): void
+    {
+        $github = new SecurityAdvisory($this->remoteAdvisory('GHSA-h58v-c6rf-g9f7', 'acme/package', 'CVE-2024-80008', ['GHSA-h58v-c6rf-g9f7', 'CVE-2024-80008']), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
+        $this->store($github);
+        $fop = new SecurityAdvisory($this->friendsOfPhpAdvisory(null, null), FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME);
+        $this->store($fop);
+
+        // Only the CVE gets added to the FriendsOfPHP file, no ghsa
+        $this->runWorkerWithSource(new RemoteSecurityAdvisoryCollection([$this->friendsOfPhpAdvisory('CVE-2024-80008', null)]), FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME);
+
+        $this->getEM()->clear();
+        $advisories = $this->getEM()->getRepository(SecurityAdvisory::class)->findByPackageName('acme/package');
+
+        $this->assertCount(1, $advisories);
+        $this->assertSame($github->getPackagistAdvisoryId(), $advisories[0]->getPackagistAdvisoryId());
+        $this->assertSame('CVE-2024-80008', $advisories[0]->getCve());
+        $this->assertSame('acme/package/2024-01-01.yaml', $advisories[0]->getSourceRemoteId(FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME));
+        $this->assertSame('GHSA-h58v-c6rf-g9f7', $advisories[0]->getSourceRemoteId(GitHubSecurityAdvisoriesSource::SOURCE_NAME));
+    }
+
+    public function testSourceMissingFromImportIsDeleted(): void
+    {
+        $combined = new SecurityAdvisory($this->friendsOfPhpAdvisory(null, 'GHSA-h58v-c6rf-g9f7'), FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME);
+        $combined->addSource('GHSA-h58v-c6rf-g9f7', GitHubSecurityAdvisoriesSource::SOURCE_NAME, null, ['GHSA-h58v-c6rf-g9f7']);
+        $this->store($combined);
+
+        // GitHub no longer reports the advisory at all (an unrelated one keeps the import non-empty)
+        $this->runWorkerWithSource(new RemoteSecurityAdvisoryCollection([$this->remoteAdvisory('GHSA-f7wm-x4gw-6m23', 'acme/other', 'CVE-2024-90009')]));
+
+        $this->getEM()->clear();
+        $advisories = $this->getEM()->getRepository(SecurityAdvisory::class)->findByPackageName('acme/package');
+
+        $this->assertCount(1, $advisories);
+        $this->assertNull($advisories[0]->getSourceRemoteId(GitHubSecurityAdvisoriesSource::SOURCE_NAME));
+        $this->assertNotNull($advisories[0]->getSourceRemoteId(FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME));
+    }
+
+    public function testWithdrawnSourceIsDeletedFromCombinedAdvisory(): void
+    {
+        $combined = new SecurityAdvisory($this->friendsOfPhpAdvisory(null, 'GHSA-h58v-c6rf-g9f7'), FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME);
+        $combined->addSource('GHSA-h58v-c6rf-g9f7', GitHubSecurityAdvisoriesSource::SOURCE_NAME, null, ['GHSA-h58v-c6rf-g9f7']);
+        $this->store($combined);
+
+        $this->runWorkerWithSource(new RemoteSecurityAdvisoryCollection([], ['acme/package' => ['GHSA-h58v-c6rf-g9f7' => true]]));
+
+        $this->getEM()->clear();
+        $advisories = $this->getEM()->getRepository(SecurityAdvisory::class)->findByPackageName('acme/package');
+
+        $this->assertCount(1, $advisories);
+        $this->assertNull($advisories[0]->getSourceRemoteId(GitHubSecurityAdvisoriesSource::SOURCE_NAME));
+        $this->assertNotNull($advisories[0]->getSourceRemoteId(FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME));
+    }
+
+    private function assertMergeAudited(string $advisoryId, string $mergedInto): void
+    {
+        $audit = $this->getEM()->getConnection()->fetchAllAssociative('SELECT type, attributes FROM audit_log WHERE type IN (?, ?)', [AuditLogEventType::SecurityAdvisoryMerged->value, AuditLogEventType::SecurityAdvisoryWithdrawn->value]);
+        $this->assertCount(1, $audit);
+        $this->assertSame(AuditLogEventType::SecurityAdvisoryMerged->value, $audit[0]['type']);
+        $attributes = json_decode($audit[0]['attributes'], true, flags: \JSON_THROW_ON_ERROR);
+        $this->assertSame($advisoryId, $attributes['advisoryId']);
+        $this->assertSame($mergedInto, $attributes['mergedInto']);
+    }
+
+    private function runWorkerWithSource(RemoteSecurityAdvisoryCollection $collection, string $sourceName = GitHubSecurityAdvisoriesSource::SOURCE_NAME): void
     {
         $doctrine = static::getContainer()->get(ManagerRegistry::class);
         \assert($doctrine instanceof ManagerRegistry);
@@ -114,18 +240,33 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
             new Locker($doctrine),
             new NullLogger(),
             $doctrine,
-            [GitHubSecurityAdvisoriesSource::SOURCE_NAME => $source],
+            [$sourceName => $source],
             new SecurityAdvisoryResolver(),
             new SecurityAdvisoryUpdateListener($doctrine, $this->createStub(Client::class)),
         );
 
-        $job = new Job('advisory-job', 'security:advisory', ['source' => GitHubSecurityAdvisoriesSource::SOURCE_NAME]);
+        $job = new Job('advisory-job', 'security:advisory', ['source' => $sourceName]);
         $result = $worker->process($job, SignalHandler::create());
 
         $this->assertSame(Job::STATUS_COMPLETED, $result['status']);
     }
 
-    private function remoteAdvisory(string $remoteId, string $packageName, string $cve, string $source = GitHubSecurityAdvisoriesSource::SOURCE_NAME): RemoteSecurityAdvisory
+    private function friendsOfPhpAdvisory(?string $cve, ?string $ghsa): RemoteSecurityAdvisory
+    {
+        return RemoteSecurityAdvisory::createFromFriendsOfPhp('acme/package/2024-01-01.yaml', [
+            'title' => 'FriendsOfPHP title',
+            'link' => 'https://example.org/fop',
+            'cve' => $cve,
+            'ghsa' => $ghsa,
+            'branches' => ['1.x' => ['versions' => ['>=1.0', '<1.5']]],
+            'reference' => 'composer://acme/package',
+        ]);
+    }
+
+    /**
+     * @param list<string> $aliases
+     */
+    private function remoteAdvisory(string $remoteId, string $packageName, string $cve, array $aliases = [], string $source = GitHubSecurityAdvisoriesSource::SOURCE_NAME): RemoteSecurityAdvisory
     {
         return new RemoteSecurityAdvisory(
             $remoteId,
@@ -139,6 +280,7 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
             [],
             $source,
             null,
+            $aliases,
         );
     }
 }
