@@ -13,11 +13,11 @@
 namespace App\Tests\Controller;
 
 use App\Entity\AuditRecord;
-use App\Entity\DateDisplay;
 use App\Entity\PackageFreezeReason;
 use App\Entity\User;
 use App\Log\AuditLogEventType;
 use App\Tests\IntegrationTestCase;
+use App\User\DateDisplay;
 use Symfony\Component\Mime\Email;
 
 class ProfileControllerTest extends IntegrationTestCase

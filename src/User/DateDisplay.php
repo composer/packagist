@@ -10,7 +10,7 @@
  * file that was distributed with this source code.
  */
 
-namespace App\Entity;
+namespace App\User;
 
 /**
  * How dates marked up with the date() macro are shown, applied client-side by js/dates.js.

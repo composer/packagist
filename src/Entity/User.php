@@ -13,6 +13,7 @@
 namespace App\Entity;
 
 use App\Security\WebAuthn\CredentialType;
+use App\User\DateDisplay;
 use App\Validator\NotReservedWord;
 use Doctrine\Common\Collections\ArrayCollection;
 use Doctrine\Common\Collections\Collection;
