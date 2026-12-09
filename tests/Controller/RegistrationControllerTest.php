@@ -351,6 +351,30 @@ class RegistrationControllerTest extends IntegrationTestCase
         $this->assertResponseRedirects('/login/');
     }
 
+    public function testConfirmationLinkDoesNotLogInAnEnabledUser(): void
+    {
+        $verificationPath = $this->registerUserAndGetVerificationPath('enabled@example.com', 'test.user10');
+
+        // Enabled before the link is opened, for example through a password reset, so the address is
+        // not confirmed yet.
+        $em = self::getEM();
+        $user = $em->getRepository(User::class)->findOneBy(['username' => 'test.user10']);
+        $this->assertInstanceOf(User::class, $user);
+        $user->setEnabled(true);
+        $em->flush();
+        $this->assertFalse($user->isEmailVerified());
+
+        $this->client->request('GET', $verificationPath);
+        $this->assertResponseRedirects('/login/');
+        $this->client->request('GET', '/profile/');
+        $this->assertResponseRedirects('/login/');
+
+        $em->clear();
+        $user = $em->getRepository(User::class)->findOneBy(['username' => 'test.user10']);
+        $this->assertInstanceOf(User::class, $user);
+        $this->assertTrue($user->isEmailVerified());
+    }
+
     private function registerUserAndGetVerificationPath(string $email, string $username): string
     {
         $this->client->enableProfiler();
