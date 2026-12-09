@@ -2342,6 +2342,14 @@ h2.title .php-ext-link {
     font-size: 14px;
 }
 
+.packages-short-tooltip {
+    --bs-tooltip-max-width: min(400px, calc(100vw - 16px));
+    --bs-tooltip-padding-x: .75rem;
+}
+.packages-short-tooltip .tooltip-inner {
+    text-align: left;
+}
+
 .packages .package-item {
     padding: 5px 15px;
     margin-bottom: 10px;
