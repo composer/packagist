@@ -1,6 +1,3 @@
-/** @jsx h */
-/** @jsxFrag Fragment */
-import { h, Fragment } from 'preact';
 import instantsearch from 'instantsearch.js';
 import { liteClient as algoliasearch } from 'algoliasearch/lite';
 import historyRouter from 'instantsearch.js/es/lib/routers/history';
@@ -337,44 +334,44 @@ var virtualVendorFilter = connectRefinementList(function () {});
 var panelReleased = panel({ templates: { header: function () { return 'Released'; } } })(numericMenu);
 
 
-function PackageHit(hit) {
-    // _highlightResult is already escaped by instantsearch (escapeHTML), raw hit fields are not
-    var nameHighlight = hit._highlightResult && hit._highlightResult.name ? hit._highlightResult.name.value : escapeHtml(hit.name);
-    var descHighlight = hit._highlightResult && hit._highlightResult.description ? hit._highlightResult.description.value : escapeHtml(hit.description || '');
+// html is htm bound to the Preact copy instantsearch bundles: interpolations are rendered as text and
+// Highlight turns the escaped <mark> markup into nodes, so nothing here is injected as raw HTML
+function packageHit(hit, html, components) {
+    var hasHighlight = function (attribute) { return hit._highlightResult && hit._highlightResult[attribute]; };
+    var name = hasHighlight('name') ? components.Highlight({ hit: hit, attribute: 'name' }) : hit.name;
+    var description = hasHighlight('description') ? components.Highlight({ hit: hit, attribute: 'description' }) : (hit.description || '');
 
-    return (
-        <div data-url={hit.url} class="col-12 package-item">
+    var replacement = null;
+    if (hit.replacementPackageUrl) {
+        replacement = html` See <a href=${hit.replacementPackageUrl} rel="nofollow noindex">${hit.replacementPackage}</a>`;
+    } else if (hit.replacementPackage) {
+        replacement = ' See ' + hit.replacementPackage;
+    }
+
+    return html`
+        <div data-url=${hit.url} class="col-12 package-item">
             <div class="row">
                 <div class="col-md-9 col-xl-10">
-                    <p class="float-end language">{hit.language || ''}</p>
+                    <p class="float-end language">${hit.language || ''}</p>
                     <h4 class="font-bold">
-                        <a href={hit.url} tabindex="2" rel="nofollow noindex" dangerouslySetInnerHTML={{ __html: nameHighlight }} />
-                        {hit.extension ? <span title="PIE installable extension package">🥧</span> : null}
-                        {hit.virtual ? <Fragment>{' '}<small>(Virtual Package)</small></Fragment> : null}
+                        <a href=${hit.url} tabindex="2" rel="nofollow noindex">${name}</a>
+                        ${hit.extension ? html`<span title="PIE installable extension package">🥧</span>` : null}
+                        ${hit.virtual ? html` <small>(Virtual Package)</small>` : null}
                     </h4>
-                    <p dangerouslySetInnerHTML={{ __html: descHighlight }} />
-                    {hit.abandoned ? (
-                        <p class="abandoned">
-                            <i class="bi bi-exclamation-circle-fill" /> Abandoned!
-                            {hit.replacementPackageUrl ? (
-                                <Fragment>{' '}See <a href={hit.replacementPackageUrl} rel="nofollow noindex">{hit.replacementPackage}</a></Fragment>
-                            ) : hit.replacementPackage ? (
-                                <Fragment>{' '}See {hit.replacementPackage}</Fragment>
-                            ) : null}
-                        </p>
-                    ) : null}
+                    <p>${description}</p>
+                    ${hit.abandoned ? html`<p class="abandoned"><i class="bi bi-exclamation-circle-fill"></i> Abandoned!${replacement}</p>` : null}
                 </div>
                 <div class="col-md-3 col-xl-2">
-                    {hit.meta ? (
+                    ${hit.meta ? html`
                         <p class="metadata">
-                            <span class="metadata-block"><i class="bi bi-download" />{' '}{hit.meta.downloads_formatted}</span>
-                            <span class="metadata-block"><i class="bi bi-star-fill" />{' '}{hit.meta.favers_formatted}</span>
+                            <span class="metadata-block"><i class="bi bi-download"></i> ${hit.meta.downloads_formatted}</span>
+                            <span class="metadata-block"><i class="bi bi-star-fill"></i> ${hit.meta.favers_formatted}</span>
                         </p>
-                    ) : null}
+                    ` : null}
                 </div>
             </div>
         </div>
-    );
+    `;
 }
 
 search.addWidgets([
@@ -408,7 +405,7 @@ search.addWidgets([
         },
         templates: {
             empty: function () { return 'No packages found.'; },
-            item: function (hit) { return PackageHit(hit); },
+            item: function (hit, params) { return packageHit(hit, params.html, params.components); },
         },
         cssClasses: {
             root: 'packages',
