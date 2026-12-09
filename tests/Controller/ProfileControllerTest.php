@@ -164,6 +164,7 @@ class ProfileControllerTest extends IntegrationTestCase
     {
         $admin = self::createUser('admin', 'admin@example.org', roles: ['ROLE_ADMIN']);
         $unconfirmed = self::createUser('bob', 'bob@example.org', enabled: false);
+        $unconfirmed->setLastLogin(new \DateTimeImmutable('2026-03-04 05:06:07', new \DateTimeZone('UTC')));
         $this->store($admin, $unconfirmed);
 
         $this->client->loginUser($admin);
@@ -175,6 +176,10 @@ class ProfileControllerTest extends IntegrationTestCase
         self::assertStringContainsString('Email Confirmed:', $metadata->text());
         self::assertSame('No', $metadata->filter('.text-danger')->text());
         self::assertCount(0, $metadata->filter('.text-success'));
+
+        // created and last login use the full date display, unlike the short "member since"
+        self::assertCount(2, $metadata->filter('time.js-date:not([data-date-short])'));
+        self::assertSame('2026-03-04 05:06:07 UTC', $metadata->filter('time.js-date[datetime="2026-03-04T05:06:07Z"]')->text());
     }
 
     public function testEmailConfirmedFlagHiddenFromNonAdmins(): void

@@ -46,7 +46,7 @@
             <h4>User Metadata</h4>
             <dl class="dl-horizontal">
                 <dt>Created At:</dt>
-                <dd>{{ user.createdAt|date('Y-m-d H:i:s') }}</dd>
+                <dd>{{ macros.date(user.createdAt, 'Y-m-d H:i:s') }}</dd>
 
                 <dt>Email Confirmed:</dt>
                 <dd>
@@ -58,7 +58,7 @@
                 </dd>
 
                 <dt>Last Login:</dt>
-                <dd>{{ user.lastLogin ? user.lastLogin|date('Y-m-d H:i:s') : 'Never' }}</dd>
+                <dd>{{ user.lastLogin ? macros.date(user.lastLogin, 'Y-m-d H:i:s') : 'Never' }}</dd>
 
                 <dt>Pwd Reset Request:</dt>
                 <dd>{{ user.passwordRequestedAt ? user.passwordRequestedAt|date('Y-m-d H:i:s') : 'N/A' }}</dd>
