@@ -123,7 +123,7 @@ class SecurityAdvisory
             || $this->packageName !== $advisory->packageName
             || $this->title !== $advisory->title
             || $this->link !== $advisory->link
-            || ($this->cve !== $advisory->cve && null !== $advisory->cve)
+            || $this->cve !== $this->resolveCve($advisory)
             || $this->affectedVersions !== $advisory->affectedVersions
             || $this->reportedAt != $advisory->date
             || $this->composerRepository !== $advisory->composerRepository
@@ -141,9 +141,7 @@ class SecurityAdvisory
         $this->packageName = $advisory->packageName;
         $this->title = $advisory->title;
         $this->link = $advisory->link;
-        if ($initialCopy || null !== $advisory->cve) {
-            $this->cve = $advisory->cve;
-        }
+        $this->cve = $initialCopy ? $advisory->cve : $this->resolveCve($advisory);
         $this->affectedVersions = $advisory->affectedVersions;
         $this->composerRepository = $advisory->composerRepository;
 
@@ -155,6 +153,26 @@ class SecurityAdvisory
         if ($initialCopy && $advisory->severity) {
             $this->severity = $advisory->severity;
         }
+    }
+
+    /**
+     * The main source's CVE. Without one, the current CVE is kept while another source still reports it: the
+     * maintainer's copy often lacks the CVE assigned later, but a CVE no source reports anymore must go.
+     */
+    private function resolveCve(RemoteSecurityAdvisory $advisory): ?string
+    {
+        $cve = $this->getCve();
+        if (null !== $advisory->cve || null === $cve) {
+            return $advisory->cve;
+        }
+
+        foreach ($this->sources as $source) {
+            if ($source->getSource() !== $advisory->source && \in_array(strtoupper($cve), AdvisoryParser::normalizeIdentifiers($source->getAliases()), true)) {
+                return $cve;
+            }
+        }
+
+        return null;
     }
 
     public function getId(): int

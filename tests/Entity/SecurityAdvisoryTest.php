@@ -285,6 +285,48 @@ class SecurityAdvisoryTest extends TestCase
         $this->assertSame(FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME, $advisory->getSource());
     }
 
+    public function testTheMainSourceClearsACveNoOtherSourceReports(): void
+    {
+        $advisory = new SecurityAdvisory($this->generateGitHubAdvisory(null, ['GHSA-1234-1234-1234', 'CVE-2026-1234'], 'CVE-2026-1234'), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
+
+        $advisory->updateAdvisory($this->generateGitHubAdvisory(null, ['GHSA-1234-1234-1234']));
+
+        $this->assertNull($advisory->getCve());
+    }
+
+    public function testTheCveIsKeptWhileAnotherSourceReportsIt(): void
+    {
+        $repositoryAdvisory = $this->generateRepositoryAdvisory('GHSA-1234-1234-1234', 'symfony/framework-bundle');
+        $advisory = new SecurityAdvisory($repositoryAdvisory, $repositoryAdvisory->source);
+        $globalAdvisory = $this->generateGitHubAdvisory(null, ['GHSA-1234-1234-1234', 'CVE-2026-1234'], 'CVE-2026-1234');
+        $advisory->addSource($globalAdvisory->id, $globalAdvisory->source, null, $globalAdvisory->aliases);
+        $advisory->updateAdvisory($globalAdvisory);
+        $this->assertSame('CVE-2026-1234', $advisory->getCve());
+
+        // the maintainer's copy still has no CVE
+        $advisory->updateAdvisory($repositoryAdvisory);
+
+        $this->assertSame(GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME, $advisory->getSource());
+        $this->assertSame('CVE-2026-1234', $advisory->getCve());
+    }
+
+    public function testTheCveIsClearedOnceEverySourceDropsIt(): void
+    {
+        $repositoryAdvisory = $this->generateRepositoryAdvisory('GHSA-1234-1234-1234', 'symfony/framework-bundle');
+        $advisory = new SecurityAdvisory($repositoryAdvisory, $repositoryAdvisory->source);
+        $globalAdvisory = $this->generateGitHubAdvisory(null, ['GHSA-1234-1234-1234', 'CVE-2026-1234'], 'CVE-2026-1234');
+        $advisory->addSource($globalAdvisory->id, $globalAdvisory->source, null, $globalAdvisory->aliases);
+        $advisory->updateAdvisory($globalAdvisory);
+
+        // the global copy drops the CVE, which only the main source can clear
+        $advisory->updateAdvisory($this->generateGitHubAdvisory(null, ['GHSA-1234-1234-1234']));
+        $this->assertSame('CVE-2026-1234', $advisory->getCve());
+
+        $advisory->updateAdvisory($repositoryAdvisory);
+
+        $this->assertNull($advisory->getCve());
+    }
+
     private function generateRepositoryAdvisory(string $ghsaId, string $packageName): RemoteSecurityAdvisory
     {
         return new RemoteSecurityAdvisory(
