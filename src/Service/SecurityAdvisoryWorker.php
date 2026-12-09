@@ -94,6 +94,9 @@ class SecurityAdvisoryWorker
 
         [$new, $removed] = $this->securityAdvisoryResolver->resolve($existingAdvisories, $remoteAdvisories, $sourceName);
 
+        // Doctrine inserts before it updates, so flush the updates first: a new advisory may take a CVE one of them gave up
+        $this->doctrine->getManager()->flush();
+
         foreach ($new as $advisory) {
             $this->doctrine->getManager()->persist($advisory);
         }

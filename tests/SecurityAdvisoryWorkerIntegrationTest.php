@@ -81,6 +81,29 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
         $this->assertMergeAudited($duplicateAdvisoryId, $holder->getPackagistAdvisoryId());
     }
 
+    /**
+     * Doctrine runs inserts before updates in one flush, so the new advisory must not take the
+     * CVE before the UPDATE that frees it reaches the database.
+     */
+    public function testCveFreedByUpdateCanBeTakenByNewAdvisory(): void
+    {
+        $existing = new SecurityAdvisory($this->remoteAdvisory('GHSA-aaaa-aaaa-aaaa', 'acme/package', 'CVE-2024-50001'), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
+        $this->store($existing);
+        $existingId = $existing->getPackagistAdvisoryId();
+
+        $collection = new RemoteSecurityAdvisoryCollection([
+            $this->remoteAdvisory('GHSA-aaaa-aaaa-aaaa', 'acme/package', 'CVE-2024-50009'),
+            $this->remoteAdvisory('GHSA-bbbb-bbbb-bbbb', 'acme/package', 'CVE-2024-50001'),
+        ]);
+
+        $this->runWorkerWithSource($collection);
+
+        $this->getEM()->clear();
+        $cves = $this->cvesByRemoteId('acme/package');
+        $this->assertSame(['GHSA-aaaa-aaaa-aaaa' => 'CVE-2024-50009', 'GHSA-bbbb-bbbb-bbbb' => 'CVE-2024-50001'], $cves);
+        $this->assertSame($existingId, $this->getEM()->getRepository(SecurityAdvisory::class)->findOneBy(['remoteId' => 'GHSA-aaaa-aaaa-aaaa'])?->getPackagistAdvisoryId());
+    }
+
     public function testPureOrphanWithdrawnAdvisoryIsRemoved(): void
     {
         $withdrawn = new SecurityAdvisory($this->remoteAdvisory('GHSA-orphan-0000', 'acme/orphan', 'CVE-2024-30003'), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
@@ -261,6 +284,20 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
             'branches' => ['1.x' => ['versions' => ['>=1.0', '<1.5']]],
             'reference' => 'composer://acme/package',
         ]);
+    }
+
+    /**
+     * @return array<string, string|null>
+     */
+    private function cvesByRemoteId(string $packageName): array
+    {
+        $cves = [];
+        foreach ($this->getEM()->getRepository(SecurityAdvisory::class)->findByPackageName($packageName) as $advisory) {
+            $cves[$advisory->getRemoteId()] = $advisory->getCve();
+        }
+        ksort($cves);
+
+        return $cves;
     }
 
     /**
