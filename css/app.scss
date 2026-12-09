@@ -2062,6 +2062,8 @@ input:focus:user-invalid, textarea:focus:user-invalid, select:focus:user-invalid
   background-color: transparent;
   font-family: Consolas, "Courier New", Courier, monospace;
   min-width: 0;
+  /* size="" uses the font's average char width, which overshoots for Consolas */
+  width: calc(var(--requireme-length) * 1ch + 4px);
 }
 .package .requireme-copy {
     display: inline-flex;

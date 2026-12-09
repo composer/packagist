@@ -60,7 +60,7 @@
                 <div class="col-lg-9">
                     <p class="requireme">
                         <i class="bi bi-terminal"></i>
-                        <input type="text" readonly="readonly" size="{{ package.installCommand(version)|length }}" value="{{ package.installCommand(version) }}" />
+                        <input type="text" readonly="readonly" style="--requireme-length: {{ package.installCommand(version)|length }}" value="{{ package.installCommand(version) }}" />
                         <button type="button" class="requireme-copy" aria-label="Copy to clipboard">
                             <i class="bi bi-clipboard"></i>
                             <i class="bi bi-check2"></i>
