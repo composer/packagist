@@ -129,17 +129,35 @@ class SecurityAdvisoryWorker
         }
         $remoteAdvisories = $fetched['advisories'];
 
-        $existingAdvisories = $this->doctrine->getRepository(SecurityAdvisory::class)->getRepositoryAdvisoriesWithSources($remoteAdvisories->getPackageNames(), $fetched['listedIds']);
         // advisories other repositories published for the same packages are theirs to update or remove
-        $listedIds = $fetched['listedIds'];
-        $existingAdvisories = array_values(array_filter(
-            $existingAdvisories,
-            static function (SecurityAdvisory $advisory) use ($sourceName, $listedIds): bool {
-                $ghsaId = $advisory->getSourceRemoteId($sourceName);
+        $existingAdvisories = [];
+        /** @var array<string, array<string, true>> $otherRepositoryCves */
+        $otherRepositoryCves = [];
+        foreach ($this->doctrine->getRepository(SecurityAdvisory::class)->getRepositoryAdvisoriesWithSources($remoteAdvisories->getPackageNames(), $fetched['listedIds']) as $advisory) {
+            $ghsaId = $advisory->getSourceRemoteId($sourceName);
+            if (null === $ghsaId || \in_array($ghsaId, $fetched['listedIds'], true)) {
+                $existingAdvisories[] = $advisory;
+            } elseif (null !== $advisory->getCve()) {
+                $otherRepositoryCves[$advisory->getPackageName()][$advisory->getCve()] = true;
+            }
+        }
 
-                return null === $ghsaId || \in_array($ghsaId, $listedIds, true);
-            },
-        ));
+        // Such an advisory still holds its (package, CVE) key, so one for the same CVE can't be stored next to it
+        $skipped = [];
+        $keptAdvisories = [];
+        foreach ($remoteAdvisories->getPackageNames() as $packageName) {
+            foreach ($remoteAdvisories->getAdvisoriesForPackageName($packageName) as $remoteAdvisory) {
+                if (null !== $remoteAdvisory->cve && isset($otherRepositoryCves[$packageName][$remoteAdvisory->cve])) {
+                    $skipped[] = $remoteAdvisory->id.' ('.$packageName.')';
+                    continue;
+                }
+                $keptAdvisories[] = $remoteAdvisory;
+            }
+        }
+        if (\count($skipped) > 0) {
+            $this->logger->info('Skipped GitHub repository advisories whose CVE an advisory of another repository holds.', ['repository' => $repositoryId, 'advisories' => $skipped]);
+            $remoteAdvisories = new RemoteSecurityAdvisoryCollection($keptAdvisories);
+        }
 
         $this->store($existingAdvisories, $remoteAdvisories, $sourceName);
 
@@ -151,7 +169,8 @@ class SecurityAdvisoryWorker
         return [
             'status' => Job::STATUS_COMPLETED,
             'message' => 'Fetched the advisories of the '.$repository,
-            'details' => \count($packageNames) > 0 ? 'Advisories found for '.implode(', ', $packageNames) : 'No advisories found',
+            'details' => (\count($packageNames) > 0 ? 'Advisories found for '.implode(', ', $packageNames) : 'No advisories found')
+                .(\count($skipped) > 0 ? '. Skipped as an advisory of another repository holds their CVE: '.implode(', ', $skipped) : ''),
         ];
     }
 

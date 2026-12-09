@@ -475,6 +475,32 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
         $this->assertMergeAudited($repositoryAdvisoryId, $fop->getPackagistAdvisoryId());
     }
 
+    public function testRepositoryAdvisoryForACveAnotherRepositoryHoldsIsSkipped(): void
+    {
+        $first = self::createPackage('acme/acme', 'https://github.com/acme/monorepo', 'github.com/1');
+        $second = self::createPackage('acme/other', 'https://github.com/acme/other', 'github.com/2');
+        $this->store($first, $second);
+        $repositorySource = GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME;
+
+        $this->runRepositoryWorker($first, new RemoteSecurityAdvisoryCollection([
+            $this->remoteAdvisory('GHSA-0001', 'acme/forms', 'CVE-2026-0001', ['GHSA-0001', 'CVE-2026-0001'], $repositorySource),
+        ]));
+
+        // the second repository publishes the same CVE for the same package, next to an unrelated advisory
+        $this->runRepositoryWorker($second, new RemoteSecurityAdvisoryCollection([
+            $this->remoteAdvisory('GHSA-0002', 'acme/forms', 'CVE-2026-0001', ['GHSA-0002', 'CVE-2026-0001'], $repositorySource),
+            $this->remoteAdvisory('GHSA-0003', 'acme/forms', 'CVE-2026-0003', ['GHSA-0003', 'CVE-2026-0003'], $repositorySource),
+        ]));
+
+        $this->getEM()->clear();
+        $remoteIds = [];
+        foreach ($this->getEM()->getRepository(SecurityAdvisory::class)->findByPackageName('acme/forms') as $advisory) {
+            $remoteIds[$advisory->getCve()] = $advisory->getSourceRemoteId($repositorySource);
+        }
+        ksort($remoteIds);
+        $this->assertSame(['CVE-2026-0001' => 'GHSA-0001', 'CVE-2026-0003' => 'GHSA-0003'], $remoteIds);
+    }
+
     /**
      * @param list<string> $withdrawnIds GHSA ids the repository lists as withdrawn
      *
