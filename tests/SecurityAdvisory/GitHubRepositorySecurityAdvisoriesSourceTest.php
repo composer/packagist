@@ -77,6 +77,26 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
         $this->assertSame('<1.0', $collection->getAdvisoriesForPackageName('acme/forms')[0]->affectedVersions);
     }
 
+    public function testReportsTheGhsaAndCveAsAliases(): void
+    {
+        $client = new MockHttpClient($this->jsonResponse([
+            $this->advisory('GHSA-aaaa-aaaa-aaaa', 'CVE-2026-0001', [['composer', 'acme/forms', '< 1.0']]),
+            $this->advisory('GHSA-bbbb-bbbb-bbbb', 'CVE-2026-0001', [['composer', 'acme/forms', '< 1.0']]),
+            $this->advisory('GHSA-cccc-cccc-cccc', null, [['composer', 'acme/forms', '< 2.0']]),
+        ]));
+
+        $collection = $this->createSource($client)->getAdvisories(123, ['acme'])['advisories'] ?? null;
+
+        $this->assertNotNull($collection);
+        $forms = $collection->getAdvisoriesForPackageName('acme/forms');
+        $this->assertCount(2, $forms);
+        // a second advisory for the same CVE is kept as an alias of the first
+        $this->assertSame('GHSA-aaaa-aaaa-aaaa', $forms[0]->id);
+        $this->assertSame(['GHSA-aaaa-aaaa-aaaa', 'CVE-2026-0001', 'GHSA-bbbb-bbbb-bbbb'], $forms[0]->aliases);
+        $this->assertSame('GHSA-cccc-cccc-cccc', $forms[1]->id);
+        $this->assertSame(['GHSA-cccc-cccc-cccc'], $forms[1]->aliases);
+    }
+
     public function testSkipsIgnoredCves(): void
     {
         $client = new MockHttpClient($this->jsonResponse([

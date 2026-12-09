@@ -128,7 +128,7 @@ class GitHubRepositorySecurityAdvisoriesSource
 
         /** @var array<string, array<string, RemoteSecurityAdvisory>> $advisoryMap */
         $advisoryMap = [];
-        /** @var array<string, array<string, true>> $foundPackageCves */
+        /** @var array<string, array<string, string>> $foundPackageCves package => cve => remote id of the advisory kept for it */
         $foundPackageCves = [];
 
         $changeKey = null;
@@ -206,11 +206,14 @@ class GitHubRepositorySecurityAdvisoriesSource
                         continue;
                     }
 
+                    // keep the first advisory per CVE and record the others as aliases, as GitHubSecurityAdvisoriesSource does
                     if (null !== $cve) {
                         if (isset($foundPackageCves[$packageName][$cve])) {
+                            $keptId = $foundPackageCves[$packageName][$cve];
+                            $advisoryMap[$packageName][$keptId] = $advisoryMap[$packageName][$keptId]->withAddedAlias($remoteId);
                             continue;
                         }
-                        $foundPackageCves[$packageName][$cve] = true;
+                        $foundPackageCves[$packageName][$cve] = $remoteId;
                     }
 
                     $advisoryMap[$packageName][$remoteId] = new RemoteSecurityAdvisory(
@@ -225,6 +228,7 @@ class GitHubRepositorySecurityAdvisoriesSource
                         [],
                         $sourceName,
                         Severity::fromGitHub(\is_string($advisory['severity'] ?? null) ? $advisory['severity'] : null),
+                        array_values(array_filter([$remoteId, $cve])),
                     );
                 }
             }

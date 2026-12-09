@@ -439,6 +439,42 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
         $this->assertSame('CVE-2026-0001', $advisories[0]->getCve());
     }
 
+    public function testRepositoryAdvisoryGainingACveHeldByAnotherAdvisoryMergesIntoIt(): void
+    {
+        $main = self::createPackage('acme/acme', 'https://github.com/acme/monorepo', 'github.com/1');
+        $fop = new SecurityAdvisory($this->friendsOfPhpAdvisory('CVE-2026-0001', null), FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME);
+        $this->store($main, $fop);
+        $repositorySource = GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME;
+
+        $this->runRepositoryWorker($main, new RemoteSecurityAdvisoryCollection([
+            $this->remoteAdvisory('GHSA-0001', 'acme/package', null, ['GHSA-0001'], $repositorySource),
+        ]));
+        $this->getEM()->clear();
+        $repo = $this->getEM()->getRepository(SecurityAdvisory::class);
+        $repositoryAdvisoryId = null;
+        foreach ($repo->findByPackageName('acme/package') as $advisory) {
+            if (null !== $advisory->getSourceRemoteId($repositorySource)) {
+                $repositoryAdvisoryId = $advisory->getPackagistAdvisoryId();
+            }
+        }
+        $this->assertNotNull($repositoryAdvisoryId, 'the repository advisory is stored separately at first');
+
+        // the repository advisory gets the CVE assigned that FriendsOfPHP already lists
+        $this->runRepositoryWorker($main, new RemoteSecurityAdvisoryCollection([
+            $this->remoteAdvisory('GHSA-0001', 'acme/package', 'CVE-2026-0001', ['GHSA-0001', 'CVE-2026-0001'], $repositorySource),
+        ]));
+
+        $this->getEM()->clear();
+        $advisories = $repo->findByPackageName('acme/package');
+        $this->assertCount(1, $advisories);
+        $this->assertSame($fop->getPackagistAdvisoryId(), $advisories[0]->getPackagistAdvisoryId());
+        $this->assertSame('CVE-2026-0001', $advisories[0]->getCve());
+        $this->assertSame($repositorySource, $advisories[0]->getSource());
+        $this->assertSame('GHSA-0001', $advisories[0]->getSourceRemoteId($repositorySource));
+        $this->assertSame('acme/package/2024-01-01.yaml', $advisories[0]->getSourceRemoteId(FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME));
+        $this->assertMergeAudited($repositoryAdvisoryId, $fop->getPackagistAdvisoryId());
+    }
+
     /**
      * @param list<string> $withdrawnIds GHSA ids the repository lists as withdrawn
      *
