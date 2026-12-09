@@ -137,7 +137,7 @@ class SecurityAdvisoryWorkerTest extends TestCase
                 $calls[] = 'persist';
             });
         $this->em
-            ->expects($this->exactly(2))
+            ->expects($this->exactly(3))
             ->method('flush')
             ->willReturnCallback(static function () use (&$calls): void {
                 $calls[] = 'flush';
@@ -149,8 +149,9 @@ class SecurityAdvisoryWorkerTest extends TestCase
 
         // The withdrawn advisory is removed and flushed on its own before the new advisory is
         // persisted, freeing any (packageName, cve) unique key for reuse. Its source rows are
-        // removed by orphanRemoval.
-        $this->assertSame(['remove:advisory', 'flush', 'persist', 'flush'], $calls);
+        // removed by orphanRemoval. Updates made by resolve() are flushed before the new advisory
+        // is persisted, as Doctrine would otherwise insert it first.
+        $this->assertSame(['remove:advisory', 'flush', 'flush', 'persist', 'flush'], $calls);
     }
 
     public function testProcessNoAdvisories(): void
