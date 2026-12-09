@@ -5,11 +5,18 @@ const units = [
 ];
 const relativeFormat = new Intl.RelativeTimeFormat('en', { numeric: 'always' });
 
+function addMonths(date, months) {
+    const year = date.getUTCFullYear();
+    const month = date.getUTCMonth() + months;
+    // capped so e.g. Jan 31 + 1 month is Feb 28, not Mar 3
+    const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+
+    return new Date(Date.UTC(year, month, Math.min(date.getUTCDate(), lastDay), date.getUTCHours(), date.getUTCMinutes(), date.getUTCSeconds(), date.getUTCMilliseconds()));
+}
+
 function calendarMonths(from, to) {
     let months = (to.getUTCFullYear() - from.getUTCFullYear()) * 12 + to.getUTCMonth() - from.getUTCMonth();
-    const shifted = new Date(from);
-    shifted.setUTCMonth(from.getUTCMonth() + months);
-    if (shifted > to) {
+    if (addMonths(from, months) > to) {
         months--;
     }
 
@@ -37,6 +44,12 @@ export function relativeTime(date, now = Date.now()) {
     return 'just now';
 }
 
+// keeps a tooltip set in the template, e.g. a warning, ahead of the one added here
+function setTitle(el, extra) {
+    const base = el.dataset.baseTitle ??= el.title;
+    el.title = base ? `${base}: ${extra}` : extra;
+}
+
 export function formatDates(root = document) {
     const display = document.documentElement.dataset.dateDisplay || 'relative_utc';
 
@@ -51,12 +64,12 @@ export function formatDates(root = document) {
         const relativeFirst = display === 'relative_utc' || display === 'relative';
         if ('dateShort' in el.dataset) {
             el.textContent = relativeFirst ? relative : utc;
-            el.title = relativeFirst ? utc : relative;
+            setTitle(el, relativeFirst ? utc : relative);
             return;
         }
         if (display === 'relative') {
             el.textContent = relative;
-            el.title = utc;
+            setTitle(el, utc);
             return;
         }
 
@@ -73,3 +86,16 @@ export function formatDates(root = document) {
 }
 
 formatDates();
+
+let refreshTimer = null;
+function scheduleRefresh() {
+    clearInterval(refreshTimer);
+    refreshTimer = document.hidden ? null : setInterval(formatDates, 60000);
+}
+document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) {
+        formatDates();
+    }
+    scheduleRefresh();
+});
+scheduleRefresh();

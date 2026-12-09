@@ -190,6 +190,8 @@ class PackageControllerTest extends IntegrationTestCase
         self::assertCount(1, $released);
         self::assertSame('2024-01-02T03:04:05Z', $released->attr('datetime'));
         self::assertSame('2024-01-02 03:04 UTC', $released->text());
+        // on the date itself, so dates.js keeps it when it adds its own tooltip
+        self::assertSame('Release Date (can be forged)', $released->attr('title'));
 
         $published = $crawler->filter('.publish-time');
         self::assertSame('Published on Packagist: 2024-01-03 10:20 UTC', $published->text());

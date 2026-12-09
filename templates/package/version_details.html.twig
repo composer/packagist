@@ -11,8 +11,8 @@
         {%- endif -%}
     </span>
 
-    <span class="release-date" title="Release Date (can be forged)">
-        {{ packagist.date(version.releasedAt|default(version.publishedAt)) }}
+    <span class="release-date">
+        {{ packagist.date(version.releasedAt|default(version.publishedAt), 'Y-m-d H:i', false, 'Release Date (can be forged)') }}
     </span>
     {% if softDeleted %}
     <br/><small>{{ version|version_deletion_title }}</small>
