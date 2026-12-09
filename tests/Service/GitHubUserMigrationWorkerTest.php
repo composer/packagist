@@ -47,7 +47,9 @@ class GitHubUserMigrationWorkerTest extends TestCase
         $package->setRepository('https://github.com/acme/widget');
         $package->setAutoUpdated(Package::AUTO_GITHUB_HOOK);
 
-        $worker = new GitHubUserMigrationWorker(new NullLogger(), $this->createStub(ManagerRegistry::class), new NoPrivateNetworkHttpClient($client), 'secret');
+        // NoPrivateNetworkHttpClient resolves hostnames before the mock sees them, so pin the IP to stay off DNS
+        $httpClient = new NoPrivateNetworkHttpClient($client)->withOptions(['resolve' => ['api.github.com' => '140.82.112.6']]);
+        $worker = new GitHubUserMigrationWorker(new NullLogger(), $this->createStub(ManagerRegistry::class), $httpClient, 'secret');
         self::assertTrue($worker->setupWebHook('gho_token', $package));
 
         self::assertSame('PATCH', $requests[1][0]);
