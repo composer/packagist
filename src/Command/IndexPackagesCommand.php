@@ -186,7 +186,7 @@ class IndexPackagesCommand extends Command
     }
 
     /**
-     * @param list<string> $tags
+     * @param list<string>                                                           $tags
      * @param array{releasedAt: \DateTimeImmutable|null, license: list<string>}|null $latestRelease
      *
      * @phpstan-return PackageRecord

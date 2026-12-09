@@ -100,25 +100,29 @@ class IndexPackagesCommandTest extends IntegrationTestCase
         self::assertSame(['http client'], $record['tags']);
     }
 
-    public function testLicenseAndReleaseDateComeFromTheLatestStableRelease(): void
+    public function testLicenseComesFromTheDefaultBranchAndReleaseDateFromTheNewestRelease(): void
     {
-        $package = $this->packageWith('acme/released', [], []);
-        $old = self::createVersion($package, '1.0.0', license: ['GPL-2.0-only'], releasedAt: new \DateTimeImmutable('2024-01-01 00:00:00'));
-        $latest = self::createVersion($package, '1.1.0', license: ['MIT'], releasedAt: new \DateTimeImmutable('2025-06-01 12:00:00'));
-        $deleted = self::createVersion($package, '2.0.0', license: ['proprietary'], releasedAt: new \DateTimeImmutable('2026-01-01 00:00:00'));
+        $package = self::createPackage('acme/released', 'https://github.com/acme/released');
+        $default = self::createVersion($package, 'dev-main', defaultBranch: true, license: ['MIT']);
+        $feature = self::createVersion($package, 'dev-feature', license: ['proprietary'], createdAt: new \DateTimeImmutable('2026-03-01 00:00:00'));
+        // version order and the maintainer-supplied release date must not matter, only when we added it
+        $backport = self::createVersion($package, '1.9.5', license: ['GPL-2.0-only'], releasedAt: new \DateTimeImmutable('2020-01-01 00:00:00'), createdAt: new \DateTimeImmutable('2025-06-01 12:00:00'));
+        $major = self::createVersion($package, '2.0.0', license: ['GPL-2.0-only'], releasedAt: new \DateTimeImmutable('2026-01-01 00:00:00'), createdAt: new \DateTimeImmutable('2025-05-01 00:00:00'));
+        $deleted = self::createVersion($package, '2.1.0', createdAt: new \DateTimeImmutable('2026-02-01 00:00:00'));
         $deleted->setSoftDeletedAt(new \DateTimeImmutable());
-        $this->store($old, $latest, $deleted);
+        $this->store($package, $default, $feature, $backport, $major, $deleted);
 
-        $this->packageWith('acme/dev-only', [], []);
+        $devOnly = self::createPackage('acme/dev-only', 'https://github.com/acme/dev-only');
+        $this->store($devOnly, self::createVersion($devOnly, 'dev-main', defaultBranch: true, license: ['Apache-2.0']));
 
         $records = $this->runIndexer();
 
         $meta = $records['acme/released']['meta'];
-        self::assertSame(['MIT'], $meta['license'], 'neither the newer dev-main nor the soft-deleted 2.0.0 may win over 1.1.0');
-        self::assertSame(new \DateTimeImmutable('2025-06-01 12:00:00')->getTimestamp(), $meta['released_ts']);
+        self::assertSame(['MIT'], $meta['license'], 'the license comes from the default branch, not a tag or another branch');
+        self::assertSame(new \DateTimeImmutable('2025-06-01 12:00:00')->getTimestamp(), $meta['released_ts'], 'dev versions and the soft-deleted 2.1.0 do not count');
 
-        self::assertSame([], $records['acme/dev-only']['meta']['license'], 'without a stable release the dev branch is used');
-        self::assertIsInt($records['acme/dev-only']['meta']['released_ts']);
+        self::assertSame(['Apache-2.0'], $records['acme/dev-only']['meta']['license']);
+        self::assertNull($records['acme/dev-only']['meta']['released_ts'], 'a package with no release has no release date');
     }
 
     /**
