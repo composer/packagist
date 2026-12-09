@@ -100,6 +100,27 @@ class IndexPackagesCommandTest extends IntegrationTestCase
         self::assertSame(['http client'], $record['tags']);
     }
 
+    public function testLicenseAndReleaseDateComeFromTheLatestStableRelease(): void
+    {
+        $package = $this->packageWith('acme/released', [], []);
+        $old = self::createVersion($package, '1.0.0', license: ['GPL-2.0-only'], releasedAt: new \DateTimeImmutable('2024-01-01 00:00:00'));
+        $latest = self::createVersion($package, '1.1.0', license: ['MIT'], releasedAt: new \DateTimeImmutable('2025-06-01 12:00:00'));
+        $deleted = self::createVersion($package, '2.0.0', license: ['proprietary'], releasedAt: new \DateTimeImmutable('2026-01-01 00:00:00'));
+        $deleted->setSoftDeletedAt(new \DateTimeImmutable());
+        $this->store($old, $latest, $deleted);
+
+        $this->packageWith('acme/dev-only', [], []);
+
+        $records = $this->runIndexer();
+
+        $meta = $records['acme/released']['meta'];
+        self::assertSame(['MIT'], $meta['license'], 'neither the newer dev-main nor the soft-deleted 2.0.0 may win over 1.1.0');
+        self::assertSame(new \DateTimeImmutable('2025-06-01 12:00:00')->getTimestamp(), $meta['released_ts']);
+
+        self::assertSame([], $records['acme/dev-only']['meta']['license'], 'without a stable release the dev branch is used');
+        self::assertIsInt($records['acme/dev-only']['meta']['released_ts']);
+    }
+
     /**
      * @param list<string> $tags
      * @param list<string> $provides
