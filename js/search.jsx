@@ -80,6 +80,22 @@ function toggleHero(hasSearch) {
     }
 }
 
+// The URL holds a range key rather than a timestamp so shared links stay meaningful. Starts are
+// rounded to the UTC day so the menu options keep matching the refinement for the whole day.
+var RELEASED_RANGES = [
+    { key: 'week', label: 'Past week', days: 7 },
+    { key: 'month', label: 'Past month', days: 30 },
+    { key: '3months', label: 'Past 3 months', days: 90 },
+    { key: 'year', label: 'Past year', days: 365 },
+];
+function releasedValue(range) {
+    var startOfToday = Math.floor(Date.now() / 86400000) * 86400;
+    return (startOfToday - range.days * 86400) + ':';
+}
+function findReleasedRange(predicate) {
+    return RELEASED_RANGES.filter(predicate)[0];
+}
+
 // Show search container on initial load if URL has search params
 var urlParams = new URLSearchParams(window.location.search);
 var hasQuery = (urlParams.get('query') || '').trim() !== '' || (urlParams.get('q') || '').trim() !== '';
@@ -154,7 +170,9 @@ var opts = {
                     type: indexUiState.menu && indexUiState.menu.type,
                     tags: refined.tags && refined.tags.join('~'),
                     license: refined['meta.license'] && refined['meta.license'].join('~'),
-                    released: indexUiState.numericMenu && indexUiState.numericMenu['meta.released_ts'],
+                    released: indexUiState.numericMenu && indexUiState.numericMenu['meta.released_ts']
+                        ? (findReleasedRange(function (range) { return releasedValue(range) === indexUiState.numericMenu['meta.released_ts']; }) || {}).key
+                        : undefined,
                     vendor: refined.package_organisation && refined.package_organisation.join('~'),
                     hide_abandoned: indexUiState.toggle && indexUiState.toggle.abandoned ? '1' : undefined,
                     page: indexUiState.page,
@@ -165,11 +183,13 @@ var opts = {
                     routeState.query = routeState.q;
                 }
 
+                var releasedRange = findReleasedRange(function (range) { return range.key === routeState.released; });
+
                 var hasQuery = routeState.query && routeState.query.trim() !== '';
                 var hasFilters = (routeState.type && routeState.type !== '')
                     || (routeState.tags && routeState.tags !== '')
                     || (routeState.license && routeState.license !== '')
-                    || (routeState.released && routeState.released !== '')
+                    || releasedRange
                     || (routeState.vendor && routeState.vendor !== '')
                     || routeState.hide_abandoned === '1';
                 if (!hasQuery && !(isSearchPage && hasFilters)) {
@@ -188,7 +208,7 @@ var opts = {
                             package_organisation: routeState.vendor && routeState.vendor.split('~'),
                         },
                         toggle: routeState.hide_abandoned === '1' ? { abandoned: true } : undefined,
-                        numericMenu: routeState.released ? { 'meta.released_ts': routeState.released } : undefined,
+                        numericMenu: releasedRange ? { 'meta.released_ts': releasedValue(releasedRange) } : undefined,
                         page: routeState.page,
                     }
                 };
@@ -263,12 +283,23 @@ var customCurrentRefinements = connectCurrentRefinements(function (renderOptions
     }
 
     var attributeLabels = { tags: 'tag', 'meta.license': 'license', package_organisation: 'vendor' };
+    function chipText(item, refinement) {
+        if (item.attribute === 'abandoned') {
+            return 'abandoned: hidden';
+        }
+        if (item.attribute === 'meta.released_ts') {
+            var range = findReleasedRange(function (r) { return parseInt(releasedValue(r), 10) === refinement.value; });
+            return 'released: ' + (range ? range.label.toLowerCase() : refinement.label);
+        }
+
+        return (attributeLabels[item.attribute] || item.attribute) + ': ' + refinement.label;
+    }
+
     var html = '';
     items.forEach(function (item) {
-        var label = attributeLabels[item.attribute] || item.attribute;
         item.refinements.forEach(function (refinement) {
             html += '<span class="badge bg-primary active-filter-item">'
-                + escapeHtml(label) + ': ' + escapeHtml(refinement.label)
+                + escapeHtml(chipText(item, refinement))
                 + '<button type="button" class="btn-close btn-close-white active-filter-remove" aria-label="Remove filter" data-attribute="' + escapeHtml(item.attribute) + '" data-value="' + escapeHtml(refinement.label) + '"></button>'
                 + '</span>';
         });
@@ -305,10 +336,6 @@ var panelLicense = panel({
 var virtualVendorFilter = connectRefinementList(function () {});
 var panelReleased = panel({ templates: { header: function () { return 'Released'; } } })(numericMenu);
 
-var releasedNow = Date.now();
-function releasedStart(daysAgo) {
-    return Math.floor((releasedNow - daysAgo * 86400000) / 1000);
-}
 
 function PackageHit(hit) {
     // _highlightResult is already escaped by instantsearch (escapeHTML), raw hit fields are not
@@ -411,7 +438,7 @@ search.addWidgets([
         },
     }),
 
-    customCurrentRefinements({ excludedAttributes: ['query', 'meta.released_ts', 'abandoned'] }),
+    customCurrentRefinements({ excludedAttributes: ['query'] }),
 
     panelMenu({
         container: '.search-facets-type',
@@ -448,11 +475,9 @@ search.addWidgets([
         attribute: 'meta.released_ts',
         items: [
             { label: 'Any time' },
-            { label: 'Past week', start: releasedStart(7) },
-            { label: 'Past month', start: releasedStart(30) },
-            { label: 'Past 3 months', start: releasedStart(90) },
-            { label: 'Past year', start: releasedStart(365) },
-        ],
+        ].concat(RELEASED_RANGES.map(function (range) {
+            return { label: range.label, start: parseInt(releasedValue(range), 10) };
+        })),
     }),
 
     panelRefinementList({
