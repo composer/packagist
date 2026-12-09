@@ -376,12 +376,7 @@ class Package
             $versions = $versionRepo;
         } else {
             $versions = [];
-            // Soft-deleted versions are kept in the DB for the UI to show grayed out but must not
-            // leak via the public JSON endpoint — the V2 dumper applies the same filter.
-            $partialVersions = array_values(array_filter(
-                $this->getVersions()->toArray(),
-                static fn (Version $v): bool => !$v->isSoftDeleted()
-            ));
+            $partialVersions = $this->getInstallableVersions();
             while ($partialVersions) {
                 $versionRepo->getEntityManager()->clear();
 
@@ -718,6 +713,19 @@ class Package
     public function getVersions(): Collection
     {
         return $this->versions;
+    }
+
+    /**
+     * The versions that belong in metadata and on the public JSON endpoint, see Version::isInstallable().
+     *
+     * @return list<Version>
+     */
+    public function getInstallableVersions(): array
+    {
+        return array_values(array_filter(
+            $this->versions->toArray(),
+            static fn (Version $v): bool => $v->isInstallable(),
+        ));
     }
 
     public function getVersion(string $normalizedVersion): ?Version

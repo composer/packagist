@@ -396,12 +396,7 @@ class V2Dumper
     {
         $name = strtolower($package->getName());
 
-        // Soft-deleted versions stay in the DB so the UI can list them grayed out, but they must not
-        // appear in metadata — Composer should not be able to resolve a pulled version.
-        $versions = array_filter(
-            $package->getVersions()->toArray(),
-            static fn (Version $v): bool => !$v->isSoftDeleted()
-        );
+        $versions = $package->getInstallableVersions();
         usort($versions, Package::sortVersions(...));
 
         $tags = [];
