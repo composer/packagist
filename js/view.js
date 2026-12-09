@@ -412,9 +412,41 @@ const init = function () {
         });
     });
 
+    function copyRequireCommand(btn) {
+        var input = btn.closest('.requireme').querySelector('input');
+        if (!navigator.clipboard) {
+            input.select();
+            return;
+        }
+        navigator.clipboard.writeText(input.value).then(function () {
+            btn.classList.add('is-copied');
+            setTimeout(function () {
+                btn.classList.remove('is-copied');
+            }, 2000);
+        }, function (err) {
+            console.error('Copy to clipboard failed', err);
+            input.select();
+        });
+    }
+
     on('.package', 'click', function (e) {
         if (e.target.matches('.requireme input')) {
             e.target.select();
+        }
+
+        var copyBtn = e.target.closest('.requireme-copy');
+        if (copyBtn) {
+            copyRequireCommand(copyBtn);
+            return;
+        }
+
+        // on mobile the copy button is hidden until hover, so a tap anywhere on the line copies it
+        var requireme = e.target.closest('.requireme');
+        if (requireme && window.matchMedia('(max-width: 767px)').matches) {
+            var btn = requireme.querySelector('.requireme-copy');
+            if (btn) {
+                copyRequireCommand(btn);
+            }
         }
     });
     if (document.querySelector('.package')?.dataset.forceCrawl) {
