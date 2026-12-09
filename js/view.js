@@ -404,13 +404,20 @@ const init = function () {
     });
 
     function copyRequireCommand(btn) {
-        var text = btn.closest('.requireme').querySelector('input').value;
-        navigator.clipboard?.writeText(text).then(function () {
+        var input = btn.closest('.requireme').querySelector('input');
+        if (!navigator.clipboard) {
+            input.select();
+            return;
+        }
+        navigator.clipboard.writeText(input.value).then(function () {
             btn.classList.add('is-copied');
             setTimeout(function () {
                 btn.classList.remove('is-copied');
             }, 2000);
-        }, () => {});
+        }, function (err) {
+            console.error('Copy to clipboard failed', err);
+            input.select();
+        });
     }
 
     on('.package', 'click', function (e) {
