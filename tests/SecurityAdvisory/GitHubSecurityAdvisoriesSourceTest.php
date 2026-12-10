@@ -148,6 +148,15 @@ class GitHubSecurityAdvisoriesSourceTest extends TestCase
         yield 'and inside a word is kept' => ['1.0.0-candidate', null, '1.0.0-candidate'];
         yield 'open ended with and keyword stays uncapped' => ['>= 1.0 and != 1.2', '1.5', '>=1.0 !=1.2'];
         yield 'not equal' => ['>=1.0,!=1.2', '1.5', '>=1.0,!=1.2'];
+        yield 'spaced <' => ['< 1.5', null, '<1.5'];
+        yield 'spaced <=' => ['<= 1.5', null, '<=1.5'];
+        yield 'spaced >' => ['> 1.0', null, '>1.0'];
+        yield 'spaced >=' => ['>= 1.0', null, '>=1.0'];
+        yield 'spaced =' => ['= 1.5', null, '=1.5'];
+        yield 'spaced !=' => ['>= 1.0, != 1.2', null, '>=1.0,!=1.2'];
+        yield 'spaced ~' => ['~ 1.2', null, '~1.2'];
+        yield 'spaced ^' => ['^ 1.2', null, '^1.2'];
+        yield 'spaced ^ after another bound' => ['>= 1.0 ^ 2.0', null, '>=1.0 ^2.0'];
     }
 
     #[DataProvider('provideVersionRanges')]
