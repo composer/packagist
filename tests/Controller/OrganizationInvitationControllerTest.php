@@ -56,6 +56,8 @@ class OrganizationInvitationControllerTest extends IntegrationTestCase
         self::assertStringContainsString('backend', $crawler->filter('tr:contains("alice@example.org") .team-labels')->text());
         self::assertCount(1, $crawler->filter('a:contains("Resend")'));
         self::assertCount(1, $crawler->filter('a:contains("Revoke")'));
+        // last sent and expiry
+        self::assertCount(2, $crawler->filter('tr:contains("alice@example.org") time.js-date'));
     }
 
     public function testOwnerResendsInvitationFromDedicatedPage(): void
@@ -183,6 +185,10 @@ class OrganizationInvitationControllerTest extends IntegrationTestCase
         self::assertResponseStatusCodeSame(410);
         self::assertStringContainsString('Invitation expired', $crawler->filter('h2.title')->text());
         self::assertStringContainsString('send you a new invitation', $crawler->text());
+        self::assertSame(
+            $invitation->expiresAt->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\\TH:i:s\\Z'),
+            $crawler->filter('.alert time.js-date')->attr('datetime'),
+        );
     }
 
     public function testExpiredInvitationLinkWithUnknownTokenReturns404(): void

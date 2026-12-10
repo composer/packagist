@@ -1,4 +1,5 @@
 {% extends 'layout.html.twig' %}
+{% import "macros.html.twig" as packagist %}
 
 {% block title %}Invitation expired - {{ parent() }}{% endblock %}
 
@@ -6,7 +7,7 @@
     <h2 class="title">Invitation expired</h2>
 
     <div class="alert alert-warning">
-        This invitation expired on {{ expiresAt|date('Y-m-d H:i') }} and can no longer be accepted.
+        This invitation can no longer be accepted. Expired: {{ packagist.date(expiresAt) }}.
     </div>
 
     <p>

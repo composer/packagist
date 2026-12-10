@@ -187,6 +187,16 @@ class SecurityAdvisory
         return $this->cve;
     }
 
+    public function getReportedAt(): \DateTimeImmutable
+    {
+        return $this->reportedAt;
+    }
+
+    public function getUpdatedAt(): \DateTimeImmutable
+    {
+        return $this->updatedAt;
+    }
+
     public function getAffectedVersions(): string
     {
         return $this->affectedVersions;

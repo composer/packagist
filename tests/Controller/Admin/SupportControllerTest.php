@@ -86,6 +86,21 @@ class SupportControllerTest extends IntegrationTestCase
         self::assertSame(403, $this->client->getResponse()->getStatusCode());
     }
 
+    public function testRequestDatesAreMarkedForClientSideFormatting(): void
+    {
+        [$admin, $request] = $this->givenTransferRequest();
+        $createdAt = $request->createdAt->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\\TH:i:s\\Z');
+
+        $this->client->loginUser($admin);
+        $crawler = $this->client->request('GET', '/admin/support/');
+        self::assertCount(1, $crawler->filter('tr:contains("'.$request->publicId.'") time.js-date[datetime="'.$createdAt.'"]'));
+
+        $crawler = $this->client->request('GET', '/admin/support/'.$request->publicId);
+        self::assertResponseIsSuccessful();
+        $filed = $crawler->filter('p:contains("filed") time.js-date');
+        self::assertSame($createdAt, $filed->first()->attr('datetime'));
+    }
+
     public function testInternalNoteIsStoredAndNeverEmailed(): void
     {
         [$admin, $request] = $this->givenTransferRequest();

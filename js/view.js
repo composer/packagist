@@ -1,6 +1,7 @@
 import { Modal, Tooltip } from 'bootstrap';
 import notifier from './notifier';
 import { request, formParams, ignoreRequestError } from './request';
+import { formatDates } from './dates';
 
 const init = function () {
     "use strict";
@@ -30,7 +31,10 @@ const init = function () {
     });
 
     function setVersionDetails(html) {
-        all('.package .version-details').forEach((el) => { el.innerHTML = html; });
+        all('.package .version-details').forEach((el) => {
+            el.innerHTML = html;
+            formatDates(el);
+        });
     }
 
     on('.package .details-toggler', 'click', function () {

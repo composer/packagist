@@ -85,6 +85,33 @@ class WebControllerTest extends IntegrationTestCase
         static::assertSame('Publishing Packages', $crawler->filter('#how-to-submit-packages')->text());
     }
 
+    public function testHomepageNewsDatesAreMarkedForClientSideFormatting(): void
+    {
+        self::getContainer()->set('http_client', new MockHttpClient(new MockResponse(<<<XML
+            <?xml version="1.0"?>
+            <rss version="2.0">
+                <channel>
+                    <item>
+                        <title>Dated post</title>
+                        <link>https://blog.packagist.com/dated/</link>
+                        <description>Has a pubDate</description>
+                        <category>composer</category>
+                        <pubDate>Tue, 02 Sep 2025 10:00:00 +0000</pubDate>
+                    </item>
+                </channel>
+            </rss>
+            XML)));
+        self::getContainer()->get('cache.app')->delete('blog_news_items');
+
+        $crawler = $this->client->request('GET', '/');
+        static::assertResponseIsSuccessful();
+        $date = $crawler->filter('h3:contains("Dated post") time.js-date');
+        static::assertCount(1, $date);
+        static::assertSame('2025-09-02T10:00:00Z', $date->attr('datetime'));
+        static::assertSame('Sep 02, 2025', $date->text(), 'day-only dates carry no timezone suffix');
+        static::assertNotNull($date->attr('data-date-short'));
+    }
+
     public function testHomepageDegradesWhenRedisIsDown(): void
     {
         self::getContainer()->set('snc_redis.default', $this->createBrokenRedis());

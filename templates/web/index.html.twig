@@ -1,4 +1,5 @@
 {% extends "layout.html.twig" %}
+{% import "macros.html.twig" as packagist %}
 
 {% set showSearchDesc = 'hero' %}
 
@@ -8,7 +9,7 @@
     <section class="col-12">
         <h2 class="title">Latest News</h2>
         {% for item in newsItems %}
-            <h3><a href="{{ item.link }}">{{ item.title }}</a>{% if item.datePublished %} <small class="text-muted">- {{ item.datePublished|date('M d, Y') }}</small>{% endif %}</h3>
+            <h3><a href="{{ item.link }}">{{ item.title }}</a>{% if item.datePublished %} <small class="text-muted">- {{ packagist.date(item.datePublished, 'M d, Y', true) }}</small>{% endif %}</h3>
             <p>
                 {{ item.description|length > 250 ? item.description[:250] ~ '...' : item.description }}
             </p>

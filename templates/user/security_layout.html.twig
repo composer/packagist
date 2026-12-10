@@ -1,4 +1,5 @@
 {% extends 'layout.html.twig' %}
+{% import "macros.html.twig" as packagist %}
 
 {% block content %}
     {% set isActualUser = app.user and app.user.username === user.username %}
@@ -6,7 +7,7 @@
         {{ user.username }}
         {% if not isActualUser %}
             <small>
-                member since: {{ user.createdAt|date('M d, Y') }}
+                member since: {{ packagist.date(user.createdAt, 'M d, Y', true) }}
                 {% if is_granted('ROLE_ADMIN') %}
                     <a href="mailto:{{ user.email }}">{{ user.email }}</a>
                 {% endif %}

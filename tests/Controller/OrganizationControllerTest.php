@@ -44,6 +44,9 @@ class OrganizationControllerTest extends IntegrationTestCase
 
         self::assertResponseIsSuccessful();
         self::assertStringContainsString('ACME Corp', $crawler->filter('.title')->text());
+        $created = $crawler->filter('dd time.js-date');
+        self::assertCount(1, $created);
+        self::assertMatchesRegularExpression('{^\\d{4}-\\d{2}-\\d{2}$}', $created->text());
     }
 
     public function testShowReturns404ForUnknownSlug(): void

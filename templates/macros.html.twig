@@ -105,3 +105,11 @@
         {{ packageName }}
     {%- endif -%}
 {% endmacro %}
+
+{# js/dates.js reformats these to the visitor's date display preference, the UTC text is the no-JS fallback.
+   short dates show only the preferred form, with the other one on hover, and carry no timezone as they are day-only #}
+{% macro date(date, format = 'Y-m-d H:i', short = false, title = null) %}
+    {%- if date -%}
+        <time class="js-date" datetime="{{ date|date('Y-m-d\\TH:i:s\\Z', 'UTC') }}"{% if short %} data-date-short{% endif %}{% if title %} title="{{ title }}"{% endif %}>{{ date|date(format, 'UTC') }}{% if not short %} UTC{% endif %}</time>
+    {%- endif -%}
+{% endmacro %}

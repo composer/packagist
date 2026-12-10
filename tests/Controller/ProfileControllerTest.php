@@ -17,6 +17,7 @@ use App\Entity\PackageFreezeReason;
 use App\Entity\User;
 use App\Log\AuditLogEventType;
 use App\Tests\IntegrationTestCase;
+use App\User\DateDisplay;
 use Symfony\Component\Mime\Email;
 
 class ProfileControllerTest extends IntegrationTestCase
@@ -80,6 +81,70 @@ class ProfileControllerTest extends IntegrationTestCase
         $this->assertSame($user->getUsernameCanonical(), $usernameAuditRecord->attributes['actor']['username'] ?? null);
     }
 
+    public function testDateDisplayPreference(): void
+    {
+        $user = self::createUser();
+        $this->store($user);
+
+        $crawler = $this->client->request('GET', '/');
+        self::assertNull($crawler->filter('html')->attr('data-date-display'), 'anonymous visitors get the client-side default');
+
+        $this->client->loginUser($user);
+        $crawler = $this->client->request('GET', '/profile/edit');
+        self::assertSame('relative_utc', $crawler->filter('html')->attr('data-date-display'));
+        self::assertSame('relative_utc', $crawler->filter('select[name="packagist_user_profile[dateDisplay]"] option[selected]')->attr('value'));
+
+        $this->client->submit($crawler->selectButton('Update')->form(), [
+            'packagist_user_profile[dateDisplay]' => 'utc',
+        ]);
+        $this->assertResponseStatusCodeSame(302);
+
+        $em = self::getEM();
+        $em->clear();
+        $reloaded = $em->getRepository(User::class)->find($user->getId());
+        $this->assertNotNull($reloaded);
+        $this->assertSame(DateDisplay::Utc, $reloaded->dateDisplay);
+
+        $this->client->loginUser($reloaded);
+        $crawler = $this->client->request('GET', '/profile/edit');
+        self::assertSame('utc', $crawler->filter('html')->attr('data-date-display'));
+    }
+
+    public function testInvalidDateDisplayIsRejected(): void
+    {
+        $user = self::createUser();
+        $this->store($user);
+        $this->client->loginUser($user);
+
+        $crawler = $this->client->request('GET', '/profile/edit');
+        $form = $crawler->selectButton('Update')->form();
+        $form['packagist_user_profile[dateDisplay]']->disableValidation()->setValue('bogus');
+        $this->client->submit($form);
+        self::assertResponseStatusCodeSame(422);
+
+        $em = self::getEM();
+        $em->clear();
+        $reloaded = $em->getRepository(User::class)->find($user->getId());
+        $this->assertNotNull($reloaded);
+        $this->assertSame(DateDisplay::RelativeUtc, $reloaded->dateDisplay);
+    }
+
+    public function testMemberSinceIsMarkedForClientSideFormatting(): void
+    {
+        $user = self::createUser();
+        $this->store($user);
+        $expected = $user->getCreatedAt()->setTimezone(new \DateTimeZone('UTC'));
+
+        foreach (['/users/test/', '/users/test/packages/', '/users/test/favorites/'] as $url) {
+            $crawler = $this->client->request('GET', $url);
+            self::assertResponseIsSuccessful();
+            $date = $crawler->filter('time.js-date[data-date-short]');
+            self::assertCount(1, $date, $url);
+            self::assertSame($expected->format('Y-m-d\\TH:i:s\\Z'), $date->attr('datetime'));
+            self::assertSame($expected->format('M d, Y'), $date->text());
+        }
+    }
+
     public function testPublicProfileLinksToAuditLog(): void
     {
         $user = self::createUser();
@@ -99,6 +164,7 @@ class ProfileControllerTest extends IntegrationTestCase
     {
         $admin = self::createUser('admin', 'admin@example.org', roles: ['ROLE_ADMIN']);
         $unconfirmed = self::createUser('bob', 'bob@example.org', enabled: false);
+        $unconfirmed->setLastLogin(new \DateTimeImmutable('2026-03-04 05:06:07', new \DateTimeZone('UTC')));
         $this->store($admin, $unconfirmed);
 
         $this->client->loginUser($admin);
@@ -110,6 +176,10 @@ class ProfileControllerTest extends IntegrationTestCase
         self::assertStringContainsString('Email Confirmed:', $metadata->text());
         self::assertSame('No', $metadata->filter('.text-danger')->text());
         self::assertCount(0, $metadata->filter('.text-success'));
+
+        // created and last login use the full date display, unlike the short "member since"
+        self::assertCount(2, $metadata->filter('time.js-date:not([data-date-short])'));
+        self::assertSame('2026-03-04 05:06:07 UTC', $metadata->filter('time.js-date[datetime="2026-03-04T05:06:07Z"]')->text());
     }
 
     public function testEmailConfirmedFlagHiddenFromNonAdmins(): void

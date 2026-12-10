@@ -1,3 +1,4 @@
+{% import "macros.html.twig" as packagist %}
 <div class="package-aside versions-wrapper">
     {% if versions|length > 5 %}
         <div class="versions-filter">
@@ -96,7 +97,7 @@
         {% else %}
             <p class="auto-update-success">This package is auto-updated.</p>
         {% endif %}
-        <p>Last update: {{ package.getUpdatedAt()|date('Y-m-d H:i:s') }} UTC {% if lastJobMsg is not empty %}<a href="#" data-msg="{{ lastJobMsg }}" data-details="{{ lastJobDetails }}" class="view-log">View Log</a>{% endif %}{% if is_granted('ROLE_UPDATE_PACKAGES') %} <a rel="nofollow noindex" href="{{ path('view_package_update_history', {name: package.name}) }}">Update History</a>{% endif %}</p>
+        <p>Last update: {{ packagist.date(package.getUpdatedAt(), 'Y-m-d H:i:s') }} {% if lastJobMsg is not empty %}<a href="#" data-msg="{{ lastJobMsg }}" data-details="{{ lastJobDetails }}" class="view-log">View Log</a>{% endif %}{% if is_granted('ROLE_UPDATE_PACKAGES') %} <a rel="nofollow noindex" href="{{ path('view_package_update_history', {name: package.name}) }}">Update History</a>{% endif %}</p>
         {% if showUpdateButton %}
             <form class="force-update action" action="{{ path('update_package', {name: package.name, type: 'public_update'}) }}" method="PUT">
                 <input type="hidden" name="update" value="1" />

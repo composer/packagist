@@ -1,4 +1,5 @@
 {% extends "admin/layout.html.twig" %}
+{% import "macros.html.twig" as packagist %}
 
 {% block title %}{{ heading }} - {{ parent() }}{% endblock %}
 
@@ -153,10 +154,10 @@
                                 </td>
                                 <td>{{ user.githubId ?: '—' }}</td>
                                 <td>{{ row.packageCount }}</td>
-                                <td>{{ user.createdAt|date('Y-m-d') }}</td>
-                                <td>{{ user.lastLogin ? user.lastLogin|date('Y-m-d H:i:s') ~ ' UTC' : 'Never' }}</td>
+                                <td>{{ packagist.date(user.createdAt, 'Y-m-d', true) }}</td>
+                                <td>{{ user.lastLogin ? packagist.date(user.lastLogin, 'Y-m-d H:i:s') : 'Never' }}</td>
                                 {% if showFreezeContext %}
-                                    <td>{{ ctx ? ctx.datetime|date('Y-m-d H:i:s') ~ ' UTC' : '—' }}</td>
+                                    <td>{{ ctx ? packagist.date(ctx.datetime, 'Y-m-d H:i:s') : '—' }}</td>
                                     <td>{{ ctx ? (ctx.attributes.actor.username ?? ctx.attributes.actor) : '—' }}</td>
                                     <td>{{ ctx and ctx.attributes.reasonText ? ctx.attributes.reasonText : '—' }}</td>
                                     {% if is_granted('ROLE_AUDITOR') %}

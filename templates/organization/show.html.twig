@@ -1,4 +1,5 @@
 {% extends 'organization/layout.html.twig' %}
+{% import "macros.html.twig" as packagist %}
 
 {% block org_content %}
     {% if is_granted(enum('App\\Security\\Voter\\OrganizationActions').Edit.value, organization) %}
@@ -14,6 +15,6 @@
         <dt>Slug</dt>
         <dd><code>/organizations/{{ organization.slug }}</code></dd>
         <dt>Created</dt>
-        <dd>{{ organization.createdAt|date('Y-m-d') }}</dd>
+        <dd>{{ packagist.date(organization.createdAt, 'Y-m-d', true) }}</dd>
     </dl>
 {% endblock %}
