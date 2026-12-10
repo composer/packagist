@@ -239,8 +239,8 @@ class Updater
 
                 if ($mismatch->verdict->adoptsNewId()) {
                     $package->setRemoteId($remoteId);
+                    $em->persist(AuditRecord::remoteIdChanged($package, $knownRemoteId, $mismatch->verdict));
                     $io->writeError('<warning>'.$description.'</warning>');
-                    $this->logger->warning('Adopted a new remote id for a package.', ['package' => $package->getName(), 'previous' => $knownRemoteId, 'new' => $remoteId, 'verdict' => $mismatch->verdict->value]);
                     if ($mismatch->notifyAdmins) {
                         $this->mailRemoteIdMismatch($package, 'adopted a new remote id', $description);
                     }

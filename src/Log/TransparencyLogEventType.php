@@ -29,6 +29,7 @@ enum TransparencyLogEventType: string implements LogEventType
     // package management
     case PackageCreated = 'package_created';
     case CanonicalUrlChanged = 'canonical_url_changed';
+    case RemoteIdChanged = 'remote_id_changed';
     case PackageAbandoned = 'package_abandoned';
     case PackageUnabandoned = 'package_unabandoned';
     case PackageFrozen = 'package_frozen';
@@ -69,6 +70,7 @@ enum TransparencyLogEventType: string implements LogEventType
             AuditLogEventType::PackageTransferred => self::PackageTransferred,
             AuditLogEventType::PackageCreated => self::PackageCreated,
             AuditLogEventType::CanonicalUrlChanged => self::CanonicalUrlChanged,
+            AuditLogEventType::RemoteIdChanged => self::RemoteIdChanged,
             AuditLogEventType::PackageAbandoned => self::PackageAbandoned,
             AuditLogEventType::PackageUnabandoned => self::PackageUnabandoned,
             AuditLogEventType::PackageFrozen => self::PackageFrozen,
@@ -142,7 +144,7 @@ enum TransparencyLogEventType: string implements LogEventType
     public function category(): string
     {
         return match ($this) {
-            self::PackageCreated, self::CanonicalUrlChanged, self::PackageAbandoned, self::PackageUnabandoned,
+            self::PackageCreated, self::CanonicalUrlChanged, self::RemoteIdChanged, self::PackageAbandoned, self::PackageUnabandoned,
             self::PackageFrozen, self::PackageUnfrozen, self::PackageDeleted => 'package',
             self::MaintainerAdded, self::MaintainerRemoved, self::PackageTransferred => 'maintainers',
             self::VersionCreated, self::VersionReferenceChangeBlocked, self::VersionDeleted,

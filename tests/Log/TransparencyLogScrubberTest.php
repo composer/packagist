@@ -23,6 +23,7 @@ use App\Entity\WebAuthnCredential;
 use App\Log\AuditLogEventType;
 use App\Log\TransparencyLogEventType;
 use App\Log\TransparencyLogScrubber;
+use App\Package\RemoteIdMismatchVerdict;
 use App\Security\WebAuthn\CredentialType;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -392,6 +393,21 @@ class TransparencyLogScrubberTest extends TestCase
                 'repository_from' => 'https://github.com/acme/old-widget',
                 'repository_to' => self::REPOSITORY,
                 'actor' => self::MAINTAINER,
+            ],
+        ];
+
+        $movedPackage = self::package();
+        $movedPackage->setRemoteId('github.com/2');
+        yield 'remote_id_changed' => [
+            AuditLogEventType::RemoteIdChanged,
+            AuditRecord::remoteIdChanged($movedPackage, 'github.com/1', RemoteIdMismatchVerdict::SameOwner),
+            [
+                'name' => self::PACKAGE_NAME,
+                'repository' => self::REPOSITORY,
+                'remote_id_from' => 'github.com/1',
+                'remote_id_to' => 'github.com/2',
+                'reason' => 'same_owner',
+                'actor' => 'automation',
             ],
         ];
 
