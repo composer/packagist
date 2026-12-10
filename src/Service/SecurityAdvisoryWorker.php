@@ -219,14 +219,6 @@ class SecurityAdvisoryWorker
         foreach ([...$existingAdvisories, ...$new] as $advisory) {
             if ($advisory->isAutomaticallyBlocked() && $advisory->getBlockedReason() !== ($blockedReasons[spl_object_id($advisory)] ?? null)) {
                 $newlyBlocked[] = $advisory;
-                $this->logger->error('Blocked a security advisory as its source reports broken data.', [
-                    'source' => $sourceName,
-                    'advisory' => $advisory->getPackagistAdvisoryId(),
-                    'remoteId' => $advisory->getRemoteId(),
-                    'package' => $advisory->getPackageName(),
-                    'affectedVersions' => $advisory->getAffectedVersions(),
-                    'reason' => $advisory->getBlockedReason(),
-                ]);
             }
         }
 

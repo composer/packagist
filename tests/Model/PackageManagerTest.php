@@ -322,10 +322,30 @@ class PackageManagerTest extends IntegrationTestCase
         $email = $this->getMailerMessage();
         $this->assertNotNull($email);
         $this->assertEmailHeaderSame($email, 'To', 'alice <alice@example.org>');
+        $this->assertEmailHeaderSame($email, 'Cc', 'contact@packagist.org');
         $this->assertEmailHeaderSame($email, 'Subject', 'vendor/package: security advisory '.$advisory->getPackagistAdvisoryId().' blocked');
         $this->assertEmailTextBodyContains($email, AdvisoryBlockReason::AffectedVersionsIncludeFixedVersion->value);
         $this->assertEmailTextBodyContains($email, '/security-advisories/'.$advisory->getPackagistAdvisoryId());
         $this->assertEmailTextBodyNotContains($email, 'Title');
+        $this->assertEmailTextBodyNotContains($email, '-stable');
+    }
+
+    public function testNotifySecurityAdvisoryBlockedMailsPackagistWhenNoMaintainerCanBeMailed(): void
+    {
+        $alice = self::createUser('alice', 'alice@example.org');
+        $alice->setFailureNotifications(false);
+        $package = self::createPackage('vendor/package', 'https://github.com/vendor/package', maintainers: [$alice]);
+        $this->store($alice, $package);
+        $advisory = new SecurityAdvisory(new RemoteSecurityAdvisory('GHSA-aaaa-aaaa-aaaa', 'Title', 'vendor/package', '>=2.0.0-beta1,<2.0.0|<1.5.0', 'https://example.org', null, new \DateTimeImmutable(), null, [], GitHubSecurityAdvisoriesSource::SOURCE_NAME, null), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
+
+        self::assertTrue($this->packageManager->notifySecurityAdvisoryBlocked($package, $advisory));
+
+        $this->assertEmailCount(1);
+        $email = $this->getMailerMessage();
+        $this->assertNotNull($email);
+        $this->assertEmailHeaderSame($email, 'To', 'contact@packagist.org');
+        $this->assertEmailTextBodyContains($email, AdvisoryBlockReason::AffectedVersionsMatchNothing->value);
+        $this->assertEmailTextBodyContains($email, '"<2.0.0-stable"');
     }
 
     public function testNotifySecurityAdvisoryBlockedSkipsBlocksAnAdminSet(): void

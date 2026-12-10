@@ -26,8 +26,8 @@ use App\Entity\Vendor;
 use App\Entity\Version;
 use App\Package\PackageListCache;
 use App\Search\PackageIndex;
-use App\SecurityAdvisory\AdvisoryBlockReason;
 use App\Security\MaintainerAdditionRateLimiter;
+use App\SecurityAdvisory\AdvisoryBlockReason;
 use App\Service\CdnClient;
 use App\Service\GitHubUserMigrationWorker;
 use App\Service\Scheduler;
@@ -52,6 +52,7 @@ use Twig\Environment;
 class PackageManager
 {
     use DoctrineTrait;
+    private const SECURITY_ADVISORY_CONTACT = 'contact@packagist.org';
 
     public function __construct(
         private ManagerRegistry $doctrine,
@@ -368,7 +369,8 @@ class PackageManager
     }
 
     /**
-     * Only for blocks a sync set: their reason is one of {@see AdvisoryBlockReason}, so no free text reaches the mail
+     * Only for blocks a sync set: their reason is one of {@see AdvisoryBlockReason}, so no free text reaches the mail.
+     * Packagist is copied to follow up with maintainers, and still told when no maintainer can be mailed.
      */
     public function notifySecurityAdvisoryBlocked(Package $package, SecurityAdvisory $advisory): bool
     {
@@ -385,20 +387,18 @@ class PackageManager
             }
         }
 
-        if (!$recipients) {
-            return false;
-        }
-
         $body = $this->twig->render('email/security_advisory_blocked.txt.twig', [
             'package' => $package,
             'reason' => $reason->value,
+            'preReleaseHint' => AdvisoryBlockReason::AffectedVersionsMatchNothing === $reason,
             'advisoryUrl' => $this->urlGenerator->generate('view_advisory', ['id' => $advisory->getPackagistAdvisoryId()], UrlGeneratorInterface::ABSOLUTE_URL),
         ]);
 
         $message = new Email()
             ->subject($package->getName().': security advisory '.$advisory->getPackagistAdvisoryId().' blocked')
             ->from(new Address($this->options['from'], $this->options['fromName']))
-            ->to(...array_values($recipients))
+            ->to(...($recipients ? array_values($recipients) : [self::SECURITY_ADVISORY_CONTACT]))
+            ->cc(self::SECURITY_ADVISORY_CONTACT)
             ->text($body)
         ;
         $message->getHeaders()->addTextHeader('X-Auto-Response-Suppress', 'OOF, DR, RN, NRN, AutoReply');

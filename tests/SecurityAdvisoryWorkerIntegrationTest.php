@@ -32,11 +32,7 @@ use App\Service\Locker;
 use App\Service\SecurityAdvisoryWorker;
 use Composer\IO\ConsoleIO;
 use Doctrine\Persistence\ManagerRegistry;
-use Monolog\Handler\TestHandler;
-use Monolog\Level;
-use Monolog\Logger;
 use Predis\Client;
-use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Seld\Signal\SignalHandler;
 
@@ -577,7 +573,6 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
         $package = self::createPackage('acme/package', 'https://example.com/acme/package');
         $this->store($package);
 
-        $logs = new TestHandler();
         $packageManager = $this->createMock(PackageManager::class);
         $packageManager->expects($this->once())->method('notifySecurityAdvisoryBlocked')->with(
             $this->callback(static fn (Package $notified) => $notified->getName() === 'acme/package'),
@@ -586,8 +581,8 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
         $broken = $this->remoteAdvisory('GHSA-aaaa-aaaa-aaaa', 'acme/package', 'CVE-2026-0001')->withAffectedVersions('<=1.5.0')->withFixedVersions(['1.5.0']);
         $published = $this->remoteAdvisory('GHSA-bbbb-bbbb-bbbb', 'acme/package', 'CVE-2026-0002')->withAffectedVersions('<2.0.0')->withFixedVersions(['2.0.0']);
 
-        $this->runWorkerWithSource(new RemoteSecurityAdvisoryCollection([$broken, $published]), logger: new Logger('test', [$logs]), packageManager: $packageManager);
-        $this->runWorkerWithSource(new RemoteSecurityAdvisoryCollection([$broken, $published]), logger: new Logger('test', [$logs]), packageManager: $packageManager);
+        $this->runWorkerWithSource(new RemoteSecurityAdvisoryCollection([$broken, $published]), packageManager: $packageManager);
+        $this->runWorkerWithSource(new RemoteSecurityAdvisoryCollection([$broken, $published]), packageManager: $packageManager);
 
         $this->getEM()->clear();
         $repository = $this->getEM()->getRepository(SecurityAdvisory::class);
@@ -598,10 +593,6 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
 
         $this->assertSame(['CVE-2026-0002'], array_column($repository->searchSecurityAdvisories([], 0)['acme/package'], 'cve'));
         $this->assertSame(['<2.0.0'], array_column($repository->getAdvisoryIdsAndVersions(['acme/package'])['acme/package'], 'affectedVersions'));
-
-        $errors = array_values(array_filter($logs->getRecords(), static fn ($record) => $record->level->isHigherThan(Level::Warning)));
-        $this->assertCount(1, $errors);
-        $this->assertSame('GHSA-aaaa-aaaa-aaaa', $errors[0]->context['remoteId']);
 
         $created = $this->getEM()->getRepository(AuditRecord::class)->findBy(['type' => AuditLogEventType::SecurityAdvisoryCreated]);
         $blockedReasons = array_map(static fn (AuditRecord $record) => $record->attributes['blockedReason'] ?? null, $created);
@@ -624,14 +615,15 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
         $remoteAdvisory = $this->remoteAdvisory('GHSA-aaaa-aaaa-aaaa', 'acme/package', 'CVE-2026-0001')->withAffectedVersions('>=1.0,<1.5.0')->withFixedVersions(['1.5.0']);
         $this->runWorkerWithSource(new RemoteSecurityAdvisoryCollection([$remoteAdvisory]));
 
-        $logs = new TestHandler();
-        $this->runWorkerWithSource(new RemoteSecurityAdvisoryCollection([$remoteAdvisory->withAffectedVersions('>=2.0,<1.0')]), logger: new Logger('test', [$logs]));
+        $packageManager = $this->createMock(PackageManager::class);
+        // acme/package is not on Packagist, so there is no one to mail
+        $packageManager->expects($this->never())->method('notifySecurityAdvisoryBlocked');
+        $this->runWorkerWithSource(new RemoteSecurityAdvisoryCollection([$remoteAdvisory->withAffectedVersions('>=2.0,<1.0')]), packageManager: $packageManager);
 
         $this->getEM()->clear();
         $advisories = $this->getEM()->getRepository(SecurityAdvisory::class)->findByPackageName('acme/package');
         $this->assertCount(1, $advisories);
         $this->assertSame(AdvisoryBlockReason::AffectedVersionsMatchNothing->value, $advisories[0]->getBlockedReason());
-        $this->assertTrue($logs->hasErrorThatContains('Blocked a security advisory'));
         $this->assertSame([], $this->getEM()->getRepository(SecurityAdvisory::class)->getAdvisoryIdsAndVersions(['acme/package']));
     }
 
@@ -683,7 +675,7 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
         return $allowedVendors;
     }
 
-    private function runWorkerWithSource(RemoteSecurityAdvisoryCollection $collection, string $sourceName = GitHubSecurityAdvisoriesSource::SOURCE_NAME, LoggerInterface $logger = new NullLogger(), ?PackageManager $packageManager = null): void
+    private function runWorkerWithSource(RemoteSecurityAdvisoryCollection $collection, string $sourceName = GitHubSecurityAdvisoriesSource::SOURCE_NAME, ?PackageManager $packageManager = null): void
     {
         $doctrine = static::getContainer()->get(ManagerRegistry::class);
         \assert($doctrine instanceof ManagerRegistry);
@@ -701,7 +693,7 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
 
         $worker = new SecurityAdvisoryWorker(
             new Locker($doctrine),
-            $logger,
+            new NullLogger(),
             $doctrine,
             [$sourceName => $source],
             new SecurityAdvisoryResolver(),

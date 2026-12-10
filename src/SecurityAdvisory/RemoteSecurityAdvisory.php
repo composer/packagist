@@ -68,9 +68,12 @@ class RemoteSecurityAdvisory
             return AdvisoryBlockReason::InvalidAffectedVersions;
         }
 
-        $intervals = Intervals::get($affected);
-        if ([] === $intervals['numeric'] && [] === $intervals['branches']['names'] && !$intervals['branches']['exclude']) {
-            return AdvisoryBlockReason::AffectedVersionsMatchNothing;
+        // e.g. ">=2.0.0-beta1,<2.0.0", as "<2.0.0" excludes 2.0.0's pre-releases
+        foreach (Preg::split('{\s*\|\|?\s*}', trim($this->affectedVersions)) as $range) {
+            $intervals = Intervals::get($parser->parseConstraints($range));
+            if ([] === $intervals['numeric'] && [] === $intervals['branches']['names'] && !$intervals['branches']['exclude']) {
+                return AdvisoryBlockReason::AffectedVersionsMatchNothing;
+            }
         }
 
         foreach ($this->fixedVersions as $version) {

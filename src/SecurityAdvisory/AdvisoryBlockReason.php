@@ -19,6 +19,6 @@ namespace App\SecurityAdvisory;
 enum AdvisoryBlockReason: string
 {
     case InvalidAffectedVersions = 'The affected versions are not a valid version constraint.';
-    case AffectedVersionsMatchNothing = 'The affected versions do not match any version.';
+    case AffectedVersionsMatchNothing = 'The affected versions include a range that does not match any version.';
     case AffectedVersionsIncludeFixedVersion = 'The affected versions include a version the source reports as fixed.';
 }
