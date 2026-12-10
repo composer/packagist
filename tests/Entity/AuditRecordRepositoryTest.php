@@ -15,7 +15,9 @@ namespace App\Tests\Entity;
 use App\Audit\UserRegistrationMethod;
 use App\Entity\AuditRecord;
 use App\Tests\IntegrationTestCase;
+use Doctrine\DBAL\Types\Exception\SerializationFailed;
 use Graze\DogStatsD\Client as StatsDClient;
+use Graze\DogStatsD\Exception\ConnectionException;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestStack;
 
@@ -86,10 +88,31 @@ class AuditRecordRepositoryTest extends IntegrationTestCase
         try {
             $this->getEM()->getRepository(AuditRecord::class)->insert($record);
             $this->fail('Inserting a record with unencodable attributes should fail');
-        } catch (\Doctrine\DBAL\Types\Exception\SerializationFailed) {
+        } catch (SerializationFailed) {
         }
 
         $this->assertCount(0, $increments);
+    }
+
+    public function testStatsdFailureDoesNotBreakInserts(): void
+    {
+        $statsd = $this->createStub(StatsDClient::class);
+        $statsd->method('increment')->willThrowException(new ConnectionException('statsd', 'unreachable'));
+        static::getContainer()->set(StatsDClient::class, $statsd);
+
+        $user = self::createUser();
+        self::store($user);
+
+        $em = $this->getEM();
+        $inserted = AuditRecord::userCreated($user, UserRegistrationMethod::REGISTRATION_FORM);
+        $em->getRepository(AuditRecord::class)->insert($inserted);
+        $persisted = AuditRecord::userCreated($user, UserRegistrationMethod::REGISTRATION_FORM);
+        $em->persist($persisted);
+        $em->flush();
+        $em->clear();
+
+        $this->assertNotNull($em->getRepository(AuditRecord::class)->find($inserted->id));
+        $this->assertNotNull($em->getRepository(AuditRecord::class)->find($persisted->id));
     }
 
     /**

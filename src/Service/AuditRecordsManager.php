@@ -14,6 +14,7 @@ namespace App\Service;
 
 use App\Entity\AuditRecord;
 use Graze\DogStatsD\Client as StatsDClient;
+use Graze\DogStatsD\Exception\RuntimeException as StatsDException;
 use Symfony\Component\HttpFoundation\RequestStack;
 
 class AuditRecordsManager
@@ -34,6 +35,9 @@ class AuditRecordsManager
 
     public function trackInserted(AuditRecord $record): void
     {
-        $this->statsd->increment('audit_record', tags: ['type' => $record->type->value]);
+        try {
+            $this->statsd->increment('audit_record', tags: ['type' => $record->type->value]);
+        } catch (StatsDException) {
+        }
     }
 }
