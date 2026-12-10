@@ -504,6 +504,41 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
         $this->assertSame($friendsOfPhpAdvisory->affectedVersions, $advisories[0]->getAffectedVersions());
     }
 
+    /**
+     * The FriendsOfPHP advisory moves to the advisory holding its CVE, which then makes it its main
+     * source: the advisory it leaves must give up its (source, remoteId, package) key first.
+     */
+    public function testSourceMovingToTheCveHolderBecomesItsMainSource(): void
+    {
+        $friendsOfPhpSource = FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME;
+        $githubSource = GitHubSecurityAdvisoriesSource::SOURCE_NAME;
+        $holder = new SecurityAdvisory($this->remoteAdvisory('GHSA-0002', 'acme/package', 'CVE-2026-0001'), $githubSource);
+        // created after the holder, so Doctrine updates the holder first
+        $previous = new SecurityAdvisory($this->remoteAdvisory('acme/package/CVE-2026-0001.yaml', 'acme/package', null, source: $friendsOfPhpSource), $friendsOfPhpSource);
+        $previous->addSource('GHSA-0001', $githubSource, null);
+        $this->store($holder);
+        $this->store($previous);
+        $this->getEM()->clear();
+
+        $this->runWorkerWithSource(new RemoteSecurityAdvisoryCollection([
+            $this->remoteAdvisory('acme/package/CVE-2026-0001.yaml', 'acme/package', 'CVE-2026-0001', source: $friendsOfPhpSource),
+        ]), $friendsOfPhpSource);
+
+        $this->getEM()->clear();
+        $repository = $this->getEM()->getRepository(SecurityAdvisory::class);
+        $holder = $repository->findOneBy(['packagistAdvisoryId' => $holder->getPackagistAdvisoryId()]);
+        $previous = $repository->findOneBy(['packagistAdvisoryId' => $previous->getPackagistAdvisoryId()]);
+        $this->assertNotNull($holder);
+        $this->assertNotNull($previous);
+        $this->assertSame($friendsOfPhpSource, $holder->getSource());
+        $this->assertSame('acme/package/CVE-2026-0001.yaml', $holder->getRemoteId());
+        $this->assertSame('CVE-2026-0001', $holder->getCve());
+        $this->assertSame('GHSA-0002', $holder->getSourceRemoteId($githubSource));
+        $this->assertSame($githubSource, $previous->getSource());
+        $this->assertSame('GHSA-0001', $previous->getRemoteId());
+        $this->assertNull($previous->getSourceRemoteId($friendsOfPhpSource));
+    }
+
     public function testRepositoryAdvisoryForACveAnotherRepositoryHoldsIsSkipped(): void
     {
         $first = self::createPackage('acme/acme', 'https://github.com/acme/monorepo', 'github.com/1');
