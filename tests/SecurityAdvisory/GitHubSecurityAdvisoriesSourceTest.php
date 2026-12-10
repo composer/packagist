@@ -99,22 +99,49 @@ class GitHubSecurityAdvisoriesSourceTest extends TestCase
         $this->assertSame('>=3.0.0-RC1,<3.7.0', $advisories[0]->affectedVersions);
     }
 
-    public function testEachAdvisoryRangeUsesItsOwnPatchedVersion(): void
+    /**
+     * @param list<array{string, string|null}> $ranges vulnerable range and patched version of each entry, all of one advisory and package
+     */
+    #[DataProvider('provideAdvisoryRanges')]
+    public function testEachAdvisoryRangeUsesItsOwnPatchedVersion(array $ranges, string $expected): void
     {
+        $nodes = array_map(fn (array $range) => $this->graphQlPackageNode('GHSA-aaaa-aaaa-aaaa', 'vendor/package', $range[0], 'CVE-2026-0001', 'Several branches', '2026-12-01T10:00:00Z', patchedVersion: $range[1]), $ranges);
+        // another package of the same advisory is capped on its own
+        $nodes[] = $this->graphQlPackageNode('GHSA-aaaa-aaaa-aaaa', 'vendor/other', '>= 4.0', 'CVE-2026-0001', 'Several branches', '2026-12-01T10:00:00Z', patchedVersion: '4.2.1');
         $client = new MockHttpClient(new MockResponse(json_encode(['data' => ['securityVulnerabilities' => [
-            'nodes' => [
-                $this->graphQlPackageNode('GHSA-aaaa-aaaa-aaaa', 'vendor/package', '>= 4.0', 'CVE-2026-0001', 'Two branches', '2026-12-01T10:00:00Z', patchedVersion: '4.2.1'),
-                $this->graphQlPackageNode('GHSA-aaaa-aaaa-aaaa', 'vendor/package', '>= 3.0, < 3.9.2', 'CVE-2026-0001', 'Two branches', '2026-12-01T10:00:00Z', patchedVersion: '3.9.2'),
-            ],
+            'nodes' => $nodes,
             'pageInfo' => ['hasNextPage' => false, 'endCursor' => null],
         ]]]), ['http_code' => 200, 'response_headers' => ['Content-Type' => 'application/json']]));
 
         $source = new GitHubSecurityAdvisoriesSource($client, new NullLogger(), $this->providerManager, [], $this->doctrine);
-        $advisories = $source->getAdvisories(new BufferIO())?->getAdvisoriesForPackageName('vendor/package');
+        $collection = $source->getAdvisories(new BufferIO());
 
-        $this->assertNotNull($advisories);
+        $this->assertNotNull($collection);
+        $advisories = $collection->getAdvisoriesForPackageName('vendor/package');
         $this->assertCount(1, $advisories);
-        $this->assertSame('>=4.0,<4.2.1|>=3.0,<3.9.2', $advisories[0]->affectedVersions);
+        $this->assertSame($expected, $advisories[0]->affectedVersions);
+        $this->assertSame('>=4.0,<4.2.1', $collection->getAdvisoriesForPackageName('vendor/other')[0]->affectedVersions);
+    }
+
+    /**
+     * Shared with GitHubRepositorySecurityAdvisoriesSourceTest, so both parsers combine ranges the same way.
+     *
+     * @return iterable<string, array{list<array{string, string|null}>, string}>
+     */
+    public static function provideAdvisoryRanges(): iterable
+    {
+        yield 'open-ended and bounded' => [[['>= 4.0', '4.2.1'], ['>= 3.0, < 3.9.2', '3.9.2']], '>=4.0,<4.2.1|>=3.0,<3.9.2'];
+        yield 'two open-ended' => [[['>= 4.0', '4.2.1'], ['>= 3.0', '3.9.2']], '>=4.0,<4.2.1|>=3.0,<3.9.2'];
+        yield 'two open-ended, lowest first' => [[['>= 0.8.0', '0.9.7'], ['>= 1.0.0', '1.1.0']], '>=0.8.0,<0.9.7|>=1.0.0,<1.1.0'];
+        yield 'three open-ended' => [[['>= 1.0', '1.4.2'], ['>= 2.0', '2.1.5'], ['>= 3.0', '3.0.1']], '>=1.0,<1.4.2|>=2.0,<2.1.5|>=3.0,<3.0.1'];
+        yield 'first unpatched stays open' => [[['>= 4.0', null], ['>= 3.0', '3.9.2']], '>=4.0|>=3.0,<3.9.2'];
+        yield 'last unpatched stays open' => [[['>= 3.0', '3.9.2'], ['>= 4.0', null]], '>=3.0,<3.9.2|>=4.0'];
+        yield 'middle unpatched stays open' => [[['>= 1.0', '1.4.2'], ['>= 2.0', null], ['>= 3.0', '3.0.1']], '>=1.0,<1.4.2|>=2.0|>=3.0,<3.0.1'];
+        yield 'blank patched version stays open' => [[['>= 3.0', '3.9.2'], ['>= 4.0', '']], '>=3.0,<3.9.2|>=4.0'];
+        yield 'all unpatched' => [[['>= 4.0', null], ['>= 3.0', null]], '>=4.0|>=3.0'];
+        yield 'patched below its own lower bound stays open' => [[['>= 4.0', '3.9.2'], ['>= 3.0', '3.9.2']], '>=4.0|>=3.0,<3.9.2'];
+        yield 'bounded range ignores its patched version' => [[['>= 4.0', '4.2.1'], ['< 3.9.2', '3.5.0']], '>=4.0,<4.2.1|<3.9.2'];
+        yield 'exact version beside an open-ended range' => [[['>= 1.0', '1.5.3'], ['= 2.0.0', '2.0.1']], '>=1.0,<1.5.3|=2.0.0'];
     }
 
     /**

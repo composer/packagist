@@ -19,7 +19,7 @@ use App\SecurityAdvisory\Severity;
 use App\Service\FallbackGitHubAuthProvider;
 use Composer\Semver\Constraint\Constraint;
 use Composer\Semver\VersionParser;
-use PHPUnit\Framework\Attributes\TestWith;
+use PHPUnit\Framework\Attributes\DataProviderExternal;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
 use Symfony\Component\HttpClient\MockHttpClient;
@@ -64,22 +64,24 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
         $this->assertSame('>=3.0.0-RC1,<3.7.0', $collection->getAdvisoriesForPackageName('acme/tables')[0]->affectedVersions);
     }
 
-    #[TestWith(['>= 3.0, < 3.9.2'], 'one open-ended range')]
-    #[TestWith(['>= 3.0'], 'two open-ended ranges')]
-    public function testEachOpenEndedRangeUsesItsOwnPatchedVersion(string $secondRange): void
+    /**
+     * @param list<array{string, string|null}> $ranges
+     */
+    #[DataProviderExternal(GitHubSecurityAdvisoriesSourceTest::class, 'provideAdvisoryRanges')]
+    public function testEachAdvisoryRangeUsesItsOwnPatchedVersion(array $ranges, string $expected): void
     {
+        $vulnerabilities = array_map(static fn (array $range) => ['composer', 'acme/forms', $range[0], $range[1]], $ranges);
+        // another package of the same advisory is capped on its own
+        $vulnerabilities[] = ['composer', 'acme/actions', '>= 4.0', '4.2.1'];
         $client = new MockHttpClient($this->jsonResponse([
-            $this->advisory('GHSA-aaaa-aaaa-aaaa', null, [
-                ['composer', 'acme/forms', '>= 4.0', '4.2.1'],
-                ['composer', 'acme/forms', $secondRange, '3.9.2'],
-                ['composer', 'acme/actions', '>= 4.0', '4.2.1'],
-            ]),
+            $this->advisory('GHSA-aaaa-aaaa-aaaa', null, $vulnerabilities),
         ]));
 
         $collection = $this->createSource($client)->getAdvisories(123, ['acme'])['advisories'] ?? null;
 
         $this->assertNotNull($collection);
-        $this->assertSame('>=4.0,<4.2.1|>=3.0,<3.9.2', $collection->getAdvisoriesForPackageName('acme/forms')[0]->affectedVersions);
+        $this->assertCount(1, $collection->getAdvisoriesForPackageName('acme/forms'));
+        $this->assertSame($expected, $collection->getAdvisoriesForPackageName('acme/forms')[0]->affectedVersions);
         $this->assertSame('>=4.0,<4.2.1', $collection->getAdvisoriesForPackageName('acme/actions')[0]->affectedVersions);
     }
 
