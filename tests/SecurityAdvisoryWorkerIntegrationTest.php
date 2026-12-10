@@ -420,6 +420,38 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
         $this->assertSame('CVE-2026-0001', $advisories[0]->getCve());
     }
 
+    public function testANewRepositoryAdvisoryWithAnInvalidRangeWaitsForTheGlobalCopy(): void
+    {
+        $main = self::createPackage('acme/acme', 'https://github.com/acme/monorepo', 'github.com/1');
+        $this->store($main);
+        $repositorySource = GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME;
+        $repositoryCopy = $this->remoteAdvisory('GHSA-0001', 'acme/forms', null, ['GHSA-0001'], $repositorySource, '<8.2.5and<9.1.0');
+        $repo = $this->getEM()->getRepository(SecurityAdvisory::class);
+
+        $this->runRepositoryWorker($main, new RemoteSecurityAdvisoryCollection([
+            $repositoryCopy,
+            $this->remoteAdvisory('GHSA-0002', 'acme/actions', null, ['GHSA-0002'], $repositorySource, '<1.1'),
+        ]));
+        $this->getEM()->clear();
+        $this->assertCount(0, $repo->findByPackageName('acme/forms'));
+        $this->assertCount(1, $repo->findByPackageName('acme/actions'));
+
+        $this->runWorkerWithSource(new RemoteSecurityAdvisoryCollection([
+            $this->remoteAdvisory('GHSA-0001', 'acme/forms', null, ['GHSA-0001'], affectedVersions: '<8.2.5|>=9.0.0,<9.1.0'),
+        ]));
+        $this->getEM()->getConnection()->executeStatement('UPDATE package SET repositoryAdvisoriesChangeKey = NULL');
+        $this->runRepositoryWorker($main, new RemoteSecurityAdvisoryCollection([
+            $repositoryCopy,
+            $this->remoteAdvisory('GHSA-0002', 'acme/actions', null, ['GHSA-0002'], $repositorySource, '<1.1'),
+        ]));
+
+        $this->getEM()->clear();
+        $advisory = $repo->findOneBy(['packageName' => 'acme/forms', 'remoteId' => 'GHSA-0001']);
+        $this->assertNotNull($advisory);
+        $this->assertSame($repositorySource, $advisory->getSource());
+        $this->assertSame('<8.2.5|>=9.0.0,<9.1.0', $advisory->getAffectedVersions());
+    }
+
     public function testTheRepositoryCopyKeepsTheCveOfTheGlobalCopy(): void
     {
         $main = self::createPackage('acme/acme', 'https://github.com/acme/monorepo', 'github.com/1');
@@ -673,13 +705,13 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
     /**
      * @param list<string> $aliases
      */
-    private function remoteAdvisory(string $remoteId, string $packageName, ?string $cve, array $aliases = [], string $source = GitHubSecurityAdvisoriesSource::SOURCE_NAME): RemoteSecurityAdvisory
+    private function remoteAdvisory(string $remoteId, string $packageName, ?string $cve, array $aliases = [], string $source = GitHubSecurityAdvisoriesSource::SOURCE_NAME, string $affectedVersions = '^1.0'): RemoteSecurityAdvisory
     {
         return new RemoteSecurityAdvisory(
             $remoteId,
             'Advisory '.($cve ?? $remoteId),
             $packageName,
-            '^1.0',
+            $affectedVersions,
             'https://example.org/'.$remoteId,
             $cve,
             new \DateTimeImmutable('2024-01-01 00:00:00'),

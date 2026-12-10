@@ -13,12 +13,24 @@
 namespace App\SecurityAdvisory;
 
 use Composer\Pcre\Preg;
+use Composer\Semver\VersionParser;
 
 class AdvisoryParser
 {
     public static function isValidCve(?string $cve): bool
     {
         return $cve && Preg::isMatch('#^CVE-[0-9]{4}-[0-9]{4,}$#', $cve);
+    }
+
+    public static function isValidVersionConstraint(string $constraint): bool
+    {
+        try {
+            new VersionParser()->parseConstraints($constraint);
+        } catch (\UnexpectedValueException) {
+            return false;
+        }
+
+        return true;
     }
 
     public static function isValidGhsa(?string $ghsa): bool

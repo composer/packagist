@@ -132,7 +132,7 @@ class SecurityAdvisory
             || $this->title !== $advisory->title
             || $this->link !== $advisory->link
             || $this->cve !== $this->resolveCve($advisory)
-            || $this->affectedVersions !== $advisory->affectedVersions
+            || $this->affectedVersions !== $this->resolveAffectedVersions($advisory)
             || $this->reportedAt != $advisory->date
             || $this->composerRepository !== $advisory->composerRepository
             || ($this->severity !== $advisory->severity && $advisory->severity)
@@ -150,7 +150,7 @@ class SecurityAdvisory
         $this->title = $advisory->title;
         $this->link = $advisory->link;
         $this->cve = $initialCopy ? $advisory->cve : $this->resolveCve($advisory);
-        $this->affectedVersions = $advisory->affectedVersions;
+        $this->affectedVersions = $initialCopy ? $advisory->affectedVersions : $this->resolveAffectedVersions($advisory);
         $this->composerRepository = $advisory->composerRepository;
 
         // only update if the date is different to avoid ending up with a new datetime object which doctrine will want to update in the DB for nothing
@@ -161,6 +161,18 @@ class SecurityAdvisory
         if ($initialCopy && $advisory->severity) {
             $this->severity = $advisory->severity;
         }
+    }
+
+    /**
+     * A repository advisory's range is what maintainers typed, which is not always a valid constraint
+     */
+    private function resolveAffectedVersions(RemoteSecurityAdvisory $advisory): string
+    {
+        if (GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME === $advisory->source && !AdvisoryParser::isValidVersionConstraint($advisory->affectedVersions)) {
+            return $this->affectedVersions;
+        }
+
+        return $advisory->affectedVersions;
     }
 
     /**

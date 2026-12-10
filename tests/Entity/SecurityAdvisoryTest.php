@@ -330,13 +330,51 @@ class SecurityAdvisoryTest extends TestCase
         $this->assertNull($advisory->getCve());
     }
 
-    private function generateRepositoryAdvisory(string $ghsaId, string $packageName): RemoteSecurityAdvisory
+    public function testTheRepositorySourceTakingOverReplacesTheGlobalRange(): void
+    {
+        $globalAdvisory = $this->generateGitHubAdvisory(null, ['GHSA-1234-1234-1234'], affectedVersions: '>=4.2.0,<4.2.3');
+        $advisory = new SecurityAdvisory($globalAdvisory, $globalAdvisory->source);
+        $repositoryAdvisory = $this->generateRepositoryAdvisory('GHSA-1234-1234-1234', 'symfony/framework-bundle', '>=4.2.0,<4.2.4');
+
+        $advisory->addSource($repositoryAdvisory->id, $repositoryAdvisory->source, null, $repositoryAdvisory->aliases);
+        $advisory->updateAdvisory($repositoryAdvisory);
+
+        $this->assertSame(GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME, $advisory->getSource());
+        $this->assertSame('>=4.2.0,<4.2.4', $advisory->getAffectedVersions());
+    }
+
+    public function testAnInvalidRepositoryRangeDoesNotReplaceTheGlobalRange(): void
+    {
+        $globalAdvisory = $this->generateGitHubAdvisory(null, ['GHSA-1234-1234-1234'], affectedVersions: '<8.2.5|>=9.0.0,<9.1.0');
+        $advisory = new SecurityAdvisory($globalAdvisory, $globalAdvisory->source);
+        $repositoryAdvisory = $this->generateRepositoryAdvisory('GHSA-1234-1234-1234', 'symfony/framework-bundle', '<8.2.5and<9.1.0');
+
+        $advisory->addSource($repositoryAdvisory->id, $repositoryAdvisory->source, null, $repositoryAdvisory->aliases);
+        $advisory->updateAdvisory($repositoryAdvisory);
+
+        $this->assertSame(GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME, $advisory->getSource());
+        $this->assertSame($repositoryAdvisory->link, $advisory->getLink());
+        $this->assertSame('<8.2.5|>=9.0.0,<9.1.0', $advisory->getAffectedVersions());
+    }
+
+    public function testAnInvalidRepositoryRangeDoesNotReplaceAValidOne(): void
+    {
+        $advisory = new SecurityAdvisory($this->generateRepositoryAdvisory('GHSA-1234-1234-1234', 'symfony/framework-bundle', '<1.0'), GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME);
+
+        $advisory->updateAdvisory($this->generateRepositoryAdvisory('GHSA-1234-1234-1234', 'symfony/framework-bundle', '<1.1'));
+        $this->assertSame('<1.1', $advisory->getAffectedVersions());
+
+        $advisory->updateAdvisory($this->generateRepositoryAdvisory('GHSA-1234-1234-1234', 'symfony/framework-bundle', '<1.1and<2.1'));
+        $this->assertSame('<1.1', $advisory->getAffectedVersions());
+    }
+
+    private function generateRepositoryAdvisory(string $ghsaId, string $packageName, string $affectedVersions = '<1.0'): RemoteSecurityAdvisory
     {
         return new RemoteSecurityAdvisory(
             $ghsaId,
             'Tile',
             $packageName,
-            '<1.0',
+            $affectedVersions,
             'https://github.com/symfony/symfony/security/advisories/'.$ghsaId,
             null,
             new \DateTimeImmutable('2026-11-28'),
@@ -351,13 +389,13 @@ class SecurityAdvisoryTest extends TestCase
     /**
      * @param list<string> $aliases
      */
-    private function generateGitHubAdvisory(?Severity $severity, array $aliases = [], ?string $cve = null): RemoteSecurityAdvisory
+    private function generateGitHubAdvisory(?Severity $severity, array $aliases = [], ?string $cve = null, string $affectedVersions = ''): RemoteSecurityAdvisory
     {
         return new RemoteSecurityAdvisory(
             'GHSA-1234-1234-1234',
             'Tile',
             'symfony/framework-bundle',
-            '',
+            $affectedVersions,
             'https://github.com/advisories/GHSA-1234-1234-1234',
             $cve,
             new \DateTimeImmutable(),

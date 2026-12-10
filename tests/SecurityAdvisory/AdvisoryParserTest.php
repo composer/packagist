@@ -45,6 +45,19 @@ class AdvisoryParserTest extends TestCase
         $this->assertSame($expected, AdvisoryParser::isValidGhsa($ghsa));
     }
 
+    #[TestWith([true, '>=3.3.8,<3.3.15'])]
+    #[TestWith([true, '<5.4.52|>=6,<6.4.40'])]
+    #[TestWith([true, 'v4.6.*'])]
+    #[TestWith([false, '<8.2.5and<9.1.0'])]
+    #[TestWith([false, '0.3.0andbelow'])]
+    #[TestWith([false, '<=2026.1(latest)'])]
+    #[TestWith([true, '11.x'])]
+    #[TestWith([false, ''])]
+    public function testIsValidVersionConstraint(bool $expected, string $constraint): void
+    {
+        $this->assertSame($expected, AdvisoryParser::isValidVersionConstraint($constraint));
+    }
+
     public function testNormalizeIdentifiers(): void
     {
         $this->assertSame(

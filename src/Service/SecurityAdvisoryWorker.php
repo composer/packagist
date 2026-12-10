@@ -16,7 +16,10 @@ use App\Entity\Job;
 use App\Entity\Package;
 use App\Entity\SecurityAdvisory;
 use App\EventListener\SecurityAdvisoryUpdateListener;
+use App\SecurityAdvisory\AdvisoryParser;
+use App\SecurityAdvisory\FriendsOfPhpSecurityAdvisoriesSource;
 use App\SecurityAdvisory\GitHubRepositorySecurityAdvisoriesSource;
+use App\SecurityAdvisory\RemoteSecurityAdvisory;
 use App\SecurityAdvisory\RemoteSecurityAdvisoryCollection;
 use App\SecurityAdvisory\SecurityAdvisoryResolver;
 use App\SecurityAdvisory\SecurityAdvisorySourceInterface;
@@ -144,6 +147,9 @@ class SecurityAdvisoryWorker
 
         // Such an advisory still holds its (package, CVE) key, so one for the same CVE can't be stored next to it
         $skipped = [];
+        // an unknown advisory whose range is no valid constraint waits for the GitHub Advisory Database's copy
+        $invalidRanges = [];
+        $rangeChanges = [];
         $keptAdvisories = [];
         foreach ($remoteAdvisories->getPackageNames() as $packageName) {
             foreach ($remoteAdvisories->getAdvisoriesForPackageName($packageName) as $remoteAdvisory) {
@@ -151,11 +157,28 @@ class SecurityAdvisoryWorker
                     $skipped[] = $remoteAdvisory->id.' ('.$packageName.')';
                     continue;
                 }
+                $known = self::findKnown($remoteAdvisory, $existingAdvisories);
+                if (null === $known && !AdvisoryParser::isValidVersionConstraint($remoteAdvisory->affectedVersions)) {
+                    $invalidRanges[] = $remoteAdvisory->id.' ('.$packageName.': '.$remoteAdvisory->affectedVersions.')';
+                    continue;
+                }
+                // FriendsOfPHP's range wins, so only log what is going to replace the stored range
+                if (null !== $known && FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME !== $known->getSource() && $known->getAffectedVersions() !== $remoteAdvisory->affectedVersions) {
+                    $rangeChanges[] = $remoteAdvisory->id.' ('.$packageName.': '.$known->getAffectedVersions().' -> '.$remoteAdvisory->affectedVersions.(AdvisoryParser::isValidVersionConstraint($remoteAdvisory->affectedVersions) ? '' : ', invalid so ignored').')';
+                }
                 $keptAdvisories[] = $remoteAdvisory;
             }
         }
         if (\count($skipped) > 0) {
             $this->logger->info('Skipped GitHub repository advisories whose CVE an advisory of another repository holds.', ['repository' => $repositoryId, 'advisories' => $skipped]);
+        }
+        if (\count($invalidRanges) > 0) {
+            $this->logger->info('Skipped new GitHub repository advisories with an invalid version range.', ['repository' => $repositoryId, 'advisories' => $invalidRanges]);
+        }
+        if (\count($rangeChanges) > 0) {
+            $this->logger->info('GitHub repository advisories report a version range other than the stored one.', ['repository' => $repositoryId, 'advisories' => $rangeChanges]);
+        }
+        if (\count($skipped) > 0 || \count($invalidRanges) > 0) {
             $remoteAdvisories = new RemoteSecurityAdvisoryCollection($keptAdvisories);
         }
 
@@ -170,7 +193,8 @@ class SecurityAdvisoryWorker
             'status' => Job::STATUS_COMPLETED,
             'message' => 'Fetched the advisories of the '.$repository,
             'details' => (\count($packageNames) > 0 ? 'Advisories found for '.implode(', ', $packageNames) : 'No advisories found')
-                .(\count($skipped) > 0 ? '. Skipped as an advisory of another repository holds their CVE: '.implode(', ', $skipped) : ''),
+                .(\count($skipped) > 0 ? '. Skipped as an advisory of another repository holds their CVE: '.implode(', ', $skipped) : '')
+                .(\count($invalidRanges) > 0 ? '. Skipped until the GitHub Advisory Database lists them, as their version range is invalid: '.implode(', ', $invalidRanges) : ''),
         ];
     }
 
@@ -237,5 +261,19 @@ class SecurityAdvisoryWorker
             $manager->remove($advisory);
         }
         $manager->flush();
+    }
+
+    /**
+     * @param SecurityAdvisory[] $existingAdvisories
+     */
+    private static function findKnown(RemoteSecurityAdvisory $remoteAdvisory, array $existingAdvisories): ?SecurityAdvisory
+    {
+        foreach ($existingAdvisories as $advisory) {
+            if ($advisory->getPackageName() === $remoteAdvisory->packageName && array_intersect($advisory->getIdentifiers(), $remoteAdvisory->getIdentifiers()) !== []) {
+                return $advisory;
+            }
+        }
+
+        return null;
     }
 }
