@@ -219,6 +219,49 @@ class UpdaterTest extends IntegrationTestCase
         self::assertSame('Old readme', $this->getEM()->find(PackageReadme::class, $package->getId())->contents);
     }
 
+    public function testGitHubUpdateStoresTheRepositoryId(): void
+    {
+        $package = self::createPackage('test/gh', 'https://github.com/test/gh');
+        $this->store($package);
+
+        $this->bindGitHubDriver('test/gh', ['id' => 1234, 'stargazers_count' => 42]);
+
+        $this->updater->update($this->ioMock, $this->config, $this->httpDownloader, $package, $this->repositoryMock);
+
+        self::assertSame('github.com/1234', $package->getRemoteId());
+        self::assertFalse($package->isFrozen());
+        self::assertSame(42, $package->getGitHubStars());
+    }
+
+    public function testGitHubUpdateFreezesOnRepositoryIdMismatch(): void
+    {
+        $package = self::createPackage('test/gh', 'https://github.com/test/gh', 'github.com/1234');
+        $this->store($package);
+
+        $this->bindGitHubDriver('test/gh', ['id' => 5678, 'stargazers_count' => 42]);
+
+        $this->updater->update($this->ioMock, $this->config, $this->httpDownloader, $package, $this->repositoryMock);
+
+        self::assertSame('github.com/1234', $package->getRemoteId());
+        self::assertSame(PackageFreezeReason::RemoteIdMismatch, $package->getFreezeReason());
+        self::assertNull($package->getGitHubStars());
+    }
+
+    /**
+     * @param array<string, mixed> $repoData
+     */
+    private function bindGitHubDriver(string $name, array $repoData): void
+    {
+        $branches = ['main' => 'aaaa'];
+        $this->bindDefaultBranchRepository($name, 'main', $branches);
+        $driver = $this->createStub(GitHubDriver::class);
+        $driver->method('getRootIdentifier')->willReturn('main');
+        $driver->method('getComposerInformation')->willReturn([]);
+        $driver->method('getSource')->willReturn(['type' => 'git', 'url' => 'https://github.com/'.$name, 'reference' => '']);
+        $driver->method('getRepoData')->willReturn($repoData);
+        $this->repositoryMock->method('getDriver')->willReturn($driver);
+    }
+
     /**
      * @param list<array<string, mixed>>|null $advisories null for a failed request
      */

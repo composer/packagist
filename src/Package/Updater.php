@@ -215,8 +215,8 @@ class Updater
         $remoteId = null;
         if ($driver instanceof GitHubDriver) {
             $repoData = $driver->getRepoData();
-            if (isset($repoData['repository']['id'])) {
-                $remoteId = 'github.com/'.$repoData['repository']['id'];
+            if (isset($repoData['id'])) {
+                $remoteId = 'github.com/'.$repoData['id'];
             }
         } elseif ($driver instanceof GitLabDriver) {
             $repoData = $driver->getRepoData();
