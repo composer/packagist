@@ -140,6 +140,10 @@ class GitHubSecurityAdvisoriesSourceTest extends TestCase
         yield 'several patched versions in one minor' => ['>= 1.0', '1.2.0, 1.2.5', '>=1.0'];
         yield 'one of several patched versions below lower bound' => ['>= 2.0', '1.9.3, 2.1.0', '>=2.0'];
         yield 'one of several patched versions invalid' => ['>= 1.0', '1.2.0, foo', '>=1.0'];
+        yield 'single date patched version' => ['>= 20230101', '20240101', '>=20230101,<20240101'];
+        yield 'several date patched versions' => ['>= 1.0', '20240101, 20240301', '>=1.0'];
+        yield 'several patched versions with a dev alias' => ['>= 1.0', '1.2.0, 1.x-dev', '>=1.0'];
+        yield 'several patched versions with a pre-release' => ['>= 1.0', '1.2.0-RC1, 1.4.1', '>=1.0'];
         yield 'several patched versions on a bounded range' => ['>= 1.0, < 1.5', '1.2.0, 1.4.1', '>=1.0,<1.5'];
         yield 'invalid lower bound' => ['>= foo', '1.0', '>=foo'];
         yield 'multiple ranges' => ['>=3.0.0,<3.4.0|>=4.0.0,<4.1.0', '3.4.0', '>=3.0.0,<3.4.0|>=4.0.0,<4.1.0'];

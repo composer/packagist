@@ -65,22 +65,33 @@ class GitHubSecurityAdvisoriesSource implements SecurityAdvisorySourceInterface
             $patched = [];
             foreach (explode(',', $patchedVersion) as $version) {
                 if ('' !== $version = trim($version)) {
-                    $patched[$parser->normalize($version)] = $version;
+                    $patched[] = [$parser->normalize($version), $version];
                 }
             }
         } catch (\UnexpectedValueException) {
             return $range;
         }
-        uksort($patched, static fn (string $a, string $b): int => version_compare($a, $b));
+        usort($patched, static fn (array $a, array $b): int => version_compare($a[0], $b[0]));
 
         $ranges = [];
-        foreach ($patched as $normalized => $version) {
+        $previous = null;
+        foreach ($patched as [$normalized, $version]) {
+            if ($normalized === $previous) {
+                continue;
+            }
+            // the next branch starts at the following minor, which only makes sense for stable x.y.z versions
+            if (\count($patched) > 1 && !Preg::isMatch('{^\d+\.\d+\.\d+\.\d+$}', $normalized)) {
+                return $range;
+            }
+            if (null !== $previous) {
+                [$major, $minor] = explode('.', $previous);
+                $lowerBound = $major.'.'.((int) $minor + 1).'.0-dev';
+            }
             if (!Comparator::greaterThan($normalized, $lowerBound)) {
                 return $range;
             }
-            $ranges[] = ([] === $ranges ? $range : '>='.$lowerBound).',<'.$version;
-            [$major, $minor] = explode('.', $normalized);
-            $lowerBound = $major.'.'.((int) $minor + 1).'.0-dev';
+            $ranges[] = (null === $previous ? $range : '>='.$lowerBound).',<'.$version;
+            $previous = $normalized;
         }
 
         return implode('|', $ranges);
