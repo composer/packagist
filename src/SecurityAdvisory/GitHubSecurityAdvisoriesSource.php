@@ -41,6 +41,8 @@ class GitHubSecurityAdvisoriesSource implements SecurityAdvisorySourceInterface
     /**
      * Strips GitHub's spaces (e.g. "> 1.0") so ranges match other sources', and caps an open-ended
      * ">= x" range with "< patched", as GitHub reports e.g. ">= 3.0.0-RC1" patched in 3.7.0.
+     * Several comma-separated patched versions split it into one range per branch, e.g. ">= 4.9.0"
+     * patched in "5.3.50, 5.7.12" gives ">=4.9.0,<5.3.50|>=5.4.0-dev,<5.7.12".
      * Only pass a patched version when the range is the advisory's only one for the package: with
      * several, one entry's patched version says nothing about the other branches.
      *
@@ -57,17 +59,31 @@ class GitHubSecurityAdvisoriesSource implements SecurityAdvisorySourceInterface
             return $range;
         }
 
-        $patchedVersion = trim($patchedVersion);
         $parser = new VersionParser();
         try {
-            if (!Comparator::greaterThan($parser->normalize($patchedVersion), $parser->normalize($match[1]))) {
-                return $range;
+            $lowerBound = $parser->normalize($match[1]);
+            $patched = [];
+            foreach (explode(',', $patchedVersion) as $version) {
+                if ('' !== $version = trim($version)) {
+                    $patched[$parser->normalize($version)] = $version;
+                }
             }
         } catch (\UnexpectedValueException) {
             return $range;
         }
+        uksort($patched, static fn (string $a, string $b): int => version_compare($a, $b));
 
-        return $range.',<'.$patchedVersion;
+        $ranges = [];
+        foreach ($patched as $normalized => $version) {
+            if (!Comparator::greaterThan($normalized, $lowerBound)) {
+                return $range;
+            }
+            $ranges[] = ([] === $ranges ? $range : '>='.$lowerBound).',<'.$version;
+            [$major, $minor] = explode('.', $normalized);
+            $lowerBound = $major.'.'.((int) $minor + 1).'.0-dev';
+        }
+
+        return implode('|', $ranges);
     }
 
     /**

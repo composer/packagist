@@ -131,7 +131,16 @@ class GitHubSecurityAdvisoriesSourceTest extends TestCase
         yield 'exact version' => ['= 1.5', '1.6', '=1.5'];
         yield 'patched equal to lower bound' => ['>= 1.5', '1.5.0', '>=1.5'];
         yield 'patched below lower bound' => ['>= 2.0', '1.9', '>=2.0'];
-        yield 'patched not a single version' => ['>= 1.0', '1.2.0, 2.0.1', '>=1.0'];
+        yield 'several patched versions' => ['>= 4.9.0', '5.3.50, 5.7.12', '>=4.9.0,<5.3.50|>=5.4.0-dev,<5.7.12'];
+        yield 'several patched versions across majors' => ['>= 1.0', '1.2.0, 2.0.1', '>=1.0,<1.2.0|>=1.3.0-dev,<2.0.1'];
+        yield 'three patched versions, unsorted' => ['>= 2.0', '4.1.3,2.5.1 , 3.0.2', '>=2.0,<2.5.1|>=2.6.0-dev,<3.0.2|>=3.1.0-dev,<4.1.3'];
+        yield 'several patched versions with strict lower bound' => ['> 1.0', 'v1.2.0, v1.4.1', '>1.0,<v1.2.0|>=1.3.0-dev,<v1.4.1'];
+        yield 'several patched versions with empty pieces' => ['>= 1.0', '1.2.0,, 1.4.1,', '>=1.0,<1.2.0|>=1.3.0-dev,<1.4.1'];
+        yield 'duplicate patched versions' => ['>= 1.0', '1.2.0, 1.2.0', '>=1.0,<1.2.0'];
+        yield 'several patched versions in one minor' => ['>= 1.0', '1.2.0, 1.2.5', '>=1.0'];
+        yield 'one of several patched versions below lower bound' => ['>= 2.0', '1.9.3, 2.1.0', '>=2.0'];
+        yield 'one of several patched versions invalid' => ['>= 1.0', '1.2.0, foo', '>=1.0'];
+        yield 'several patched versions on a bounded range' => ['>= 1.0, < 1.5', '1.2.0, 1.4.1', '>=1.0,<1.5'];
         yield 'invalid lower bound' => ['>= foo', '1.0', '>=foo'];
         yield 'multiple ranges' => ['>=3.0.0,<3.4.0|>=4.0.0,<4.1.0', '3.4.0', '>=3.0.0,<3.4.0|>=4.0.0,<4.1.0'];
         yield 'multiple ranges ending open' => ['>=3.0.0,<3.4.0|>=4.0.0', '3.4.0', '>=3.0.0,<3.4.0|>=4.0.0'];
