@@ -128,6 +128,8 @@ class GitHubRepositorySecurityAdvisoriesSource
 
         /** @var array<string, array<string, RemoteSecurityAdvisory>> $advisoryMap */
         $advisoryMap = [];
+        /** @var array<string, array<string, string|null>> $patchedVersions package => remote id => patched version of its only range */
+        $patchedVersions = [];
         /** @var array<string, array<string, string>> $foundPackageCves package => cve => remote id of the advisory kept for it */
         $foundPackageCves = [];
 
@@ -199,10 +201,10 @@ class GitHubRepositorySecurityAdvisoriesSource
                         continue;
                     }
 
-                    // GitHub adds spaces everywhere e.g. > 1.0, adjust to be able to match other advisories
-                    $versionRange = Preg::replace('#\s#', '', $vulnerability['vulnerable_version_range']);
+                    $versionRange = GitHubSecurityAdvisoriesSource::normalizeVersionRange($vulnerability['vulnerable_version_range'], null);
                     if (isset($advisoryMap[$packageName][$remoteId])) {
                         $advisoryMap[$packageName][$remoteId] = $advisoryMap[$packageName][$remoteId]->withAddedAffectedVersion($versionRange);
+                        $patchedVersions[$packageName][$remoteId] = null;
                         continue;
                     }
 
@@ -216,6 +218,7 @@ class GitHubRepositorySecurityAdvisoriesSource
                         $foundPackageCves[$packageName][$cve] = $remoteId;
                     }
 
+                    $patchedVersions[$packageName][$remoteId] = \is_string($vulnerability['patched_versions'] ?? null) ? $vulnerability['patched_versions'] : null;
                     $advisoryMap[$packageName][$remoteId] = new RemoteSecurityAdvisory(
                         $remoteId,
                         \is_string($advisory['summary'] ?? null) ? $advisory['summary'] : $remoteId,
@@ -235,9 +238,9 @@ class GitHubRepositorySecurityAdvisoriesSource
         }
 
         $result = [];
-        foreach ($advisoryMap as $packageAdvisories) {
-            foreach ($packageAdvisories as $packageAdvisory) {
-                $result[] = $packageAdvisory;
+        foreach ($advisoryMap as $packageName => $packageAdvisories) {
+            foreach ($packageAdvisories as $remoteId => $packageAdvisory) {
+                $result[] = $packageAdvisory->withAffectedVersions(GitHubSecurityAdvisoriesSource::normalizeVersionRange($packageAdvisory->affectedVersions, $patchedVersions[$packageName][$remoteId] ?? null));
             }
         }
 

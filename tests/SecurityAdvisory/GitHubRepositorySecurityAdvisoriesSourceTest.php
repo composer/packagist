@@ -35,6 +35,7 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
                     ['composer', 'acme/forms', '>= 4.0.0, < 4.17.1'],
                     ['composer', 'acme/forms', '>= 5.0.0, < 5.12.1'],
                     ['composer', 'acme/actions', '< 5.12.1'],
+                    ['composer', 'acme/tables', '>= 3.0.0-RC1', '3.7.0'],
                 ]),
             ]);
         });
@@ -42,7 +43,7 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
         $collection = $this->createSource($client)->getAdvisories(123, ['acme'])['advisories'] ?? null;
 
         $this->assertNotNull($collection);
-        $this->assertSame(['acme/forms', 'acme/actions'], $collection->getPackageNames());
+        $this->assertSame(['acme/forms', 'acme/actions', 'acme/tables'], $collection->getPackageNames());
 
         $forms = $collection->getAdvisoriesForPackageName('acme/forms');
         $this->assertCount(1, $forms);
@@ -57,6 +58,24 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
         $this->assertSame(Severity::HIGH, $forms[0]->severity);
 
         $this->assertSame('<5.12.1', $collection->getAdvisoriesForPackageName('acme/actions')[0]->affectedVersions);
+        $this->assertSame('>=3.0.0-RC1,<3.7.0', $collection->getAdvisoriesForPackageName('acme/tables')[0]->affectedVersions);
+    }
+
+    public function testAnAdvisoryWithSeveralRangesForAPackageIsNotCapped(): void
+    {
+        $client = new MockHttpClient($this->jsonResponse([
+            $this->advisory('GHSA-aaaa-aaaa-aaaa', null, [
+                ['composer', 'acme/forms', '>= 4.0', '4.2.1'],
+                ['composer', 'acme/forms', '>= 3.0, < 3.9.2', '3.9.2'],
+                ['composer', 'acme/actions', '>= 4.0', '4.2.1'],
+            ]),
+        ]));
+
+        $collection = $this->createSource($client)->getAdvisories(123, ['acme'])['advisories'] ?? null;
+
+        $this->assertNotNull($collection);
+        $this->assertSame('>=4.0|>=3.0,<3.9.2', $collection->getAdvisoriesForPackageName('acme/forms')[0]->affectedVersions);
+        $this->assertSame('>=4.0,<4.2.1', $collection->getAdvisoriesForPackageName('acme/actions')[0]->affectedVersions);
     }
 
     public function testOnlyKeepsComposerPackagesOfTheAllowedVendorsWithARange(): void
@@ -223,7 +242,7 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
     }
 
     /**
-     * @param list<array{string, string, string|null}> $vulnerabilities ecosystem, package name, vulnerable range
+     * @param list<array{0: string, 1: string, 2: string|null, 3?: string}> $vulnerabilities ecosystem, package name, vulnerable range, patched versions
      *
      * @return array<string, mixed>
      */
@@ -242,7 +261,7 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
             'vulnerabilities' => array_map(static fn (array $vulnerability) => [
                 'package' => ['ecosystem' => $vulnerability[0], 'name' => $vulnerability[1]],
                 'vulnerable_version_range' => $vulnerability[2],
-                'patched_versions' => null,
+                'patched_versions' => $vulnerability[3] ?? null,
             ], $vulnerabilities),
         ];
     }

@@ -19,6 +19,7 @@ use App\SecurityAdvisory\GitHubSecurityAdvisoriesSource;
 use App\SecurityAdvisory\Severity;
 use Composer\IO\BufferIO;
 use Doctrine\Persistence\ManagerRegistry;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\Stub;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
@@ -44,7 +45,7 @@ class GitHubSecurityAdvisoriesSourceTest extends TestCase
         $responseFactory = function (string $method, string $url, array $options) {
             $this->assertSame('POST', $method);
             $this->assertSame('https://api.github.com/graphql', $url);
-            $this->assertSame('{"query":"query{securityVulnerabilities(ecosystem:COMPOSER,first:100){nodes{advisory{summary,permalink,publishedAt,withdrawnAt,severity,identifiers{type,value},references{url}},vulnerableVersionRange,package{name}},pageInfo{hasNextPage,endCursor}}}"}', $options['body']);
+            $this->assertSame('{"query":"query{securityVulnerabilities(ecosystem:COMPOSER,first:100){nodes{advisory{summary,permalink,publishedAt,withdrawnAt,severity,identifiers{type,value},references{url}},vulnerableVersionRange,firstPatchedVersion{identifier},package{name}},pageInfo{hasNextPage,endCursor}}}"}', $options['body']);
 
             return new MockResponse(json_encode($this->getGraphQLResultFirstPage(false)), ['http_code' => 200, 'response_headers' => ['Content-Type' => 'application/json; charset=utf-8']]);
         };
@@ -82,6 +83,69 @@ class GitHubSecurityAdvisoriesSourceTest extends TestCase
         $this->assertSame(Severity::MEDIUM, $advisories[1]->severity);
     }
 
+    public function testOpenEndedRangeIsCappedByThePatchedVersion(): void
+    {
+        $client = new MockHttpClient(new MockResponse(json_encode(['data' => ['securityVulnerabilities' => [
+            'nodes' => [
+                $this->graphQlPackageNode('GHSA-aaaa-aaaa-aaaa', 'vendor/package', '>= 3.0.0-RC1', 'CVE-2026-0001', 'Open ended', '2026-12-01T10:00:00Z', patchedVersion: '3.7.0'),
+            ],
+            'pageInfo' => ['hasNextPage' => false, 'endCursor' => null],
+        ]]]), ['http_code' => 200, 'response_headers' => ['Content-Type' => 'application/json']]));
+
+        $source = new GitHubSecurityAdvisoriesSource($client, new NullLogger(), $this->providerManager, [], $this->doctrine);
+        $advisories = $source->getAdvisories(new BufferIO())?->getAdvisoriesForPackageName('vendor/package');
+
+        $this->assertNotNull($advisories);
+        $this->assertSame('>=3.0.0-RC1,<3.7.0', $advisories[0]->affectedVersions);
+    }
+
+    public function testAdvisoryWithSeveralRangesIsNotCapped(): void
+    {
+        $client = new MockHttpClient(new MockResponse(json_encode(['data' => ['securityVulnerabilities' => [
+            'nodes' => [
+                $this->graphQlPackageNode('GHSA-aaaa-aaaa-aaaa', 'vendor/package', '>= 4.0', 'CVE-2026-0001', 'Two branches', '2026-12-01T10:00:00Z', patchedVersion: '4.2.1'),
+                $this->graphQlPackageNode('GHSA-aaaa-aaaa-aaaa', 'vendor/package', '>= 3.0, < 3.9.2', 'CVE-2026-0001', 'Two branches', '2026-12-01T10:00:00Z', patchedVersion: '3.9.2'),
+            ],
+            'pageInfo' => ['hasNextPage' => false, 'endCursor' => null],
+        ]]]), ['http_code' => 200, 'response_headers' => ['Content-Type' => 'application/json']]));
+
+        $source = new GitHubSecurityAdvisoriesSource($client, new NullLogger(), $this->providerManager, [], $this->doctrine);
+        $advisories = $source->getAdvisories(new BufferIO())?->getAdvisoriesForPackageName('vendor/package');
+
+        $this->assertNotNull($advisories);
+        $this->assertCount(1, $advisories);
+        $this->assertSame('>=4.0|>=3.0,<3.9.2', $advisories[0]->affectedVersions);
+    }
+
+    /**
+     * @return iterable<string, array{string, string|null, string}>
+     */
+    public static function provideVersionRanges(): iterable
+    {
+        yield 'open ended' => ['>= 3.0.0-RC1', '3.7.0', '>=3.0.0-RC1,<3.7.0'];
+        yield 'strict open ended' => ['> 1.0', '1.0.1', '>1.0,<1.0.1'];
+        yield 'patched is trimmed' => ['>= 1.0', ' v1.2.0 ', '>=1.0,<v1.2.0'];
+        yield 'no patched version' => ['>= 1.0', null, '>=1.0'];
+        yield 'already bounded' => ['>= 1.0, < 1.5', '1.5', '>=1.0,<1.5'];
+        yield 'upper bound only' => ['< 1.5', '1.5', '<1.5'];
+        yield 'exact version' => ['= 1.5', '1.6', '=1.5'];
+        yield 'patched equal to lower bound' => ['>= 1.5', '1.5.0', '>=1.5'];
+        yield 'patched below lower bound' => ['>= 2.0', '1.9', '>=2.0'];
+        yield 'patched not a single version' => ['>= 1.0', '1.2.0, 2.0.1', '>=1.0'];
+        yield 'invalid lower bound' => ['>= foo', '1.0', '>=foo'];
+        yield 'multiple ranges' => ['>=3.0.0,<3.4.0|>=4.0.0,<4.1.0', '3.4.0', '>=3.0.0,<3.4.0|>=4.0.0,<4.1.0'];
+        yield 'multiple ranges ending open' => ['>=3.0.0,<3.4.0|>=4.0.0', '3.4.0', '>=3.0.0,<3.4.0|>=4.0.0'];
+        yield 'multiple ranges with ||' => ['>=3.0.0,<3.4.0 || >=4.0.0', '4.1.0', '>=3.0.0,<3.4.0||>=4.0.0'];
+        yield 'space separated and' => ['>=1.0 <1.5', '2.0', '>=1.0<1.5'];
+        yield 'not equal' => ['>=1.0,!=1.2', '1.5', '>=1.0,!=1.2'];
+    }
+
+    #[DataProvider('provideVersionRanges')]
+    public function testNormalizeVersionRange(string $range, ?string $patchedVersion, string $expected): void
+    {
+        $this->assertSame($expected, GitHubSecurityAdvisoriesSource::normalizeVersionRange($range, $patchedVersion));
+    }
+
     public function testWithPagination(): void
     {
         $this->providerManager
@@ -99,11 +163,11 @@ class GitHubSecurityAdvisoriesSourceTest extends TestCase
             $counter++;
             switch ($counter) {
                 case 1:
-                    $this->assertSame('{"query":"query{securityVulnerabilities(ecosystem:COMPOSER,first:100){nodes{advisory{summary,permalink,publishedAt,withdrawnAt,severity,identifiers{type,value},references{url}},vulnerableVersionRange,package{name}},pageInfo{hasNextPage,endCursor}}}"}', $options['body']);
+                    $this->assertSame('{"query":"query{securityVulnerabilities(ecosystem:COMPOSER,first:100){nodes{advisory{summary,permalink,publishedAt,withdrawnAt,severity,identifiers{type,value},references{url}},vulnerableVersionRange,firstPatchedVersion{identifier},package{name}},pageInfo{hasNextPage,endCursor}}}"}', $options['body']);
 
                     return new MockResponse(json_encode($this->getGraphQLResultFirstPage(true)), ['http_code' => 200, 'response_headers' => ['Content-Type' => 'application/json; charset=utf-8']]);
                 case 2:
-                    $this->assertSame('{"query":"query{securityVulnerabilities(ecosystem:COMPOSER,first:100,after:\u0022Y3Vyc29yOnYyOpK5MjAyMC0wOS0yNFQxODoyMzo0MyswMjowMM0T9A==\u0022){nodes{advisory{summary,permalink,publishedAt,withdrawnAt,severity,identifiers{type,value},references{url}},vulnerableVersionRange,package{name}},pageInfo{hasNextPage,endCursor}}}"}', $options['body']);
+                    $this->assertSame('{"query":"query{securityVulnerabilities(ecosystem:COMPOSER,first:100,after:\u0022Y3Vyc29yOnYyOpK5MjAyMC0wOS0yNFQxODoyMzo0MyswMjowMM0T9A==\u0022){nodes{advisory{summary,permalink,publishedAt,withdrawnAt,severity,identifiers{type,value},references{url}},vulnerableVersionRange,firstPatchedVersion{identifier},package{name}},pageInfo{hasNextPage,endCursor}}}"}', $options['body']);
 
                     return new MockResponse(json_encode($this->getGraphQLResultSecondPage()), ['http_code' => 200, 'response_headers' => ['Content-Type' => 'application/json; charset=utf-8']]);
             }
@@ -152,7 +216,7 @@ class GitHubSecurityAdvisoriesSourceTest extends TestCase
         $responseFactory = function (string $method, string $url, array $options) {
             $this->assertSame('POST', $method);
             $this->assertSame('https://api.github.com/graphql', $url);
-            $this->assertSame('{"query":"query{securityVulnerabilities(ecosystem:COMPOSER,first:100){nodes{advisory{summary,permalink,publishedAt,withdrawnAt,severity,identifiers{type,value},references{url}},vulnerableVersionRange,package{name}},pageInfo{hasNextPage,endCursor}}}"}', $options['body']);
+            $this->assertSame('{"query":"query{securityVulnerabilities(ecosystem:COMPOSER,first:100){nodes{advisory{summary,permalink,publishedAt,withdrawnAt,severity,identifiers{type,value},references{url}},vulnerableVersionRange,firstPatchedVersion{identifier},package{name}},pageInfo{hasNextPage,endCursor}}}"}', $options['body']);
 
             return new MockResponse(json_encode($this->getGraphQLResultPageWithMultipleCvePerPackage()), ['http_code' => 200, 'response_headers' => ['Content-Type' => 'application/json; charset=utf-8']]);
         };
@@ -348,7 +412,7 @@ class GitHubSecurityAdvisoriesSourceTest extends TestCase
         ];
     }
 
-    private function graphQlPackageNode(string $advisoryId, string $packageName, string $range, string $cve, string $summary, string $publishedAt, ?string $withdrawnAt = null): array
+    private function graphQlPackageNode(string $advisoryId, string $packageName, string $range, string $cve, string $summary, string $publishedAt, ?string $withdrawnAt = null, ?string $patchedVersion = null): array
     {
         return [
             'advisory' => [
@@ -364,6 +428,7 @@ class GitHubSecurityAdvisoriesSourceTest extends TestCase
                 'references' => [],
             ],
             'vulnerableVersionRange' => $range,
+            'firstPatchedVersion' => null === $patchedVersion ? null : ['identifier' => $patchedVersion],
             'package' => [
                 'name' => $packageName,
             ],
