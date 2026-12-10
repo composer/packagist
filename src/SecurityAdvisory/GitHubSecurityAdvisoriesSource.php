@@ -43,11 +43,17 @@ class GitHubSecurityAdvisoriesSource implements SecurityAdvisorySourceInterface
      * ">= x" range with "< patched", as GitHub reports e.g. ">= 3.0.0-RC1" patched in 3.7.0.
      * Only pass a patched version when the range is the advisory's only one for the package: with
      * several, one entry's patched version says nothing about the other branches.
+     *
+     * A space between two constraints is kept, as it means AND (">= 9.0 <= 9.5" from repository
+     * advisories), and so are the spaces of a hyphen range ("1.0 - 2.0").
      */
     public static function normalizeVersionRange(string $range, ?string $patchedVersion): string
     {
-        $range = Preg::replace('#\s#', '', $range);
-        if (null === $patchedVersion || !Preg::isMatchStrictGroups('{^>=?([^,|<>=!]+)$}', $range, $match)) {
+        $range = Preg::replace('{\s*(?:&&|\band\b)\s*}i', ' ', $range);
+        $range = trim(Preg::replace('{\s+}', ' ', $range));
+        $range = Preg::replace('{([<>=!]+) }', '$1', $range);
+        $range = Preg::replace('{ ?(\|\||[,|]) ?}', '$1', $range);
+        if (null === $patchedVersion || !Preg::isMatchStrictGroups('{^>=?([^,|<>=!\s]+)$}', $range, $match)) {
             return $range;
         }
 
