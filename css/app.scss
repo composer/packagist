@@ -1570,9 +1570,6 @@ input:focus:user-invalid, textarea:focus:user-invalid, select:focus:user-invalid
 
 .package h2.title {
     margin-bottom: -1px !important;
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
 }
 #view-package-page .package-header {
     border-bottom: 1px solid var(--color-brand-orange);
@@ -1581,6 +1578,9 @@ input:focus:user-invalid, textarea:focus:user-invalid, select:focus:user-invalid
 #view-package-page h2.title {
     border-bottom: 0;
     margin-bottom: 0 !important;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
 }
 .package .force-update-trigger {
     cursor: pointer;
