@@ -164,6 +164,11 @@ class GitHubSecurityAdvisoriesSourceTest extends TestCase
         yield 'space separated and per branch with commas' => ['>= 9.0.0 <= 9.5.19, >= 10.0.0 <= 10.4.5', null, '>=9.0.0 <=9.5.19|>=10.0.0 <=10.4.5'];
         yield 'commas between single bounds stay and' => ['>= 1.0, < 1.5, != 1.2', null, '>=1.0,<1.5,!=1.2'];
         yield 'commas with a single bound stay and' => ['1.0.0-1.4.2, != 1.2.0', null, '1.0.0 - 1.4.2,!=1.2.0'];
+        yield 'hyphen ranges per branch after an upper bound' => ['<10.4.57, 11.0.0-11.5.50, 14.0.0-14.3.2', null, '<10.4.57|11.0.0 - 11.5.50|14.0.0 - 14.3.2'];
+        yield 'hyphen range then an open-ended branch' => ['1.0.0-1.4.2, >= 2.0.0', null, '1.0.0 - 1.4.2|>=2.0.0'];
+        yield 'branches are split within each alternative' => ['1.0.0-1.4.2 || 2.0.0, 3.0.0', null, '1.0.0 - 1.4.2||2.0.0|3.0.0'];
+        yield 'commas around an exclusion that still match stay and' => ['>= 1.0 != 1.2, 2.0.0', null, '>=1.0 !=1.2,2.0.0'];
+        yield 'hyphen after an operator is left alone' => ['>=1.0.0-1.4.2', null, '>=1.0.0-1.4.2'];
         yield 'pre-release is not a hyphen range' => ['>= 3.0.0-RC1, < 3.7.0', null, '>=3.0.0-RC1,<3.7.0'];
         yield 'numeric pre-release suffix is not a hyphen range' => ['1.0.0-1', null, '1.0.0-1'];
         yield 'hyphen range of pre-releases is left alone' => ['1.0.0-beta1-1.4.2', null, '1.0.0-beta1-1.4.2'];

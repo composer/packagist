@@ -18,6 +18,7 @@ use App\Model\ProviderManager;
 use Composer\IO\ConsoleIO;
 use Composer\Pcre\Preg;
 use Composer\Semver\Comparator;
+use Composer\Semver\Intervals;
 use Composer\Semver\VersionParser;
 use Doctrine\Persistence\ManagerRegistry;
 use Psr\Log\LoggerInterface;
@@ -48,7 +49,7 @@ class GitHubSecurityAdvisoriesSource implements SecurityAdvisorySourceInterface
      *
      * A space between two constraints is kept, as it means AND (">= 9.0 <= 9.5" from repository
      * advisories), and so are the spaces of a hyphen range ("1.0 - 2.0"), which are added when missing.
-     * Commas between complete ranges mean OR ("9.0 - 9.5, 10.0 - 10.4"), so they become "|".
+     * Commas that would make a range match nothing mean OR ("< 9.0, 9.0 - 9.5, 10.0 - 10.4"), so they become "|".
      */
     public static function normalizeVersionRange(string $range, ?string $patchedVersion): string
     {
@@ -56,14 +57,8 @@ class GitHubSecurityAdvisoriesSource implements SecurityAdvisorySourceInterface
         $range = trim(Preg::replace('{\s+}', ' ', $range));
         $range = Preg::replace('{([<>=!^~]+) }', '$1', $range);
         $range = Preg::replace('{ ?(\|\||[,|]) ?}', '$1', $range);
-        $range = Preg::replace('{(?<![\w.-])(v?\d+(?:\.\d+)*) ?- ?(v?\d+(?:\.\d+)+)(?![\w.-])}', '$1 - $2', $range);
-        if (!str_contains($range, '|') && str_contains($range, ',')) {
-            $parts = explode(',', $range);
-            $completeRanges = array_filter($parts, static fn (string $part): bool => Preg::isMatch('{^(?:[^ <>=!^~]+|[<>=!^~]+[^ ]+ [<>=!^~]+[^ ]+|[^ ]+ - [^ ]+)$}', $part));
-            if (\count($completeRanges) === \count($parts)) {
-                $range = implode('|', $parts);
-            }
-        }
+        $range = Preg::replace('{(?<![\w.<>=!^~-])(v?\d+(?:\.\d+)*) ?- ?(v?\d+(?:\.\d+)+)(?![\w.-])}', '$1 - $2', $range);
+        $range = implode('|', array_map(self::joinBranches(...), explode('|', $range)));
         if (null === $patchedVersion || !Preg::isMatchStrictGroups('{^>=?([^,|<>=!\s]+)$}', $range, $match)) {
             return $range;
         }
@@ -104,6 +99,25 @@ class GitHubSecurityAdvisoriesSource implements SecurityAdvisorySourceInterface
         }
 
         return implode('|', $ranges);
+    }
+
+    private static function joinBranches(string $range): string
+    {
+        if (!str_contains($range, ',')) {
+            return $range;
+        }
+
+        try {
+            $intervals = Intervals::get(new VersionParser()->parseConstraints($range));
+        } catch (\UnexpectedValueException) {
+            return $range;
+        }
+
+        if ([] === $intervals['numeric'] && [] === $intervals['branches']['names'] && !$intervals['branches']['exclude']) {
+            return str_replace(',', '|', $range);
+        }
+
+        return $range;
     }
 
     /**
