@@ -163,6 +163,7 @@ class GitHubSecurityAdvisoriesSourceTest extends TestCase
         yield 'not equal' => ['>=1.0,!=1.2', '1.5', '>=1.0,!=1.2'];
         yield 'reversed less than or equal' => ['=< 8.6.3', null, '<=8.6.3'];
         yield 'reversed operators in a range' => ['=>1.0, =<1.5', null, '>=1.0,<=1.5'];
+        yield 'reversed operators with a space inside' => ['= > 1.0, = < 1.5', null, '>=1.0,<=1.5'];
         yield 'reversed greater than or equal is capped' => ['=> 1.0', '1.2', '>=1.0,<1.2'];
         yield 'exact version is kept' => ['== 1.0', null, '==1.0'];
         yield 'spaced <' => ['< 1.5', null, '<1.5'];

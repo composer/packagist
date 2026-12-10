@@ -53,8 +53,8 @@ class GitHubSecurityAdvisoriesSource implements SecurityAdvisorySourceInterface
     {
         $range = Preg::replace('{\s*(?:&&|\band\b)\s*}i', ' ', $range);
         $range = trim(Preg::replace('{\s+}', ' ', $range));
-        $range = Preg::replace('{(?<![<>=!])=([<>])(?![<>=])}', '$1=', $range);
         $range = Preg::replace('{([<>=!^~]+) }', '$1', $range);
+        $range = Preg::replace('{(?<![<>=!])=([<>])(?![<>=])}', '$1=', $range);
         $range = Preg::replace('{ ?(\|\||[,|]) ?}', '$1', $range);
         if (null === $patchedVersion || !Preg::isMatchStrictGroups('{^>=?([^,|<>=!\s]+)$}', $range, $match)) {
             return $range;
