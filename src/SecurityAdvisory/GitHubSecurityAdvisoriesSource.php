@@ -77,6 +77,9 @@ class GitHubSecurityAdvisoriesSource implements SecurityAdvisorySourceInterface
         } catch (\UnexpectedValueException) {
             return $range;
         }
+        if ([] === $patched) {
+            return $range;
+        }
         usort($patched, static fn (array $a, array $b): int => version_compare($a[0], $b[0]));
 
         $ranges = [];

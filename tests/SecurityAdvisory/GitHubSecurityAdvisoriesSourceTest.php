@@ -126,6 +126,8 @@ class GitHubSecurityAdvisoriesSourceTest extends TestCase
         yield 'strict open ended' => ['> 1.0', '1.0.1', '>1.0,<1.0.1'];
         yield 'patched is trimmed' => ['>= 1.0', ' v1.2.0 ', '>=1.0,<v1.2.0'];
         yield 'no patched version' => ['>= 1.0', null, '>=1.0'];
+        yield 'empty patched version' => ['>= 1.0', '', '>=1.0'];
+        yield 'blank patched versions' => ['>= 1.0', ' , ', '>=1.0'];
         yield 'already bounded' => ['>= 1.0, < 1.5', '1.5', '>=1.0,<1.5'];
         yield 'upper bound only' => ['< 1.5', '1.5', '<1.5'];
         yield 'exact version' => ['= 1.5', '1.6', '=1.5'];
