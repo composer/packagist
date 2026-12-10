@@ -332,6 +332,10 @@ class GitHubUserMigrationWorker
             return ['message' => (string) $message, 'html' => false];
         }
 
+        if ($e->getCode() === 451) {
+            return ['message' => 'GitHub has blocked access to the repository, for example after a DMCA takedown', 'html' => false];
+        }
+
         if ($e->getCode() === 401 && str_contains($message, 'Bad credentials')) {
             return ['message' => 'Invalid credentials to access this repository', 'html' => false];
         }
