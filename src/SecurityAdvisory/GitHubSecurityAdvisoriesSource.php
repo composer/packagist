@@ -49,7 +49,9 @@ class GitHubSecurityAdvisoriesSource implements SecurityAdvisorySourceInterface
      *
      * A space between two constraints is kept, as it means AND (">= 9.0 <= 9.5" from repository
      * advisories), and so are the spaces of a hyphen range ("1.0 - 2.0"), which are added when missing.
-     * Commas that would make a range match nothing mean OR ("< 9.0, 9.0 - 9.5, 10.0 - 10.4"), so they become "|" between branches. A lower and upper bound on the same release line stay together.
+     * Commas that would make a range match nothing mean OR ("< 9.0, 9.0 - 9.5, 10.0 - 10.4"), so they become "|".
+     * Bounds listed that way are read as the branches they form in version order, so
+     * ">=8.0, <8.75, <6.20.42, >=7.0, <7.30" gives "<6.20.42|>=7.0,<7.30|>=8.0,<8.75".
      */
     public static function normalizeVersionRange(string $range, ?string $patchedVersion): string
     {
@@ -123,25 +125,52 @@ class GitHubSecurityAdvisoriesSource implements SecurityAdvisorySourceInterface
 
     private static function splitBranchList(string $range): string
     {
-        $bounds = explode(',', $range);
-        $branches = [];
+        $alternatives = str_replace(',', '|', $range);
         $parser = new VersionParser();
-
-        for ($i = 0; $i < \count($bounds); ++$i) {
-            $bound = $bounds[$i];
-            $next = $bounds[$i + 1] ?? '';
-
-            // Some advisories use commas both between branches and between the two bounds of each branch
-            if (Preg::isMatchStrictGroups('{^>=?v?(\d+)(?:\.\d+)*$}', $bound, $lower)
-                && Preg::isMatchStrictGroups('{^<=?v?(\d+)(?:\.\d+)*$}', $next, $upper)
-                && $lower[1] === $upper[1]
-                && $parser->parseConstraints($bound)->matches($parser->parseConstraints($next))
-            ) {
-                $bound .= ','.$next;
-                ++$i;
+        $bounds = $exact = $excluded = [];
+        try {
+            foreach (explode(',', $range) as $constraint) {
+                if (Preg::isMatchStrictGroups('{^([<>])=?(.+)$}', $constraint, $match)) {
+                    $bounds[] = ['upper' => '<' === $match[1], 'version' => $parser->normalize($match[2]), 'constraint' => $constraint];
+                } elseif (str_starts_with($constraint, '!=')) {
+                    $excluded[] = $constraint;
+                } elseif (Preg::isMatch('{^v?\d+(?:\.\d+)*(?:-[\w.]+)?$}', $constraint)) {
+                    $exact[] = ['version' => $parser->normalize($constraint), 'constraint' => $constraint];
+                } else {
+                    return $alternatives;
+                }
             }
+        } catch (\UnexpectedValueException) {
+            return $alternatives;
+        }
 
+        // Sorted by version, the bounds of disjoint branches alternate: an optional leading upper bound,
+        // lower/upper pairs, then an optional trailing lower bound, whichever order the advisory lists them in
+        usort($bounds, static fn (array $a, array $b): int => version_compare($a['version'], $b['version']) ?: $b['upper'] <=> $a['upper']);
+        $branches = $exact;
+        for ($i = 0, $count = \count($bounds); $i < $count; ++$i) {
+            $bound = $bounds[$i];
+            if ($bound['upper'] && 0 !== $i) {
+                return $alternatives;
+            }
+            if (!$bound['upper'] && isset($bounds[$i + 1])) {
+                if (!$bounds[$i + 1]['upper']) {
+                    return $alternatives;
+                }
+                $bound['constraint'] .= ','.$bounds[++$i]['constraint'];
+            }
             $branches[] = $bound;
+        }
+
+        usort($branches, static fn (array $a, array $b): int => version_compare($a['version'], $b['version']));
+        $branches = array_column($branches, 'constraint');
+        foreach ($excluded as $exclusion) {
+            $version = $parser->parseConstraints(substr($exclusion, 2));
+            foreach ($branches as $index => $branch) {
+                if ($parser->parseConstraints($branch)->matches($version)) {
+                    $branches[$index] .= ','.$exclusion;
+                }
+            }
         }
 
         return implode('|', $branches);
