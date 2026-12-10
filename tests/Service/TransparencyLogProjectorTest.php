@@ -30,6 +30,7 @@ use App\Tests\IntegrationTestCase;
 use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\Connection;
 use Doctrine\Persistence\ManagerRegistry;
+use Graze\DogStatsD\Client as StatsDClient;
 use PHPUnit\Framework\Attributes\TestWith;
 use Psr\Log\AbstractLogger;
 use Psr\Log\LoggerInterface;
@@ -591,8 +592,10 @@ class TransparencyLogProjectorTest extends IntegrationTestCase
 
     /**
      * Queues package_frozen records with a reason the scrubber rejects.
+     *
+     * @return list<string> the binary audit_log ids
      */
-    private function insertUnprojectableRecords(Package $package, int $count): void
+    private function insertUnprojectableRecords(Package $package, int $count): array
     {
         $conn = self::getService(Connection::class);
 
@@ -608,6 +611,8 @@ class TransparencyLogProjectorTest extends IntegrationTestCase
             [$ids],
             [ArrayParameterType::BINARY],
         );
+
+        return $ids;
     }
 
     public function testOutOfScopeQueuedRecordIsDequeuedWithoutProjecting(): void
@@ -668,6 +673,139 @@ class TransparencyLogProjectorTest extends IntegrationTestCase
         self::assertSame(0, self::getService(TransparencyLogProjector::class)->project(3600));
 
         self::assertSame(501, (int) $conn->fetchOne('SELECT COUNT(*) FROM package_transparency_log_queue'));
+    }
+
+    public function testCompletedRunIsReportedToStatsd(): void
+    {
+        $em = $this->getEM();
+        $statsd = $this->createRecordingStatsd();
+
+        $package = self::createPackage('svc/stats', 'https://github.com/svc/stats');
+        $em->persist($package);
+        $em->flush();
+
+        $this->createProjector(new NullLogger(), $statsd)->project(0);
+
+        self::assertSame([
+            'packagist.transparency_log.projector.log_entries_projected:1|c',
+            'packagist.transparency_log.projector.run:1|c|#status:completed',
+            'packagist.transparency_log.queue.oldest_age:0|g',
+        ], $statsd->messages);
+    }
+
+    /**
+     * A record that keeps failing does not stop the run, so the run still completes. The age of the
+     * oldest queued record grows with every run, and shows that the log falls behind.
+     */
+    public function testRecordThatStaysQueuedIsReportedByItsAge(): void
+    {
+        $em = $this->getEM();
+        $conn = self::getService(Connection::class);
+        $statsd = $this->createRecordingStatsd();
+
+        $package = self::createPackage('svc/stuck', 'https://github.com/svc/stuck');
+        $em->persist($package);
+        $em->flush();
+
+        $this->createProjector(new NullLogger(), $statsd)->project(0);
+        $statsd->messages = [];
+
+        $stuckId = $this->insertUnprojectableRecords($package, 1)[0];
+        $twoHoursAgo = new Ulid(Ulid::generate(new \DateTimeImmutable('-2 hours')))->toBinary();
+        $conn->executeStatement('UPDATE audit_log SET id = ? WHERE id = ?', [$twoHoursAgo, $stuckId]);
+        $conn->executeStatement('UPDATE package_transparency_log_queue SET auditLogId = ? WHERE auditLogId = ?', [$twoHoursAgo, $stuckId]);
+
+        $this->createProjector(new NullLogger(), $statsd)->project(0);
+
+        self::assertCount(4, $statsd->messages);
+        self::assertSame('packagist.transparency_log.projector.audit_records_failed:1|c', $statsd->messages[0]);
+        self::assertSame('packagist.transparency_log.projector.log_entries_projected:0|c', $statsd->messages[1]);
+        self::assertSame('packagist.transparency_log.projector.run:1|c|#status:completed', $statsd->messages[2]);
+        self::assertMatchesRegularExpression('{^packagist\.transparency_log\.queue\.oldest_age:(\d+)\|g$}', $statsd->messages[3]);
+        $age = (int) substr($statsd->messages[3], \strlen('packagist.transparency_log.queue.oldest_age:'));
+        self::assertGreaterThanOrEqual(7200, $age);
+        self::assertLessThan(7300, $age);
+    }
+
+    /**
+     * A failed run still reports the entries it committed before it stopped, and the queue age.
+     */
+    public function testFailedRunIsReportedToStatsd(): void
+    {
+        $em = $this->getEM();
+        $statsd = $this->createRecordingStatsd();
+
+        $package = self::createPackage('svc/failing', 'https://github.com/svc/failing');
+        $em->persist($package);
+        $em->flush();
+
+        $this->insertUnprojectableRecords($package, 10);
+
+        try {
+            $this->createProjector(new NullLogger(), $statsd)->project(0);
+            self::fail('Expected the run to stop after 10 consecutive failures');
+        } catch (\UnexpectedValueException) {
+        }
+
+        // The package_created record of svc/failing is projected before the 10 failing records.
+        $gauge = array_pop($statsd->messages);
+        self::assertSame(
+            [
+                ...array_fill(0, 10, 'packagist.transparency_log.projector.audit_records_failed:1|c'),
+                'packagist.transparency_log.projector.log_entries_projected:1|c',
+                'packagist.transparency_log.projector.run:1|c|#status:failed',
+            ],
+            $statsd->messages,
+        );
+        // The failing records were created during this test, so they are 0 or 1 second old.
+        self::assertMatchesRegularExpression('{^packagist\.transparency_log\.queue\.oldest_age:[01]\|g$}', (string) $gauge);
+    }
+
+    /**
+     * The queue age is read after the run. If that read fails, a failed run still throws its own
+     * exception, and a completed run still completes.
+     */
+    #[TestWith([true])]
+    #[TestWith([false])]
+    public function testQueueAgeReadFailureDoesNotChangeTheRunResult(bool $runFails): void
+    {
+        $em = $this->getEM();
+        $statsd = $this->createRecordingStatsd();
+        $logger = new class extends AbstractLogger {
+            /** @var list<array{level: mixed, message: string|\Stringable, context: array<mixed>}> */
+            public array $records = [];
+
+            public function log($level, string|\Stringable $message, array $context = []): void
+            {
+                $this->records[] = ['level' => $level, 'message' => $message, 'context' => $context];
+            }
+        };
+        $queueRepository = new class(self::getService(ManagerRegistry::class)) extends PackageTransparencyLogQueueRepository {
+            public function getOldestQueuedId(): ?Ulid
+            {
+                throw new \Doctrine\DBAL\Exception\InvalidArgumentException('database is down');
+            }
+        };
+
+        $package = self::createPackage('svc/age-read', 'https://github.com/svc/age-read');
+        $em->persist($package);
+        $em->flush();
+
+        if ($runFails) {
+            $this->insertUnprojectableRecords($package, 10);
+        }
+
+        try {
+            self::assertSame(1, $this->createProjector($logger, $statsd, $queueRepository)->project(0));
+            self::assertFalse($runFails, 'Expected the run to stop after 10 consecutive failures');
+        } catch (\UnexpectedValueException) {
+            self::assertTrue($runFails);
+        }
+
+        self::assertSame('packagist.transparency_log.projector.run:1|c|#status:'.($runFails ? 'failed' : 'completed'), end($statsd->messages));
+        $warnings = array_values(array_filter($logger->records, static fn (array $record): bool => $record['level'] === LogLevel::WARNING));
+        self::assertCount(1, $warnings);
+        self::assertSame('Could not read the age of the oldest queued transparency log record', $warnings[0]['message']);
     }
 
     /**
@@ -749,14 +887,38 @@ class TransparencyLogProjectorTest extends IntegrationTestCase
      */
     private function createProjectorLoggingTo(LoggerInterface $logger): TransparencyLogProjector
     {
+        return $this->createProjector($logger, $this->createStub(StatsDClient::class));
+    }
+
+    private function createProjector(LoggerInterface $logger, StatsDClient $statsd, ?PackageTransparencyLogQueueRepository $queueRepository = null): TransparencyLogProjector
+    {
         return new TransparencyLogProjector(
             self::getService(ManagerRegistry::class),
             self::getService(TransparencyLogScrubber::class),
             self::getService(AuditRecordRepository::class),
             self::getService(PackageTransparencyLogRepository::class),
             self::getService(PackageTransparencyLogSearchRepository::class),
-            self::getService(PackageTransparencyLogQueueRepository::class),
+            $queueRepository ?? self::getService(PackageTransparencyLogQueueRepository::class),
             $logger,
+            $statsd,
         );
+    }
+
+    /**
+     * A StatsD client that keeps each message in $messages and does not send it.
+     */
+    private function createRecordingStatsd(): StatsDClient
+    {
+        return new class extends StatsDClient {
+            /** @var list<string> */
+            public array $messages = [];
+
+            protected function sendMessages(array $messages)
+            {
+                array_push($this->messages, ...$messages);
+
+                return $this;
+            }
+        };
     }
 }
