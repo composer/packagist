@@ -20,6 +20,7 @@ use Psr\Log\NullLogger;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\NoPrivateNetworkHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
+use Symfony\Contracts\HttpClient\Exception\ServerExceptionInterface;
 
 class GitHubUserMigrationWorkerTest extends TestCase
 {
@@ -82,6 +83,35 @@ class GitHubUserMigrationWorkerTest extends TestCase
 
         self::assertCount(1, $requests);
         self::assertSame('GET', $requests[0][0]);
+    }
+
+    public function testBlockedRepositoryIsReportedAsFailedInsteadOfThrowing(): void
+    {
+        $worker = $this->createFailingWorker(451, ['message' => 'Repository access blocked', 'block' => ['reason' => 'dmca']]);
+
+        self::assertSame(
+            ['message' => 'GitHub has blocked access to the repository, for example after a DMCA takedown', 'html' => false],
+            $worker->setupWebHook('gho_token', $this->createPackage()),
+        );
+    }
+
+    public function testUnexpectedErrorIsRethrown(): void
+    {
+        $worker = $this->createFailingWorker(500, ['message' => 'Server Error']);
+
+        $this->expectException(ServerExceptionInterface::class);
+        $worker->setupWebHook('gho_token', $this->createPackage());
+    }
+
+    /**
+     * @param array<string, mixed> $body
+     */
+    private function createFailingWorker(int $status, array $body): GitHubUserMigrationWorker
+    {
+        $client = new MockHttpClient(new MockResponse(json_encode($body, \JSON_THROW_ON_ERROR), ['http_code' => $status]));
+        $httpClient = new NoPrivateNetworkHttpClient($client)->withOptions(['resolve' => ['api.github.com' => '140.82.112.6']]);
+
+        return new GitHubUserMigrationWorker(new NullLogger(), $this->createStub(ManagerRegistry::class), $httpClient, 'secret');
     }
 
     /**
