@@ -136,8 +136,27 @@ class GitHubSecurityAdvisoriesSourceTest extends TestCase
         yield 'multiple ranges' => ['>=3.0.0,<3.4.0|>=4.0.0,<4.1.0', '3.4.0', '>=3.0.0,<3.4.0|>=4.0.0,<4.1.0'];
         yield 'multiple ranges ending open' => ['>=3.0.0,<3.4.0|>=4.0.0', '3.4.0', '>=3.0.0,<3.4.0|>=4.0.0'];
         yield 'multiple ranges with ||' => ['>=3.0.0,<3.4.0 || >=4.0.0', '4.1.0', '>=3.0.0,<3.4.0||>=4.0.0'];
-        yield 'space separated and' => ['>=1.0 <1.5', '2.0', '>=1.0<1.5'];
+        yield 'space separated and' => ['>=1.0 <1.5', '2.0', '>=1.0 <1.5'];
+        yield 'space separated and with spaced operators' => ['>= 6.6.0.0  <=6.6.10.2', null, '>=6.6.0.0 <=6.6.10.2'];
+        yield 'space separated and per branch' => ['>= 9.0.0 <= 9.5.19 || >= 10.0.0 <= 10.4.5', null, '>=9.0.0 <=9.5.19||>=10.0.0 <=10.4.5'];
+        yield 'and keyword' => ['>= 8.0.0 and < 8.1.1', null, '>=8.0.0 <8.1.1'];
+        yield 'and keyword is case insensitive' => ['>= 8.0.0 AND < 8.1.1', null, '>=8.0.0 <8.1.1'];
+        yield '&&' => ['>= 26.9.20260918 && < 26.10.20261012', null, '>=26.9.20260918 <26.10.20261012'];
+        yield '&& without spaces' => ['>=1.0&&<1.5', null, '>=1.0 <1.5'];
+        yield 'hyphen range' => ['1.0.0 - 1.4.2', null, '1.0.0 - 1.4.2'];
+        yield 'leading and trailing whitespace' => ["  >= 1.0,\t< 1.5\n", null, '>=1.0,<1.5'];
+        yield 'and inside a word is kept' => ['1.0.0-candidate', null, '1.0.0-candidate'];
+        yield 'open ended with and keyword stays uncapped' => ['>= 1.0 and != 1.2', '1.5', '>=1.0 !=1.2'];
         yield 'not equal' => ['>=1.0,!=1.2', '1.5', '>=1.0,!=1.2'];
+        yield 'spaced <' => ['< 1.5', null, '<1.5'];
+        yield 'spaced <=' => ['<= 1.5', null, '<=1.5'];
+        yield 'spaced >' => ['> 1.0', null, '>1.0'];
+        yield 'spaced >=' => ['>= 1.0', null, '>=1.0'];
+        yield 'spaced =' => ['= 1.5', null, '=1.5'];
+        yield 'spaced !=' => ['>= 1.0, != 1.2', null, '>=1.0,!=1.2'];
+        yield 'spaced ~' => ['~ 1.2', null, '~1.2'];
+        yield 'spaced ^' => ['^ 1.2', null, '^1.2'];
+        yield 'spaced ^ after another bound' => ['>= 1.0 ^ 2.0', null, '>=1.0 ^2.0'];
     }
 
     #[DataProvider('provideVersionRanges')]
