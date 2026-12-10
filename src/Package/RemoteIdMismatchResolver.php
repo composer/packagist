@@ -17,7 +17,6 @@ use App\Model\DownloadManager;
 use App\SecurityAdvisory\GitHubRepositorySecurityAdvisoriesSource;
 use App\Service\FallbackGitHubAuthProvider;
 use Predis\PredisException;
-use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Contracts\HttpClient\Exception\ExceptionInterface;
@@ -28,12 +27,6 @@ use Symfony\Contracts\HttpClient\HttpClientInterface;
  */
 class RemoteIdMismatchResolver
 {
-    /**
-     * Ids stored before the updater checked them went stale unnoticed, so deleted repositories are accepted
-     * until then to let those packages recover without support requests.
-     */
-    public const GRACE_PERIOD_END = '2027-01-07 00:00:00 UTC';
-
     public const LOW_DOWNLOADS_THRESHOLD = 1000;
 
     public function __construct(
@@ -41,7 +34,6 @@ class RemoteIdMismatchResolver
         private readonly HttpClientInterface $httpClient,
         private readonly FallbackGitHubAuthProvider $fallbackGitHubAuthProvider,
         private readonly DownloadManager $downloadManager,
-        private readonly ClockInterface $clock,
         private readonly LoggerInterface $logger,
     ) {
     }
@@ -49,10 +41,6 @@ class RemoteIdMismatchResolver
     public function resolve(Package $package, string $newRemoteId, ?int $newOwnerId): RemoteIdMismatch
     {
         $knownRemoteId = (string) $package->getRemoteId();
-        if ($knownRemoteId === $newRemoteId) {
-            return new RemoteIdMismatch(RemoteIdMismatchVerdict::Matches);
-        }
-
         $knownRepositoryId = GitHubRepositorySecurityAdvisoriesSource::getRepositoryId($knownRemoteId);
         if (null === $knownRepositoryId || null === GitHubRepositorySecurityAdvisoriesSource::getRepositoryId($newRemoteId)) {
             return new RemoteIdMismatch(RemoteIdMismatchVerdict::Unsupported);
@@ -72,43 +60,12 @@ class RemoteIdMismatchResolver
         }
 
         try {
-            $popular = $this->downloadManager->getTotalDownloads($package) >= self::LOW_DOWNLOADS_THRESHOLD;
+            $downloads = $this->downloadManager->getTotalDownloads($package);
         } catch (PredisException) {
-            $popular = null;
+            return new RemoteIdMismatch(RemoteIdMismatchVerdict::Unknown);
         }
 
-        if ($this->clock->now() < new \DateTimeImmutable(self::GRACE_PERIOD_END)) {
-            return new RemoteIdMismatch(RemoteIdMismatchVerdict::GracePeriod, notifyAdmins: false !== $popular);
-        }
-
-        return match ($popular) {
-            false => new RemoteIdMismatch(RemoteIdMismatchVerdict::LowDownloads),
-            true => new RemoteIdMismatch(RemoteIdMismatchVerdict::Popular),
-            null => new RemoteIdMismatch(RemoteIdMismatchVerdict::Unknown),
-        };
-    }
-
-    /**
-     * Looks up the repository at the package URL as GitHub reports it now
-     *
-     * @return array{remoteId: string, ownerId: int|null}|false|null null if it is gone, false if the lookup failed
-     */
-    public function fetchCurrentRepository(Package $package): array|false|null
-    {
-        $components = $package->getGitHubComponents();
-        if (null === $components) {
-            throw new \InvalidArgumentException($package->getName().' is not hosted on GitHub');
-        }
-
-        $repository = $this->fetch('https://api.github.com/repos/'.$components[1].'/'.$components[2]);
-        if (!\is_array($repository)) {
-            return $repository;
-        }
-        if (!\is_int($repository['id'] ?? null)) {
-            return false;
-        }
-
-        return ['remoteId' => 'github.com/'.$repository['id'], 'ownerId' => self::getOwnerId($repository)];
+        return new RemoteIdMismatch($downloads < self::LOW_DOWNLOADS_THRESHOLD ? RemoteIdMismatchVerdict::LowDownloads : RemoteIdMismatchVerdict::Popular);
     }
 
     /**

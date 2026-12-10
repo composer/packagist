@@ -1000,13 +1000,10 @@ class Package
         }
     }
 
-    /**
-     * @param string|null $confirmedRemoteId for a remote id mismatch, the id to keep instead of adopting whatever the next crawl finds
-     */
-    public function unfreeze(?string $confirmedRemoteId = null): void
+    public function unfreeze(): void
     {
         if ($this->frozen === PackageFreezeReason::RemoteIdMismatch) {
-            $this->setRemoteId($confirmedRemoteId);
+            $this->setRemoteId(null);
         }
         $this->frozen = null;
         $this->setCrawledAt(null);
