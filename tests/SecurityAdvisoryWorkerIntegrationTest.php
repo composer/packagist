@@ -469,10 +469,39 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
         $this->assertCount(1, $advisories);
         $this->assertSame($fop->getPackagistAdvisoryId(), $advisories[0]->getPackagistAdvisoryId());
         $this->assertSame('CVE-2026-0001', $advisories[0]->getCve());
-        $this->assertSame($repositorySource, $advisories[0]->getSource());
+        $this->assertSame(FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME, $advisories[0]->getSource());
         $this->assertSame('GHSA-0001', $advisories[0]->getSourceRemoteId($repositorySource));
         $this->assertSame('acme/package/2024-01-01.yaml', $advisories[0]->getSourceRemoteId(FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME));
         $this->assertMergeAudited($repositoryAdvisoryId, $fop->getPackagistAdvisoryId());
+    }
+
+    public function testExistingRepositoryPrimarySwitchesOnFriendsOfPhpSync(): void
+    {
+        $repositorySource = GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME;
+        $friendsOfPhpSource = FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME;
+        $repositoryAdvisory = $this->remoteAdvisory('GHSA-0001', 'acme/package', 'CVE-2026-0001', source: $repositorySource);
+        $friendsOfPhpAdvisory = $this->friendsOfPhpAdvisory('CVE-2026-0001', null);
+        $advisory = new SecurityAdvisory($repositoryAdvisory, $repositorySource);
+        $advisory->addSource($friendsOfPhpAdvisory->id, $friendsOfPhpSource, null);
+        $this->store($advisory);
+
+        // Recreate the stored primary source and remote ID from before the priority order changed
+        $em = $this->getEM();
+        $em->getConnection()->update('security_advisory', [
+            'source' => $repositorySource,
+            'remoteId' => $repositoryAdvisory->id,
+        ], ['id' => $advisory->getId()]);
+        $em->clear();
+
+        $this->runWorkerWithSource(new RemoteSecurityAdvisoryCollection([$friendsOfPhpAdvisory]), $friendsOfPhpSource);
+
+        $em->clear();
+        $advisories = $em->getRepository(SecurityAdvisory::class)->findByPackageName('acme/package');
+        $this->assertCount(1, $advisories);
+        $this->assertSame($advisory->getPackagistAdvisoryId(), $advisories[0]->getPackagistAdvisoryId());
+        $this->assertSame($friendsOfPhpSource, $advisories[0]->getSource());
+        $this->assertSame($friendsOfPhpAdvisory->id, $advisories[0]->getRemoteId());
+        $this->assertSame($friendsOfPhpAdvisory->affectedVersions, $advisories[0]->getAffectedVersions());
     }
 
     public function testRepositoryAdvisoryForACveAnotherRepositoryHoldsIsSkipped(): void

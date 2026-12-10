@@ -260,20 +260,23 @@ class SecurityAdvisoryTest extends TestCase
         $this->assertSame(GitHubSecurityAdvisoriesSource::SOURCE_NAME, $advisory->getSource());
     }
 
-    public function testTheRepositorySourceTakesOverFromOtherSources(): void
+    public function testFriendsOfPhpOverridesTheRepositorySource(): void
     {
-        $friendsOfPhpRemoteAdvisory = $this->generateFriendsOfPhpRemoteAdvisory('CVE-2022-xxxx: CSRF token missing in forms', 'https://symfony.com/cve-2022-xxxx', 'CVE-2022-xxxx');
-        $advisory = new SecurityAdvisory($friendsOfPhpRemoteAdvisory, $friendsOfPhpRemoteAdvisory->source);
-        $advisory->addSource('GHSA-1234-1234-1234', GitHubSecurityAdvisoriesSource::SOURCE_NAME, null);
-
         $repositoryAdvisory = $this->generateRepositoryAdvisory('GHSA-1234-1234-1234', 'symfony/framework-bundle');
-        $advisory->addSource('GHSA-1234-1234-1234', $repositoryAdvisory->source, null);
-        $this->assertSame(GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME, $advisory->getSource());
-        $this->assertSame('GHSA-1234-1234-1234', $advisory->getRemoteId());
+        $advisory = new SecurityAdvisory($repositoryAdvisory, $repositoryAdvisory->source);
+        $advisory->addSource($repositoryAdvisory->id, GitHubSecurityAdvisoriesSource::SOURCE_NAME, null);
+        $friendsOfPhpAdvisory = $this->generateFriendsOfPhpRemoteAdvisory('FriendsOfPHP title', 'https://example.org', 'CVE-2022-24894');
 
-        // FriendsOfPHP still ranks above the GitHub database once the repository drops it
-        $this->assertTrue($advisory->removeSource(GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME));
+        $advisory->addSource($friendsOfPhpAdvisory->id, $friendsOfPhpAdvisory->source, null);
+        $advisory->updateAdvisory($friendsOfPhpAdvisory);
+        $advisory->updateAdvisory($repositoryAdvisory);
+
         $this->assertSame(FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME, $advisory->getSource());
+        $this->assertSame($friendsOfPhpAdvisory->id, $advisory->getRemoteId());
+        $this->assertSame($friendsOfPhpAdvisory->affectedVersions, $advisory->getAffectedVersions());
+
+        $this->assertTrue($advisory->removeSource(FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME));
+        $this->assertSame(GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME, $advisory->getSource());
     }
 
     public function testTheGlobalGitHubSourceDoesNotTakeOverFromFriendsOfPhp(): void

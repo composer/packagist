@@ -99,9 +99,17 @@ class SecurityAdvisory
 
     public function updateAdvisory(RemoteSecurityAdvisory $advisory): void
     {
-        $this->findSecurityAdvisorySource($advisory->source)?->update($advisory);
+        $source = $this->findSecurityAdvisorySource($advisory->source);
+        $source?->update($advisory);
 
         $now = new \DateTimeImmutable();
+
+        // Reapply source priority on sync in case the priority order is changed
+        if (null !== $source && self::getSourcePriority($source->getSource()) > self::getSourcePriority($this->source)) {
+            $this->source = $source->getSource();
+            $this->updatedAt = $now;
+        }
+
         $allSeverities = $this->sources->map(static fn (SecurityAdvisorySource $source) => $source->getSeverity())->toArray();
         if ($advisory->severity && (!$this->severity || !\in_array($this->severity, $allSeverities, true))) {
             $this->updatedAt = $now;
@@ -321,14 +329,14 @@ class SecurityAdvisory
     }
 
     /**
-     * Which source's data the advisory shows: the maintainers' own repository advisory, which they can edit
-     * directly, then FriendsOfPHP, curated by PHP developers, then the GitHub Advisory Database.
+     * FriendsOfPHP is curated by PHP developers and can override the maintainers' repository advisory.
+     * The maintainer's advisory takes precedence over the GitHub Advisory Database.
      */
     private static function getSourcePriority(string $sourceName): int
     {
         return match (true) {
-            GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME === $sourceName => 3,
-            FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME === $sourceName => 2,
+            FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME === $sourceName => 3,
+            GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME === $sourceName => 2,
             GitHubSecurityAdvisoriesSource::SOURCE_NAME === $sourceName => 1,
             default => 0,
         };
