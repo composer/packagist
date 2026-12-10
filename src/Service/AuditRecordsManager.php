@@ -13,12 +13,14 @@
 namespace App\Service;
 
 use App\Entity\AuditRecord;
+use Graze\DogStatsD\Client as StatsDClient;
 use Symfony\Component\HttpFoundation\RequestStack;
 
 class AuditRecordsManager
 {
     public function __construct(
         private readonly RequestStack $requestStack,
+        private readonly StatsDClient $statsd,
     ) {
     }
 
@@ -28,5 +30,10 @@ class AuditRecordsManager
 
         $ip = $request?->getClientIp();
         $record->setIp($ip);
+    }
+
+    public function trackInserted(AuditRecord $record): void
+    {
+        $this->statsd->increment('audit_record', tags: ['type' => $record->type->value]);
     }
 }
