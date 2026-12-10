@@ -17,6 +17,8 @@ use App\Entity\User;
 use App\Model\ProviderManager;
 use Composer\IO\ConsoleIO;
 use Composer\Pcre\Preg;
+use Composer\Semver\Comparator;
+use Composer\Semver\VersionParser;
 use Doctrine\Persistence\ManagerRegistry;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
@@ -35,6 +37,30 @@ class GitHubSecurityAdvisoriesSource implements SecurityAdvisorySourceInterface
         'CVE-2024-36610', // @see https://phpc.social/@wouterj/113588554019692959
         'CVE-2024-57610', // store.sylius.com issue incorrectly filed as general sylius vulnerability https://github.com/nca785/CVE-2024-57610
     ];
+
+    /**
+     * Strips GitHub's spaces (e.g. "> 1.0") so ranges match other sources', and caps an open-ended
+     * ">= x" range with "< patched", as GitHub reports e.g. ">= 3.0.0-RC1" patched in 3.7.0.
+     */
+    public static function normalizeVersionRange(string $range, ?string $patchedVersion): string
+    {
+        $range = Preg::replace('#\s#', '', $range);
+        if (null === $patchedVersion || !Preg::isMatchStrictGroups('{^>=?([^,|<>=!]+)$}', $range, $match)) {
+            return $range;
+        }
+
+        $patchedVersion = trim($patchedVersion);
+        $parser = new VersionParser();
+        try {
+            if (!Comparator::greaterThan($parser->normalize($patchedVersion), $parser->normalize($match[1]))) {
+                return $range;
+            }
+        } catch (\UnexpectedValueException) {
+            return $range;
+        }
+
+        return $range.',<'.$patchedVersion;
+    }
 
     /**
      * @param list<string> $fallbackGhTokens
@@ -132,8 +158,7 @@ class GitHubSecurityAdvisoriesSource implements SecurityAdvisorySourceInterface
                     continue;
                 }
 
-                // GitHub adds spaces everywhere e.g. > 1.0, adjust to be able to match other advisories
-                $versionRange = Preg::replace('#\s#', '', $node['vulnerableVersionRange']);
+                $versionRange = self::normalizeVersionRange($node['vulnerableVersionRange'], $node['firstPatchedVersion']['identifier'] ?? null);
                 if (isset($advisoryMap[$packageName][$remoteId])) {
                     $advisoryMap[$packageName][$remoteId] = $advisoryMap[$packageName][$remoteId]->withAddedAffectedVersion($versionRange);
                     continue;
@@ -231,6 +256,9 @@ class GitHubSecurityAdvisoriesSource implements SecurityAdvisorySourceInterface
                     }
                   },
                   vulnerableVersionRange,
+                  firstPatchedVersion {
+                    identifier
+                  },
                   package {
                     name
                   }

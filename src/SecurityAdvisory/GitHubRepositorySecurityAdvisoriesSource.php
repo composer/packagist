@@ -199,8 +199,10 @@ class GitHubRepositorySecurityAdvisoriesSource
                         continue;
                     }
 
-                    // GitHub adds spaces everywhere e.g. > 1.0, adjust to be able to match other advisories
-                    $versionRange = Preg::replace('#\s#', '', $vulnerability['vulnerable_version_range']);
+                    $versionRange = GitHubSecurityAdvisoriesSource::normalizeVersionRange(
+                        $vulnerability['vulnerable_version_range'],
+                        \is_string($vulnerability['patched_versions'] ?? null) ? $vulnerability['patched_versions'] : null,
+                    );
                     if (isset($advisoryMap[$packageName][$remoteId])) {
                         $advisoryMap[$packageName][$remoteId] = $advisoryMap[$packageName][$remoteId]->withAddedAffectedVersion($versionRange);
                         continue;
