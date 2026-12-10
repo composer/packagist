@@ -18,17 +18,13 @@ final readonly class RemoteIdMismatch
         public RemoteIdMismatchVerdict $verdict,
         /** Where the known repository lives now, for {@see RemoteIdMismatchVerdict::OtherOwner} */
         public ?string $knownRepositoryName = null,
-        /** Adopted, but popular enough that admins should double-check it */
-        public bool $notifyAdmins = false,
     ) {
     }
 
     public function describe(string $knownRemoteId, string $newRemoteId): string
     {
         return match ($this->verdict) {
-            RemoteIdMismatchVerdict::Matches => 'Repository id '.$newRemoteId.' matches again',
             RemoteIdMismatchVerdict::SameOwner => 'Repository '.$knownRemoteId.' was replaced by '.$newRemoteId.' from the same owner',
-            RemoteIdMismatchVerdict::GracePeriod => 'Repository '.$knownRemoteId.' was deleted, adopted '.$newRemoteId.' during the grace period',
             RemoteIdMismatchVerdict::LowDownloads => 'Repository '.$knownRemoteId.' was deleted, adopted '.$newRemoteId.' as the package has few downloads',
             RemoteIdMismatchVerdict::OtherOwner => 'Repository '.$knownRemoteId.' now lives at '.$this->knownRepositoryName.', the package URL points to '.$newRemoteId.' from another owner',
             RemoteIdMismatchVerdict::Popular => 'Repository '.$knownRemoteId.' was deleted, the package URL points to '.$newRemoteId,

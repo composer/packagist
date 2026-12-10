@@ -14,12 +14,8 @@ namespace App\Package;
 
 enum RemoteIdMismatchVerdict: string
 {
-    /** The repository at the package URL is the one we know, nothing mismatches anymore */
-    case Matches = 'matches';
     /** The account owning the known repository also owns the one now at the package URL */
     case SameOwner = 'same_owner';
-    /** The known repository was deleted, accepted blindly while the grace period runs */
-    case GracePeriod = 'grace_period';
     /** The known repository was deleted, and the package has too few downloads to be worth hijacking */
     case LowDownloads = 'low_downloads';
     /** The known repository still exists under another owner, the URL now points somewhere else */
@@ -33,7 +29,7 @@ enum RemoteIdMismatchVerdict: string
 
     public function adoptsNewId(): bool
     {
-        return \in_array($this, [self::Matches, self::SameOwner, self::GracePeriod, self::LowDownloads], true);
+        return \in_array($this, [self::SameOwner, self::LowDownloads], true);
     }
 
     public function freezes(): bool

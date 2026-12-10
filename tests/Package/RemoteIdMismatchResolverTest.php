@@ -23,7 +23,6 @@ use PHPUnit\Framework\TestCase;
 use Predis\Connection\ConnectionException;
 use Predis\Connection\NodeConnectionInterface;
 use Psr\Log\NullLogger;
-use Symfony\Component\Clock\MockClock;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
 
@@ -31,19 +30,8 @@ class RemoteIdMismatchResolverTest extends TestCase
 {
     use Fixtures;
 
-    private const BEFORE_GRACE_END = '2026-12-10 12:00:00 UTC';
-    private const AFTER_GRACE_END = '2027-01-07 00:00:00 UTC';
-
     /** @var list<string> */
     private array $requestedUrls = [];
-
-    public function testSameRemoteIdMatchesWithoutAskingGitHub(): void
-    {
-        $verdict = $this->createResolver([])->resolve($this->createGitHubPackage(), 'github.com/1', 10)->verdict;
-
-        self::assertSame(RemoteIdMismatchVerdict::Matches, $verdict);
-        self::assertSame([], $this->requestedUrls);
-    }
 
     public function testKnownRepositoryOwnedBySameAccountIsAdopted(): void
     {
@@ -55,11 +43,9 @@ class RemoteIdMismatchResolverTest extends TestCase
         self::assertSame(['https://api.github.com/repositories/1'], $this->requestedUrls);
     }
 
-    #[TestWith([self::BEFORE_GRACE_END])]
-    #[TestWith([self::AFTER_GRACE_END])]
-    public function testKnownRepositoryUnderAnotherOwnerFreezesEvenDuringTheGracePeriod(string $now): void
+    public function testKnownRepositoryUnderAnotherOwnerFreezes(): void
     {
-        $mismatch = $this->createResolver([new MockResponse(json_encode(['id' => 1, 'full_name' => 'acme-renamed/old', 'owner' => ['id' => 10]]))], $now)
+        $mismatch = $this->createResolver([new MockResponse(json_encode(['id' => 1, 'full_name' => 'acme-renamed/old', 'owner' => ['id' => 10]]))])
             ->resolve($this->createGitHubPackage(), 'github.com/2', 20);
 
         self::assertSame(RemoteIdMismatchVerdict::OtherOwner, $mismatch->verdict);
@@ -75,32 +61,19 @@ class RemoteIdMismatchResolverTest extends TestCase
         self::assertSame(RemoteIdMismatchVerdict::OtherOwner, $mismatch->verdict);
     }
 
-    #[TestWith([999, false])]
-    #[TestWith([1000, true])]
-    #[TestWith([null, true])]
-    public function testDeletedRepositoryIsAdoptedDuringTheGracePeriodWhateverTheDownloads(?int $downloads, bool $notifyAdmins): void
-    {
-        $mismatch = $this->createResolver([new MockResponse('', ['http_code' => 404])], self::BEFORE_GRACE_END, downloads: $downloads)
-            ->resolve($this->createGitHubPackage(), 'github.com/2', 20);
-
-        self::assertSame(RemoteIdMismatchVerdict::GracePeriod, $mismatch->verdict);
-        self::assertTrue($mismatch->verdict->adoptsNewId());
-        self::assertSame($notifyAdmins, $mismatch->notifyAdmins);
-    }
-
     #[TestWith([999, RemoteIdMismatchVerdict::LowDownloads])]
     #[TestWith([1000, RemoteIdMismatchVerdict::Popular])]
-    public function testDeletedRepositoryAfterTheGracePeriodDependsOnDownloads(int $downloads, RemoteIdMismatchVerdict $expected): void
+    public function testDeletedRepositoryDependsOnDownloads(int $downloads, RemoteIdMismatchVerdict $expected): void
     {
-        $mismatch = $this->createResolver([new MockResponse('', ['http_code' => 404])], self::AFTER_GRACE_END, downloads: $downloads)
+        $mismatch = $this->createResolver([new MockResponse('', ['http_code' => 404])], downloads: $downloads)
             ->resolve($this->createGitHubPackage(), 'github.com/2', 20);
 
         self::assertSame($expected, $mismatch->verdict);
     }
 
-    public function testUnreadableDownloadsAfterTheGracePeriodDecideNothing(): void
+    public function testUnreadableDownloadsDecideNothing(): void
     {
-        $mismatch = $this->createResolver([new MockResponse('', ['http_code' => 404])], self::AFTER_GRACE_END, downloads: null)
+        $mismatch = $this->createResolver([new MockResponse('', ['http_code' => 404])], downloads: null)
             ->resolve($this->createGitHubPackage(), 'github.com/2', 20);
 
         self::assertSame(RemoteIdMismatchVerdict::Unknown, $mismatch->verdict);
@@ -128,21 +101,6 @@ class RemoteIdMismatchResolverTest extends TestCase
         self::assertSame([], $this->requestedUrls);
     }
 
-    public function testFetchCurrentRepository(): void
-    {
-        $resolver = $this->createResolver([
-            new MockResponse(json_encode(['id' => 2, 'owner' => ['id' => 20]])),
-            new MockResponse('', ['http_code' => 404]),
-            new MockResponse('', ['http_code' => 500]),
-        ]);
-        $package = $this->createGitHubPackage();
-
-        self::assertSame(['remoteId' => 'github.com/2', 'ownerId' => 20], $resolver->fetchCurrentRepository($package));
-        self::assertNull($resolver->fetchCurrentRepository($package));
-        self::assertFalse($resolver->fetchCurrentRepository($package));
-        self::assertSame(array_fill(0, 3, 'https://api.github.com/repos/acme/pkg'), $this->requestedUrls);
-    }
-
     private function createGitHubPackage(): Package
     {
         return self::createPackage('acme/pkg', 'https://github.com/acme/pkg', 'github.com/1');
@@ -152,7 +110,7 @@ class RemoteIdMismatchResolverTest extends TestCase
      * @param list<MockResponse> $responses
      * @param int|null           $downloads null for Redis being down
      */
-    private function createResolver(array $responses, string $now = self::BEFORE_GRACE_END, ?int $downloads = 0): RemoteIdMismatchResolver
+    private function createResolver(array $responses, ?int $downloads = 0): RemoteIdMismatchResolver
     {
         $httpClient = new MockHttpClient(function (string $method, string $url) use (&$responses): MockResponse {
             $this->requestedUrls[] = $url;
@@ -167,6 +125,6 @@ class RemoteIdMismatchResolverTest extends TestCase
             $downloadManager->method('getTotalDownloads')->willReturn($downloads);
         }
 
-        return new RemoteIdMismatchResolver($httpClient, $this->createStub(FallbackGitHubAuthProvider::class), $downloadManager, new MockClock($now), new NullLogger());
+        return new RemoteIdMismatchResolver($httpClient, $this->createStub(FallbackGitHubAuthProvider::class), $downloadManager, new NullLogger());
     }
 }
