@@ -99,7 +99,7 @@ class GitHubSecurityAdvisoriesSourceTest extends TestCase
         $this->assertSame('>=3.0.0-RC1,<3.7.0', $advisories[0]->affectedVersions);
     }
 
-    public function testAdvisoryWithSeveralRangesIsNotCapped(): void
+    public function testEachAdvisoryRangeUsesItsOwnPatchedVersion(): void
     {
         $client = new MockHttpClient(new MockResponse(json_encode(['data' => ['securityVulnerabilities' => [
             'nodes' => [
@@ -114,7 +114,7 @@ class GitHubSecurityAdvisoriesSourceTest extends TestCase
 
         $this->assertNotNull($advisories);
         $this->assertCount(1, $advisories);
-        $this->assertSame('>=4.0|>=3.0,<3.9.2', $advisories[0]->affectedVersions);
+        $this->assertSame('>=4.0,<4.2.1|>=3.0,<3.9.2', $advisories[0]->affectedVersions);
     }
 
     /**
