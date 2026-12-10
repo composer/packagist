@@ -164,6 +164,7 @@ class Updater
         private LoggerInterface $logger,
         private Scheduler $scheduler,
         private GitHubRepositorySecurityAdvisoriesSource $repositoryAdvisoriesSource,
+        private RemoteIdMismatchResolver $remoteIdMismatchResolver,
     ) {
         ErrorHandler::register();
     }
@@ -213,10 +214,12 @@ class Updater
         }
 
         $remoteId = null;
+        $remoteOwnerId = null;
         if ($driver instanceof GitHubDriver) {
             $repoData = $driver->getRepoData();
             if (isset($repoData['id'])) {
                 $remoteId = 'github.com/'.$repoData['id'];
+                $remoteOwnerId = RemoteIdMismatchResolver::getOwnerId($repoData);
             }
         } elseif ($driver instanceof GitLabDriver) {
             $repoData = $driver->getRepoData();
@@ -230,20 +233,30 @@ class Updater
                 $package->setRemoteId($remoteId);
             }
             if ($package->getRemoteId() !== $remoteId) {
-                $package->freeze(PackageFreezeReason::RemoteIdMismatch);
-                $em->flush();
-                $io->writeError('<error>Skipping update as the source repository has a remote id mismatch. Expected '.$package->getRemoteId().' but got '.$remoteId.'.</error>');
+                $knownRemoteId = (string) $package->getRemoteId();
+                $mismatch = $this->remoteIdMismatchResolver->resolve($package, $remoteId, $remoteOwnerId);
+                $description = $mismatch->describe($knownRemoteId, $remoteId);
 
-                $message = new Email()
-                    ->subject($package->getName().' frozen due to remote id mismatch')
-                    ->from(new Address($this->mailFromEmail))
-                    ->to($this->mailFromEmail)
-                    ->text('Check out '.$this->urlGenerator->generate('view_package', ['name' => $package->getName()], UrlGeneratorInterface::ABSOLUTE_URL).' was not repo-jacked.')
-                ;
-                $message->getHeaders()->addTextHeader('X-Auto-Response-Suppress', 'OOF, DR, RN, NRN, AutoReply');
-                $this->mailer->send($message);
+                if ($mismatch->verdict->adoptsNewId()) {
+                    $package->setRemoteId($remoteId);
+                    $io->writeError('<warning>'.$description.'</warning>');
+                    $this->logger->warning('Adopted a new remote id for a package.', ['package' => $package->getName(), 'previous' => $knownRemoteId, 'new' => $remoteId, 'verdict' => $mismatch->verdict->value]);
+                    if ($mismatch->notifyAdmins) {
+                        $this->mailRemoteIdMismatch($package, 'adopted a new remote id', $description);
+                    }
+                } elseif (!$mismatch->verdict->freezes()) {
+                    $io->writeError('<error>Skipping update: '.$description.', will retry on the next update.</error>');
 
-                return $package;
+                    return $package;
+                } else {
+                    $package->freeze(PackageFreezeReason::RemoteIdMismatch, $description);
+                    $em->flush();
+                    $io->writeError('<error>Skipping update as the source repository has a remote id mismatch. '.$description.'.</error>');
+
+                    $this->mailRemoteIdMismatch($package, 'frozen due to remote id mismatch', $description);
+
+                    return $package;
+                }
             }
         }
 
@@ -1124,6 +1137,18 @@ class Updater
         }
 
         $this->getEM()->persist($readme);
+    }
+
+    private function mailRemoteIdMismatch(Package $package, string $subject, string $description): void
+    {
+        $message = new Email()
+            ->subject($package->getName().' '.$subject)
+            ->from(new Address($this->mailFromEmail))
+            ->to($this->mailFromEmail)
+            ->text('Check out '.$this->urlGenerator->generate('view_package', ['name' => $package->getName()], UrlGeneratorInterface::ABSOLUTE_URL).' was not repo-jacked.'."\n\n".$description.'.')
+        ;
+        $message->getHeaders()->addTextHeader('X-Auto-Response-Suppress', 'OOF, DR, RN, NRN, AutoReply');
+        $this->mailer->send($message);
     }
 
     private function updateGitHubInfo(HttpDownloader $httpDownloader, IOInterface $io, Package $package, string $owner, string $repo, VcsDriverInterface $driver, bool $refreshReadme): void
