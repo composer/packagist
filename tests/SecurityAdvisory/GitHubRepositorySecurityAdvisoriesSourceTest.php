@@ -53,7 +53,7 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
         $this->assertCount(1, $forms);
         $this->assertSame('GHSA-aaaa-aaaa-aaaa', $forms[0]->id);
         $this->assertSame('Advisory GHSA-aaaa-aaaa-aaaa', $forms[0]->title);
-        $this->assertSame('>=4.0.0,<4.17.1|>=5.0.0,<5.12.1', $forms[0]->affectedVersions);
+        $this->assertSame('>=4.0.0,<4.17.1-stable|>=5.0.0,<5.12.1-stable', $forms[0]->affectedVersions);
         $this->assertSame('https://github.com/acme/monorepo/security/advisories/GHSA-aaaa-aaaa-aaaa', $forms[0]->link);
         $this->assertSame('CVE-2026-0001', $forms[0]->cve);
         $this->assertSame('2026-11-28T21:47:45+00:00', $forms[0]->date->format(\DateTimeInterface::ATOM));
@@ -61,8 +61,8 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
         $this->assertSame(GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME, $forms[0]->source);
         $this->assertSame(Severity::HIGH, $forms[0]->severity);
 
-        $this->assertSame('<5.12.1', $collection->getAdvisoriesForPackageName('acme/actions')[0]->affectedVersions);
-        $this->assertSame('>=3.0.0-RC1,<3.7.0', $collection->getAdvisoriesForPackageName('acme/tables')[0]->affectedVersions);
+        $this->assertSame('<5.12.1-stable', $collection->getAdvisoriesForPackageName('acme/actions')[0]->affectedVersions);
+        $this->assertSame('>=3.0.0-RC1,<3.7.0-stable', $collection->getAdvisoriesForPackageName('acme/tables')[0]->affectedVersions);
     }
 
     /**
@@ -84,7 +84,7 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
         $this->assertCount(1, $collection->getAdvisoriesForPackageName('acme/forms'));
         $this->assertSame($expected, $collection->getAdvisoriesForPackageName('acme/forms')[0]->affectedVersions);
         $this->assertSame($blockReason, $collection->getAdvisoriesForPackageName('acme/forms')[0]->getBlockReason());
-        $this->assertSame('>=4.0,<4.2.1', $collection->getAdvisoriesForPackageName('acme/actions')[0]->affectedVersions);
+        $this->assertSame('>=4.0,<4.2.1-stable', $collection->getAdvisoriesForPackageName('acme/actions')[0]->affectedVersions);
     }
 
     public function testSplitsAnOpenEndedRangeBySeveralPatchedVersions(): void
@@ -100,8 +100,8 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
         $collection = $this->createSource($client)->getAdvisories(123, ['acme'])['advisories'] ?? null;
 
         $this->assertNotNull($collection);
-        $this->assertSame('>=4.9.0,<5.3.50|>=5.4.0-dev,<5.7.12', $collection->getAdvisoriesForPackageName('acme/forms')[0]->affectedVersions);
-        $this->assertSame('>=4.9.0,<5.3.50|>=5.4.0-dev,<5.7.12|>=3.0,<3.9.2', $collection->getAdvisoriesForPackageName('acme/actions')[0]->affectedVersions);
+        $this->assertSame('>=4.9.0,<5.3.50-stable|>=5.4.0-dev,<5.7.12-stable', $collection->getAdvisoriesForPackageName('acme/forms')[0]->affectedVersions);
+        $this->assertSame('>=4.9.0,<5.3.50-stable|>=5.4.0-dev,<5.7.12-stable|>=3.0,<3.9.2-stable', $collection->getAdvisoriesForPackageName('acme/actions')[0]->affectedVersions);
         $this->assertSame(['5.3.50', '5.7.12'], $collection->getAdvisoriesForPackageName('acme/forms')[0]->fixedVersions);
         $this->assertSame(['5.3.50', '5.7.12', '3.9.2'], $collection->getAdvisoriesForPackageName('acme/actions')[0]->fixedVersions);
         $this->assertNull($collection->getAdvisoriesForPackageName('acme/actions')[0]->getBlockReason());
@@ -139,7 +139,7 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
 
         $this->assertNotNull($collection);
         $this->assertSame('>=6.6.0.0 <=6.6.10.2|<=6.5.8.17', $collection->getAdvisoriesForPackageName('acme/forms')[0]->affectedVersions);
-        $this->assertSame('>=8.0.0 <8.1.1', $collection->getAdvisoriesForPackageName('acme/actions')[0]->affectedVersions);
+        $this->assertSame('>=8.0.0 <8.1.1-stable', $collection->getAdvisoriesForPackageName('acme/actions')[0]->affectedVersions);
     }
 
     public function testHyphenRangesPerBranchMatchOnlyTheirBranches(): void
@@ -180,7 +180,7 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
 
         $this->assertNotNull($collection);
         $this->assertSame(['acme/forms'], $collection->getPackageNames());
-        $this->assertSame('<1.0', $collection->getAdvisoriesForPackageName('acme/forms')[0]->affectedVersions);
+        $this->assertSame('<1.0-stable', $collection->getAdvisoriesForPackageName('acme/forms')[0]->affectedVersions);
     }
 
     public function testReportsTheGhsaAndCveAsAliases(): void
@@ -276,7 +276,7 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
         $this->assertNotNull($result);
         $this->assertSame(['GHSA-pppp-pppp-pppp'], array_map(static fn ($advisory) => $advisory->id, $result['advisories']->getAdvisoriesForPackageName('acme/forms')));
         // the same key the updater computes, so a withdrawal is noticed and the draft is not
-        $this->assertSame('v5:GHSA-wwww-wwww-wwww@2026-12-02T00:00:00Z', $result['changeKey']);
+        $this->assertSame('v6:GHSA-wwww-wwww-wwww@2026-12-02T00:00:00Z', $result['changeKey']);
         $this->assertSame($result['changeKey'], GitHubRepositorySecurityAdvisoriesSource::getChangeKey([$draft, $withdrawn, $published]));
         // every listed id is covered by the result, so the withdrawn one is removed and the draft has nothing to remove
         $this->assertSame(['GHSA-dddd-dddd-dddd', 'GHSA-wwww-wwww-wwww', 'GHSA-pppp-pppp-pppp'], $result['listedIds']);

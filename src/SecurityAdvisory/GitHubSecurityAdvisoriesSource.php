@@ -51,8 +51,15 @@ class GitHubSecurityAdvisoriesSource implements SecurityAdvisorySourceInterface
      * Commas that would make a range match nothing mean OR ("< 9.0, 9.0 - 9.5, 10.0 - 10.4"), so they become "|".
      * Bounds listed that way are read as the branches they form in version order, so
      * ">=8.0, <8.75, <6.20.42, >=7.0, <7.30" gives "<6.20.42|>=7.0,<7.30|>=8.0,<8.75".
+     * Upper bounds get a "-stable" suffix ("<3.10.0" gives "<3.10.0-stable"), as "<3.10.0" excludes
+     * the pre-releases of 3.10.0 in Composer but not in semver, which GitHub ranges follow.
      */
     public static function normalizeVersionRange(string $range, ?string $patchedVersion): string
+    {
+        return self::includePreReleases(self::normalizeBounds($range, $patchedVersion));
+    }
+
+    private static function normalizeBounds(string $range, ?string $patchedVersion): string
     {
         $range = Preg::replace('{\s*(?:&&|\band\b)\s*}i', ' ', $range);
         $range = trim(Preg::replace('{\s+}', ' ', $range));
@@ -112,6 +119,14 @@ class GitHubSecurityAdvisoriesSource implements SecurityAdvisorySourceInterface
     public static function splitPatchedVersions(?string $patchedVersions): array
     {
         return array_values(array_filter(array_map(trim(...), explode(',', $patchedVersions ?? '')), static fn (string $version) => '' !== $version));
+    }
+
+    /**
+     * Upper bounds include the pre-releases of their version, as in semver: "<3.0.0" becomes "<3.0.0-stable"
+     */
+    private static function includePreReleases(string $range): string
+    {
+        return Preg::replace('{(?<![<>=!])<(v?\d+(?:\.\d+)*)(?![\w.+-])}', '<$1-stable', $range);
     }
 
     private static function joinBranches(string $range): string

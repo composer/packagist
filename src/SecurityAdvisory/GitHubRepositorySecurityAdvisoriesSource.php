@@ -38,7 +38,7 @@ class GitHubRepositorySecurityAdvisoriesSource
     private const CHANGE_CHECK_PAGE_SIZE = 20;
 
     /** Bump when advisory parsing changes (here or in GitHubSecurityAdvisoriesSource) so stored advisories are fetched again */
-    private const PARSER_VERSION = 5;
+    private const PARSER_VERSION = 6;
 
     public function __construct(
         #[Autowire(service: 'http_client')]
