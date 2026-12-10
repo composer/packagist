@@ -50,6 +50,8 @@ class GitHubSecurityAdvisoriesSource implements SecurityAdvisorySourceInterface
      * A space between two constraints is kept, as it means AND (">= 9.0 <= 9.5" from repository
      * advisories), and so are the spaces of a hyphen range ("1.0 - 2.0"), which are added when missing.
      * Commas that would make a range match nothing mean OR ("< 9.0, 9.0 - 9.5, 10.0 - 10.4"), so they become "|".
+     * Bounds listed that way are read as the branches they form in version order, so
+     * ">=8.0, <8.75, <6.20.42, >=7.0, <7.30" gives "<6.20.42|>=7.0,<7.30|>=8.0,<8.75".
      */
     public static function normalizeVersionRange(string $range, ?string $patchedVersion): string
     {
@@ -115,10 +117,67 @@ class GitHubSecurityAdvisoriesSource implements SecurityAdvisorySourceInterface
         }
 
         if ([] === $intervals['numeric'] && [] === $intervals['branches']['names'] && !$intervals['branches']['exclude']) {
-            return str_replace(',', '|', $range);
+            return self::splitBranchList($range);
         }
 
         return $range;
+    }
+
+    private static function splitBranchList(string $range): string
+    {
+        $alternatives = str_replace(',', '|', $range);
+        $parser = new VersionParser();
+        $bounds = $exact = $excluded = [];
+        try {
+            foreach (explode(',', $range) as $constraint) {
+                if (Preg::isMatchStrictGroups('{^([<>])=?(.+)$}', $constraint, $match)) {
+                    $bounds[] = ['upper' => '<' === $match[1], 'version' => $parser->normalize($match[2]), 'constraint' => $constraint];
+                } elseif (str_starts_with($constraint, '!=')) {
+                    $excluded[] = $constraint;
+                } elseif (Preg::isMatch('{^v?\d+(?:\.\d+)*(?:-[\w.]+)?$}', $constraint)) {
+                    $exact[] = ['version' => $parser->normalize($constraint), 'constraint' => $constraint];
+                } else {
+                    return $alternatives;
+                }
+            }
+        } catch (\UnexpectedValueException) {
+            return $alternatives;
+        }
+
+        // Sorted by version, the bounds of disjoint branches alternate: an optional leading upper bound,
+        // lower/upper pairs, then an optional trailing lower bound, whichever order the advisory lists them in
+        usort($bounds, static fn (array $a, array $b): int => version_compare($a['version'], $b['version']) ?: $b['upper'] <=> $a['upper']);
+        $branches = [];
+        for ($i = 0, $count = \count($bounds); $i < $count; ++$i) {
+            $bound = $bounds[$i];
+            if ($bound['upper']) {
+                if (0 !== $i) {
+                    return $alternatives;
+                }
+                // a leading upper bound starts below every version
+                $bound['version'] = '';
+            } elseif (isset($bounds[$i + 1])) {
+                if (!$bounds[$i + 1]['upper']) {
+                    return $alternatives;
+                }
+                $bound['constraint'] .= ','.$bounds[++$i]['constraint'];
+            }
+            $branches[] = $bound;
+        }
+
+        foreach ($excluded as $exclusion) {
+            $version = $parser->parseConstraints(substr($exclusion, 2));
+            foreach ($branches as $index => $branch) {
+                if ($parser->parseConstraints($branch['constraint'])->matches($version)) {
+                    $branches[$index]['constraint'] .= ','.$exclusion;
+                }
+            }
+        }
+
+        $branches = array_merge($branches, $exact);
+        usort($branches, static fn (array $a, array $b): int => version_compare($a['version'], $b['version']));
+
+        return implode('|', array_column($branches, 'constraint'));
     }
 
     /**
