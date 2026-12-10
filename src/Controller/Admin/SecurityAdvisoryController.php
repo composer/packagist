@@ -15,8 +15,13 @@ namespace App\Controller\Admin;
 use App\Controller\Controller;
 use App\Entity\SecurityAdvisory;
 use App\EventListener\SecurityAdvisoryUpdateListener;
+use App\SecurityAdvisory\AdvisoryBlockReason;
+use Doctrine\DBAL\ArrayParameterType;
+use Pagerfanta\Doctrine\ORM\QueryAdapter;
+use Pagerfanta\Pagerfanta;
 use Symfony\Component\HttpFoundation\RedirectResponse;
 use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Symfony\Component\Routing\Attribute\Route;
@@ -30,6 +35,39 @@ class SecurityAdvisoryController extends Controller
     public function __construct(
         private readonly SecurityAdvisoryUpdateListener $advisoryUpdateListener,
     ) {
+    }
+
+    #[Route(path: '/admin/security-advisories/', name: 'admin_security_advisories', methods: ['GET'])]
+    public function index(Request $request): Response
+    {
+        $packageQuery = trim($request->query->getString('q'));
+        $origin = $request->query->getString('origin');
+        $automaticReasons = array_column(AdvisoryBlockReason::cases(), 'value');
+
+        $qb = $this->getEM()->getRepository(SecurityAdvisory::class)
+            ->createQueryBuilder('a')
+            ->where('a.blockedReason IS NOT NULL')
+            ->orderBy('a.updatedAt', \SortDirection::Descending)
+            ->addOrderBy('a.id', \SortDirection::Descending);
+
+        if ('' !== $packageQuery) {
+            $qb->andWhere('a.packageName LIKE :package')->setParameter('package', '%'.addcslashes($packageQuery, '%_\\').'%');
+        }
+        if ('automatic' === $origin) {
+            $qb->andWhere('a.blockedReason IN (:reasons)')->setParameter('reasons', $automaticReasons, ArrayParameterType::STRING);
+        } elseif ('admin' === $origin) {
+            $qb->andWhere('a.blockedReason NOT IN (:reasons)')->setParameter('reasons', $automaticReasons, ArrayParameterType::STRING);
+        }
+
+        $paginator = new Pagerfanta(new QueryAdapter($qb, false, false));
+        $paginator->setNormalizeOutOfRangePages(true);
+        $paginator->setMaxPerPage(50);
+        $paginator->setCurrentPage(max(1, $request->query->getInt('page', 1)));
+
+        return $this->render('admin/security_advisory/index.html.twig', [
+            'paginator' => $paginator,
+            'filters' => ['q' => $packageQuery, 'origin' => $origin],
+        ]);
     }
 
     #[Route(path: '/admin/security-advisories/{id}/block', name: 'admin_security_advisory_block', methods: ['POST'])]
@@ -60,6 +98,10 @@ class SecurityAdvisoryController extends Controller
         $automatic = $advisory->isAutomaticallyBlocked();
         $advisory->unblock();
         $this->save('Security advisory unblocked.'.($automatic ? ' The next sync blocks it again if its source still reports broken data.' : ''));
+
+        if ('list' === $request->request->getString('return')) {
+            return $this->redirectToRoute('admin_security_advisories');
+        }
 
         return $this->redirectToRoute('view_advisory', ['id' => $id]);
     }
