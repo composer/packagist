@@ -44,8 +44,7 @@ class GitHubSecurityAdvisoriesSource implements SecurityAdvisorySourceInterface
      * ">= x" range with "< patched", as GitHub reports e.g. ">= 3.0.0-RC1" patched in 3.7.0.
      * Several comma-separated patched versions split it into one range per branch, e.g. ">= 4.9.0"
      * patched in "5.3.50, 5.7.12" gives ">=4.9.0,<5.3.50|>=5.4.0-dev,<5.7.12".
-     * Only pass a patched version when the range is the advisory's only one for the package: with
-     * several, one entry's patched version says nothing about the other branches.
+     * Each vulnerability entry supplies the patched version for its own range.
      *
      * A space between two constraints is kept, as it means AND (">= 9.0 <= 9.5" from repository
      * advisories), and so are the spaces of a hyphen range ("1.0 - 2.0"), which are added when missing.
@@ -76,6 +75,9 @@ class GitHubSecurityAdvisoriesSource implements SecurityAdvisorySourceInterface
                 }
             }
         } catch (\UnexpectedValueException) {
+            return $range;
+        }
+        if ([] === $patched) {
             return $range;
         }
         usort($patched, static fn (array $a, array $b): int => version_compare($a[0], $b[0]));
@@ -197,8 +199,6 @@ class GitHubSecurityAdvisoriesSource implements SecurityAdvisorySourceInterface
     {
         /** @var array<string, array<string, RemoteSecurityAdvisory>> $advisoryMap */
         $advisoryMap = [];
-        /** @var array<string, array<string, string|null>> $patchedVersions package => remote id => patched version of its only range */
-        $patchedVersions = [];
         /** @var array<string, array<string, string>> $foundPackageCves package => cve => remote id of the advisory kept for it */
         $foundPackageCves = [];
         /** @var array<string, array<string, true>> $withdrawnAdvisories */
@@ -278,10 +278,13 @@ class GitHubSecurityAdvisoriesSource implements SecurityAdvisorySourceInterface
                     continue;
                 }
 
-                $versionRange = self::normalizeVersionRange($node['vulnerableVersionRange'], null);
+                $versionRange = self::normalizeVersionRange(
+                    $node['vulnerableVersionRange'],
+                    $node['firstPatchedVersion']['identifier'] ?? null,
+                );
+
                 if (isset($advisoryMap[$packageName][$remoteId])) {
                     $advisoryMap[$packageName][$remoteId] = $advisoryMap[$packageName][$remoteId]->withAddedAffectedVersion($versionRange);
-                    $patchedVersions[$packageName][$remoteId] = null;
                     continue;
                 }
 
@@ -309,7 +312,6 @@ class GitHubSecurityAdvisoriesSource implements SecurityAdvisorySourceInterface
                     throw new \InvalidArgumentException('Invalid date format returned from GitHub');
                 }
 
-                $patchedVersions[$packageName][$remoteId] = $node['firstPatchedVersion']['identifier'] ?? null;
                 $advisoryMap[$packageName][$remoteId] = new RemoteSecurityAdvisory(
                     $remoteId,
                     $node['advisory']['summary'],
@@ -331,10 +333,8 @@ class GitHubSecurityAdvisoriesSource implements SecurityAdvisorySourceInterface
         }
 
         $advisories = [];
-        foreach ($advisoryMap as $packageName => $packageAdvisories) {
-            foreach ($packageAdvisories as $remoteId => $packageAdvisory) {
-                $advisories[] = $packageAdvisory->withAffectedVersions(self::normalizeVersionRange($packageAdvisory->affectedVersions, $patchedVersions[$packageName][$remoteId] ?? null));
-            }
+        foreach ($advisoryMap as $packageAdvisories) {
+            array_push($advisories, ...array_values($packageAdvisories));
         }
 
         // A remote id that is both withdrawn and live in the same run (e.g. withdrawn on one node

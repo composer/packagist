@@ -19,6 +19,7 @@ use App\SecurityAdvisory\Severity;
 use App\Service\FallbackGitHubAuthProvider;
 use Composer\Semver\Constraint\Constraint;
 use Composer\Semver\VersionParser;
+use PHPUnit\Framework\Attributes\DataProviderExternal;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
 use Symfony\Component\HttpClient\MockHttpClient;
@@ -63,20 +64,24 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
         $this->assertSame('>=3.0.0-RC1,<3.7.0', $collection->getAdvisoriesForPackageName('acme/tables')[0]->affectedVersions);
     }
 
-    public function testAnAdvisoryWithSeveralRangesForAPackageIsNotCapped(): void
+    /**
+     * @param list<array{string, string|null}> $ranges
+     */
+    #[DataProviderExternal(GitHubSecurityAdvisoriesSourceTest::class, 'provideAdvisoryRanges')]
+    public function testEachAdvisoryRangeUsesItsOwnPatchedVersion(array $ranges, string $expected): void
     {
+        $vulnerabilities = array_map(static fn (array $range) => ['composer', 'acme/forms', $range[0], $range[1]], $ranges);
+        // another package of the same advisory is capped on its own
+        $vulnerabilities[] = ['composer', 'acme/actions', '>= 4.0', '4.2.1'];
         $client = new MockHttpClient($this->jsonResponse([
-            $this->advisory('GHSA-aaaa-aaaa-aaaa', null, [
-                ['composer', 'acme/forms', '>= 4.0', '4.2.1'],
-                ['composer', 'acme/forms', '>= 3.0, < 3.9.2', '3.9.2'],
-                ['composer', 'acme/actions', '>= 4.0', '4.2.1'],
-            ]),
+            $this->advisory('GHSA-aaaa-aaaa-aaaa', null, $vulnerabilities),
         ]));
 
         $collection = $this->createSource($client)->getAdvisories(123, ['acme'])['advisories'] ?? null;
 
         $this->assertNotNull($collection);
-        $this->assertSame('>=4.0|>=3.0,<3.9.2', $collection->getAdvisoriesForPackageName('acme/forms')[0]->affectedVersions);
+        $this->assertCount(1, $collection->getAdvisoriesForPackageName('acme/forms'));
+        $this->assertSame($expected, $collection->getAdvisoriesForPackageName('acme/forms')[0]->affectedVersions);
         $this->assertSame('>=4.0,<4.2.1', $collection->getAdvisoriesForPackageName('acme/actions')[0]->affectedVersions);
     }
 
@@ -94,7 +99,7 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
 
         $this->assertNotNull($collection);
         $this->assertSame('>=4.9.0,<5.3.50|>=5.4.0-dev,<5.7.12', $collection->getAdvisoriesForPackageName('acme/forms')[0]->affectedVersions);
-        $this->assertSame('>=4.9.0|>=3.0,<3.9.2', $collection->getAdvisoriesForPackageName('acme/actions')[0]->affectedVersions);
+        $this->assertSame('>=4.9.0,<5.3.50|>=5.4.0-dev,<5.7.12|>=3.0,<3.9.2', $collection->getAdvisoriesForPackageName('acme/actions')[0]->affectedVersions);
     }
 
     public function testKeepsTheSpaceBetweenTwoBoundsOfARange(): void
@@ -250,7 +255,7 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
         $this->assertNotNull($result);
         $this->assertSame(['GHSA-pppp-pppp-pppp'], array_map(static fn ($advisory) => $advisory->id, $result['advisories']->getAdvisoriesForPackageName('acme/forms')));
         // the same key the updater computes, so a withdrawal is noticed and the draft is not
-        $this->assertSame('v3:GHSA-wwww-wwww-wwww@2026-12-02T00:00:00Z', $result['changeKey']);
+        $this->assertSame('v4:GHSA-wwww-wwww-wwww@2026-12-02T00:00:00Z', $result['changeKey']);
         $this->assertSame($result['changeKey'], GitHubRepositorySecurityAdvisoriesSource::getChangeKey([$draft, $withdrawn, $published]));
         // every listed id is covered by the result, so the withdrawn one is removed and the draft has nothing to remove
         $this->assertSame(['GHSA-dddd-dddd-dddd', 'GHSA-wwww-wwww-wwww', 'GHSA-pppp-pppp-pppp'], $result['listedIds']);
