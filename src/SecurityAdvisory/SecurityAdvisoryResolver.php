@@ -163,6 +163,55 @@ class SecurityAdvisoryResolver
     }
 
     /**
+     * Drop the source from advisories whose remote advisory now has a CVE another advisory holds, as
+     * {@see self::resolve()} moves that remote advisory to the CVE holder. The caller is expected to
+     * delete the returned advisories (and flush) first, as the holder takes over their unique keys.
+     *
+     * @param SecurityAdvisory[] $existingAdvisories
+     *
+     * @return array{SecurityAdvisory[], SecurityAdvisory[]} [$remaining, $toRemove]
+     */
+    public function releaseContestedSources(array $existingAdvisories, RemoteSecurityAdvisoryCollection $remoteAdvisories, string $sourceName): array
+    {
+        /** @var array<string, array<string, SecurityAdvisory>> $cveOwners */
+        $cveOwners = [];
+        foreach ($existingAdvisories as $advisory) {
+            if (null !== $advisory->getCve()) {
+                $cveOwners[$advisory->getPackageName()][$advisory->getCve()] = $advisory;
+            }
+        }
+
+        $remaining = [];
+        $toRemove = [];
+        foreach ($existingAdvisories as $advisory) {
+            $packageName = $advisory->getPackageName();
+            $sourceRemoteId = $advisory->getSourceRemoteId($sourceName);
+            $cveOwner = null;
+            if (null !== $sourceRemoteId) {
+                foreach ($remoteAdvisories->getAdvisoriesForPackageName($packageName) as $remoteAdvisory) {
+                    if ($remoteAdvisory->id === $sourceRemoteId && null !== $remoteAdvisory->cve) {
+                        $cveOwner = $cveOwners[$packageName][$remoteAdvisory->cve] ?? null;
+                        break;
+                    }
+                }
+            }
+
+            if (null !== $cveOwner && $cveOwner !== $advisory) {
+                $advisory->removeSource($sourceName);
+                if (!$advisory->hasSources()) {
+                    $advisory->mergedInto = $cveOwner;
+                    $toRemove[] = $advisory;
+                    continue;
+                }
+            }
+
+            $remaining[] = $advisory;
+        }
+
+        return [$remaining, $toRemove];
+    }
+
+    /**
      * @param SecurityAdvisory[] $existingAdvisories
      *
      * @return array{SecurityAdvisory[], SecurityAdvisory[]}

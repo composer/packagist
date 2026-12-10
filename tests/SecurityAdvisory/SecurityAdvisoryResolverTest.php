@@ -434,6 +434,57 @@ class SecurityAdvisoryResolverTest extends TestCase
         $this->assertNull($repository->getCve(), 'the advisory to remove must not take the CVE as well');
     }
 
+    public function testReleaseContestedSourcesDropsSourceWhoseCveAnotherAdvisoryHolds(): void
+    {
+        $holder = new SecurityAdvisory($this->createRemoteAdvisory('github', 'acme/package', 'CVE-2026-0001'), 'github');
+        $previousRemote = $this->createRemoteAdvisory('friends');
+        $previous = new SecurityAdvisory($previousRemote, 'friends');
+        $previous->addSource('GHSA-0001', 'github', null);
+
+        $updatedRemote = new RemoteSecurityAdvisory($previousRemote->id, $previousRemote->title, 'acme/package', '^1.0', $previousRemote->link, 'CVE-2026-0001', $previousRemote->date, null, [], 'friends', null);
+        [$remaining, $toRemove] = $this->resolver->releaseContestedSources([$holder, $previous], new RemoteSecurityAdvisoryCollection([$updatedRemote]), 'friends');
+
+        $this->assertSame([$holder, $previous], $remaining);
+        $this->assertSame([], $toRemove);
+        $this->assertNull($previous->getSourceRemoteId('friends'));
+        $this->assertSame('github', $previous->getSource());
+        $this->assertSame('GHSA-0001', $previous->getRemoteId());
+    }
+
+    public function testReleaseContestedSourcesRemovesAdvisoryLeftWithoutSources(): void
+    {
+        $holder = new SecurityAdvisory($this->createRemoteAdvisory('github', 'acme/package', 'CVE-2026-0001'), 'github');
+        $previousRemote = $this->createRemoteAdvisory('friends');
+        $previous = new SecurityAdvisory($previousRemote, 'friends');
+
+        $updatedRemote = new RemoteSecurityAdvisory($previousRemote->id, $previousRemote->title, 'acme/package', '^1.0', $previousRemote->link, 'CVE-2026-0001', $previousRemote->date, null, [], 'friends', null);
+        [$remaining, $toRemove] = $this->resolver->releaseContestedSources([$holder, $previous], new RemoteSecurityAdvisoryCollection([$updatedRemote]), 'friends');
+
+        $this->assertSame([$holder], $remaining);
+        $this->assertSame([$previous], $toRemove);
+        $this->assertSame($holder, $previous->mergedInto);
+    }
+
+    public function testReleaseContestedSourcesKeepsSourcesWithoutConflict(): void
+    {
+        $holderRemote = $this->createRemoteAdvisory('friends', 'acme/package', 'CVE-2026-0001');
+        $holder = new SecurityAdvisory($holderRemote, 'friends');
+        $other = new SecurityAdvisory($this->createRemoteAdvisory('friends', 'acme/package', 'CVE-2026-0002'), 'friends');
+        $elsewhere = new SecurityAdvisory($this->createRemoteAdvisory('friends', 'acme/other', 'CVE-2026-0003'), 'friends');
+
+        // the CVE is the advisory's own, and the same CVE in another package is no conflict
+        $otherRemote = new RemoteSecurityAdvisory((string) $other->getSourceRemoteId('friends'), 'Security Advisory', 'acme/package', '^1.0', 'https://example.org', 'CVE-2026-0002', new \DateTimeImmutable(), null, [], 'friends', null);
+        $elsewhereRemote = new RemoteSecurityAdvisory((string) $elsewhere->getSourceRemoteId('friends'), 'Security Advisory', 'acme/other', '^1.0', 'https://example.org', 'CVE-2026-0001', new \DateTimeImmutable(), null, [], 'friends', null);
+        $advisories = [$holder, $other, $elsewhere];
+        [$remaining, $toRemove] = $this->resolver->releaseContestedSources($advisories, new RemoteSecurityAdvisoryCollection([$holderRemote, $otherRemote, $elsewhereRemote]), 'friends');
+
+        $this->assertSame($advisories, $remaining);
+        $this->assertSame([], $toRemove);
+        foreach ($advisories as $advisory) {
+            $this->assertNotNull($advisory->getSourceRemoteId('friends'));
+        }
+    }
+
     public function testCveHolderWinsWhenSeveralAdvisoriesMatchANewSource(): void
     {
         $friendsOfPhp = new SecurityAdvisory($this->createRemoteAdvisory('friends', 'acme/package', 'CVE-2026-0001'), 'friends');

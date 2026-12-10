@@ -198,6 +198,13 @@ class SecurityAdvisoryWorker
             $survivor->absorbSources($loser);
         }
 
+        // Flushed on its own, as the CVE holder takes over the released source in resolve()
+        [$existingAdvisories, $released] = $this->securityAdvisoryResolver->releaseContestedSources($existingAdvisories, $remoteAdvisories, $sourceName);
+        foreach ($released as $advisory) {
+            $this->doctrine->getManager()->remove($advisory);
+        }
+        $this->doctrine->getManager()->flush();
+
         [$new, $removed] = $this->securityAdvisoryResolver->resolve($existingAdvisories, $remoteAdvisories, $sourceName);
 
         // Doctrine inserts before it updates, so flush the updates first: a new advisory may take a CVE one of them gave up
