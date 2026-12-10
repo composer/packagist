@@ -32,6 +32,7 @@ use App\FilterList\RemoteFilterListEntry;
 use App\Log\AuditLogEventType;
 use App\Model\ProviderManager;
 use App\Package\PackageListCache;
+use App\SecurityAdvisory\AdvisoryBlockReason;
 use App\SecurityAdvisory\GitHubRepositorySecurityAdvisoriesSource;
 use App\SecurityAdvisory\GitHubSecurityAdvisoriesSource;
 use App\SecurityAdvisory\RemoteSecurityAdvisory;
@@ -2453,5 +2454,128 @@ class PackageControllerTest extends IntegrationTestCase
         self::assertStringContainsString('Maintainer (via GitHub)', $crawler->filter('.security-advisories, body')->last()->text());
         self::assertStringNotContainsString('GitHubRepository', (string) $this->client->getResponse()->getContent());
         self::assertCount(1, $crawler->filter('a[href="https://github.com/acme/forms/security/advisories/GHSA-1234-1234-1234"]:contains("GHSA-1234-1234-1234")'));
+    }
+
+    public function testBlockedAdvisoriesAreOnlyShownToMaintainersAndAdmins(): void
+    {
+        $maintainer = self::createUser('maintainer', 'maintainer@example.org');
+        $other = self::createUser('other', 'other@example.org', githubId: '23456');
+        $admin = self::createUser('advisoryadmin', 'advisoryadmin@example.org', githubId: '34567', roles: ['ROLE_SECURITY_ADVISORY_ADMIN']);
+        $package = self::createPackage('acme/forms', 'https://github.com/acme/forms', maintainers: [$maintainer]);
+        $blocked = new SecurityAdvisory($this->fixedVersionAdvisory('GHSA-aaaa-aaaa-aaaa', '<=1.5.0'), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
+        $published = new SecurityAdvisory($this->fixedVersionAdvisory('GHSA-bbbb-bbbb-bbbb', '<1.5.0'), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
+        $this->store($maintainer, $other, $admin, $package, $blocked, $published);
+
+        foreach ([null, $other] as $user) {
+            if (null !== $user) {
+                $this->client->loginUser($user);
+            }
+            $crawler = $this->client->request('GET', '/packages/acme/forms/advisories');
+            self::assertResponseIsSuccessful();
+            self::assertCount(0, $crawler->filter('li:contains("Title of GHSA-aaaa-aaaa-aaaa")'));
+            self::assertCount(1, $crawler->filter('li:contains("Title of GHSA-bbbb-bbbb-bbbb")'));
+
+            $this->client->request('GET', '/security-advisories/'.$blocked->getPackagistAdvisoryId());
+            self::assertResponseStatusCodeSame(404);
+        }
+
+        $this->client->loginUser($maintainer);
+        $crawler = $this->client->request('GET', '/packages/acme/forms/advisories');
+        $alert = $crawler->filter('li:contains("Title of GHSA-aaaa-aaaa-aaaa") .advisory-blocked');
+        self::assertCount(1, $alert);
+        self::assertStringContainsString(AdvisoryBlockReason::AffectedVersionsIncludeFixedVersion->value, $alert->text());
+        self::assertCount(0, $crawler->filter('li:contains("Title of GHSA-bbbb-bbbb-bbbb") .advisory-blocked'));
+        self::assertCount(0, $crawler->filter('form[action*="/admin/security-advisories/"]'));
+
+        $this->client->loginUser($admin);
+        $crawler = $this->client->request('GET', '/security-advisories/'.$blocked->getPackagistAdvisoryId());
+        self::assertResponseIsSuccessful();
+        self::assertCount(1, $crawler->filter('.advisory-blocked'));
+        self::assertCount(1, $crawler->filter('form[action$="/unblock"]'));
+    }
+
+    public function testBlockedAdvisoriesAreLeftOutOfAVersionsAdvisories(): void
+    {
+        $maintainer = self::createUser('maintainer', 'maintainer@example.org');
+        $package = self::createPackage('acme/forms', 'https://github.com/acme/forms', maintainers: [$maintainer]);
+        $version = self::createVersion($package, '1.0.0');
+        $blocked = new SecurityAdvisory($this->fixedVersionAdvisory('GHSA-aaaa-aaaa-aaaa', '<=1.5.0'), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
+        $published = new SecurityAdvisory($this->fixedVersionAdvisory('GHSA-bbbb-bbbb-bbbb', '<1.5.0'), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
+        $this->store($maintainer, $package, $version, $blocked, $published);
+
+        $this->client->loginUser($maintainer);
+        $crawler = $this->client->request('GET', '/packages/acme/forms/advisories?version='.$version->getId());
+        self::assertResponseIsSuccessful();
+        self::assertCount(0, $crawler->filter('li:contains("Title of GHSA-aaaa-aaaa-aaaa")'));
+        self::assertCount(1, $crawler->filter('li:contains("Title of GHSA-bbbb-bbbb-bbbb")'));
+    }
+
+    public function testAdminsCanBlockAndUnblockAdvisories(): void
+    {
+        $admin = self::createUser('advisoryadmin', 'advisoryadmin@example.org', roles: ['ROLE_SECURITY_ADVISORY_ADMIN']);
+        $package = self::createPackage('acme/forms', 'https://github.com/acme/forms');
+        $advisory = new SecurityAdvisory($this->fixedVersionAdvisory('GHSA-bbbb-bbbb-bbbb', '<1.5.0'), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
+        $this->store($admin, $package, $advisory);
+        $id = $advisory->getPackagistAdvisoryId();
+
+        $this->client->loginUser($admin);
+        $crawler = $this->client->request('GET', '/security-advisories/'.$id);
+        $token = $crawler->filter('form[action$="/block"] input[name="token"]')->attr('value');
+
+        $this->client->request('POST', '/admin/security-advisories/'.$id.'/block', ['token' => 'invalid', 'reason' => 'Disputed']);
+        self::assertResponseStatusCodeSame(400);
+        $this->client->request('POST', '/admin/security-advisories/'.$id.'/block', ['token' => $token, 'reason' => ' ']);
+        self::assertResponseStatusCodeSame(400);
+
+        $this->client->request('POST', '/admin/security-advisories/'.$id.'/block', ['token' => $token, 'reason' => 'Disputed by the maintainers']);
+        self::assertResponseRedirects('/security-advisories/'.$id);
+
+        $em = $this->getEM();
+        $em->clear();
+        $stored = $em->getRepository(SecurityAdvisory::class)->findOneBy(['packagistAdvisoryId' => $id]);
+        self::assertNotNull($stored);
+        self::assertSame('Disputed by the maintainers', $stored->getBlockedReason());
+        self::assertSame([], $em->getRepository(SecurityAdvisory::class)->getAdvisoryIdsAndVersions(['acme/forms']));
+
+        $edits = $em->getRepository(AuditRecord::class)->findBy(['type' => AuditLogEventType::SecurityAdvisoryEdited]);
+        self::assertCount(1, $edits);
+        self::assertEquals(['from' => null, 'to' => 'Disputed by the maintainers'], $edits[0]->attributes['changes']['blockedReason']);
+        self::assertSame(['id' => $admin->getId(), 'username' => 'advisoryadmin'], $edits[0]->attributes['actor']);
+
+        $this->client->request('POST', '/admin/security-advisories/'.$id.'/unblock', ['token' => $token]);
+        self::assertResponseRedirects('/security-advisories/'.$id);
+        $em->clear();
+        self::assertFalse($em->getRepository(SecurityAdvisory::class)->findOneBy(['packagistAdvisoryId' => $id])?->isBlocked());
+        self::assertCount(2, $em->getRepository(AuditRecord::class)->findBy(['type' => AuditLogEventType::SecurityAdvisoryEdited]));
+    }
+
+    public function testOnlyAdvisoryAdminsCanBlockAdvisories(): void
+    {
+        $user = self::createUser('maintainer', 'maintainer@example.org');
+        $package = self::createPackage('acme/forms', 'https://github.com/acme/forms', maintainers: [$user]);
+        $advisory = new SecurityAdvisory($this->fixedVersionAdvisory('GHSA-bbbb-bbbb-bbbb', '<1.5.0'), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
+        $this->store($user, $package, $advisory);
+
+        $this->client->loginUser($user);
+        $this->client->request('POST', '/admin/security-advisories/'.$advisory->getPackagistAdvisoryId().'/block', ['token' => 'x', 'reason' => 'Nope']);
+        self::assertResponseStatusCodeSame(403);
+    }
+
+    private function fixedVersionAdvisory(string $id, string $affectedVersions): RemoteSecurityAdvisory
+    {
+        return new RemoteSecurityAdvisory(
+            $id,
+            'Title of '.$id,
+            'acme/forms',
+            $affectedVersions,
+            'https://github.com/advisories/'.$id,
+            null,
+            new \DateTimeImmutable('2026-12-01'),
+            SecurityAdvisory::PACKAGIST_ORG,
+            [],
+            GitHubSecurityAdvisoriesSource::SOURCE_NAME,
+            null,
+            fixedVersions: ['1.5.0'],
+        );
     }
 }

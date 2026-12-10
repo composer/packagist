@@ -79,6 +79,13 @@ class MenuBuilder
                 'extras' => ['safe_label' => true, 'translation_domain' => false],
             ]);
         }
+        if ($this->security->isGranted('ROLE_SECURITY_ADVISORY_ADMIN')) {
+            $menu->addChild('Blocked advisories', [
+                'label' => '<span class="icon-shield"></span>Blocked advisories',
+                'route' => 'admin_security_advisories',
+                'extras' => ['safe_label' => true, 'translation_domain' => false],
+            ]);
+        }
         if ($this->security->isGranted('ROLE_DISABLE_PACKAGES')) {
             $menu->addChild('Suspect packages', [
                 'label' => '<span class="icon-traffic-cone"></span>Suspect packages',

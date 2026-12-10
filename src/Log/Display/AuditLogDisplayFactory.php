@@ -301,6 +301,7 @@ class AuditLogDisplayFactory extends AbstractLogDisplayFactory
                 $record->attributes['cve'] ?? null,
                 $record->attributes['title'],
                 SecurityAdvisorySource::getDisplayNameOf($record->attributes['source']),
+                $record->attributes['blockedReason'] ?? null,
                 $this->buildActor($record->attributes['actor'] ?? null),
                 $record->ip,
             ),

@@ -25,6 +25,7 @@ readonly class SecurityAdvisoryCreatedDisplay extends AbstractLogDisplay
         public ?string $cve,
         public string $title,
         public string $source,
+        public ?string $blockedReason,
         ActorDisplay $actor,
         ?string $ip,
     ) {

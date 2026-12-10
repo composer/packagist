@@ -12,6 +12,7 @@
 
 namespace App\Entity;
 
+use App\SecurityAdvisory\AdvisoryBlockReason;
 use App\SecurityAdvisory\AdvisoryParser;
 use App\SecurityAdvisory\FriendsOfPhpSecurityAdvisoriesSource;
 use App\SecurityAdvisory\GitHubRepositorySecurityAdvisoriesSource;
@@ -59,6 +60,10 @@ class SecurityAdvisory
 
     #[ORM\Column(type: 'text')]
     private string $affectedVersions;
+
+    /** Set while the advisory must not be published (metadata, API), by a sync ({@see AdvisoryBlockReason}) or an admin */
+    #[ORM\Column(nullable: true)]
+    private ?string $blockedReason = null;
 
     #[ORM\Column(type: 'string')]
     private string $source;
@@ -132,7 +137,6 @@ class SecurityAdvisory
             || $this->title !== $advisory->title
             || $this->link !== $advisory->link
             || $this->cve !== $this->resolveCve($advisory)
-            || $this->affectedVersions !== $advisory->affectedVersions
             || $this->reportedAt != $advisory->date
             || $this->composerRepository !== $advisory->composerRepository
             || ($this->severity !== $advisory->severity && $advisory->severity)
@@ -140,7 +144,12 @@ class SecurityAdvisory
             $this->updatedAt = $now;
         }
 
+        $affectedVersions = $this->affectedVersions;
+        $blockedReason = $this->blockedReason;
         $this->copyAdvisory($advisory, false);
+        if ($affectedVersions !== $this->affectedVersions || $blockedReason !== $this->blockedReason) {
+            $this->updatedAt = $now;
+        }
     }
 
     private function copyAdvisory(RemoteSecurityAdvisory $advisory, bool $initialCopy): void
@@ -151,6 +160,10 @@ class SecurityAdvisory
         $this->link = $advisory->link;
         $this->cve = $initialCopy ? $advisory->cve : $this->resolveCve($advisory);
         $this->affectedVersions = $advisory->affectedVersions;
+        // a block an admin set stays until an admin lifts it
+        if (null === $this->blockedReason || null !== AdvisoryBlockReason::tryFrom($this->blockedReason)) {
+            $this->blockedReason = $advisory->getBlockReason()?->value;
+        }
         $this->composerRepository = $advisory->composerRepository;
 
         // only update if the date is different to avoid ending up with a new datetime object which doctrine will want to update in the DB for nothing
@@ -236,6 +249,33 @@ class SecurityAdvisory
     public function getAffectedVersions(): string
     {
         return $this->affectedVersions;
+    }
+
+    public function getBlockedReason(): ?string
+    {
+        return $this->blockedReason;
+    }
+
+    public function isBlocked(): bool
+    {
+        return null !== $this->blockedReason;
+    }
+
+    public function isAutomaticallyBlocked(): bool
+    {
+        return null !== $this->blockedReason && null !== AdvisoryBlockReason::tryFrom($this->blockedReason);
+    }
+
+    public function block(string $reason): void
+    {
+        $this->blockedReason = $reason;
+        $this->updatedAt = new \DateTimeImmutable();
+    }
+
+    public function unblock(): void
+    {
+        $this->blockedReason = null;
+        $this->updatedAt = new \DateTimeImmutable();
     }
 
     public function getSource(): string

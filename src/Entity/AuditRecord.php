@@ -822,7 +822,7 @@ class AuditRecord
     {
         return new self(
             AuditLogEventType::SecurityAdvisoryCreated,
-            self::getSecurityAdvisoryData($advisory, $actor),
+            [...self::getSecurityAdvisoryData($advisory, $actor), 'blockedReason' => $advisory->getBlockedReason()],
             vendor: self::vendorFromPackageName($advisory->getPackageName()),
             actorId: $actor?->getId(),
             packageId: $packageId,

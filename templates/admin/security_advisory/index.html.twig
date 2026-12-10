@@ -1,0 +1,90 @@
+{% extends "admin/layout.html.twig" %}
+
+{% block title %}Blocked security advisories - {{ parent() }}{% endblock %}
+
+{% block admin_content %}
+    <div class="row">
+        <div class="col-12 package">
+            <div class="package-header">
+                <h2 class="title">
+                    Blocked security advisories
+                    <small>({{ paginator.nbResults }})</small>
+                </h2>
+                <p>
+                    Blocked advisories are not published to Composer (metadata and advisory API).
+                    Automatic blocks are lifted on the next sync once the source reports valid
+                    affected versions. Blocks an admin set stay until an admin unblocks them.
+                </p>
+            </div>
+        </div>
+    </div>
+
+    <form method="get" class="d-flex flex-wrap align-items-center gap-2" action="{{ path('admin_security_advisories') }}">
+        <input type="search" name="q" class="form-control w-auto" placeholder="package name" value="{{ filters.q }}" />
+
+        <select name="origin" class="form-select w-auto">
+            <option value="" {{ filters.origin == '' ? 'selected' : '' }}>Any block</option>
+            <option value="automatic" {{ filters.origin == 'automatic' ? 'selected' : '' }}>Automatic</option>
+            <option value="admin" {{ filters.origin == 'admin' ? 'selected' : '' }}>By an admin</option>
+        </select>
+
+        <button type="submit" class="btn btn-secondary">Filter</button>
+    </form>
+
+    <hr>
+
+    <table class="table">
+        <thead>
+            <tr>
+                <th>Package</th>
+                <th>Advisory</th>
+                <th>Source</th>
+                <th>Affected versions</th>
+                <th>Reason</th>
+                <th>Updated</th>
+                <th class="text-end">Actions</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for advisory in paginator %}
+                <tr data-advisory="{{ advisory.packagistAdvisoryId }}">
+                    <td>
+                        {% if advisory.packageName is existing_package %}
+                            <a href="{{ path('view_package_advisories', {name: advisory.packageName}) }}">{{ advisory.packageName }}</a>
+                        {% else %}
+                            {{ advisory.packageName }}
+                        {% endif %}
+                    </td>
+                    <td>
+                        <a href="{{ path('view_advisory', {id: advisory.packagistAdvisoryId}) }}">{{ advisory.packagistAdvisoryId }}</a>
+                        {% if advisory.link %}<br><small><a href="{{ advisory.link }}" rel="nofollow noopener">{{ advisory.remoteId }}</a></small>{% endif %}
+                    </td>
+                    <td>{% for source in advisory.sources %}{{ source.displayName }}{% if not loop.last %}, {% endif %}{% endfor %}</td>
+                    <td><code>{{ advisory.affectedVersions }}</code></td>
+                    <td>
+                        {% if advisory.automaticallyBlocked %}
+                            <span class="badge bg-info">Automatic</span>
+                        {% else %}
+                            <span class="badge bg-warning">Admin</span>
+                        {% endif %}
+                        {{ advisory.blockedReason }}
+                    </td>
+                    <td>{{ advisory.updatedAt|date('Y-m-d H:i') }}</td>
+                    <td class="text-end text-nowrap">
+                        <form method="post" action="{{ path('admin_security_advisory_unblock', {id: advisory.packagistAdvisoryId}) }}">
+                            <input type="hidden" name="token" value="{{ csrf_token('admin_security_advisory') }}">
+                            <input type="hidden" name="return" value="list">
+                            <button type="submit" class="btn btn-primary btn-xs">Unblock</button>
+                        </form>
+                    </td>
+                </tr>
+            {% else %}
+                <tr><td colspan="7" class="text-center text-muted">No blocked advisories match the current filter.</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+
+    {% if paginator.haveToPaginate %}
+        {{ pagerfanta(paginator, 'twitter_bootstrap5', {'proximity': 2}) }}
+    {% endif %}
+{% endblock %}

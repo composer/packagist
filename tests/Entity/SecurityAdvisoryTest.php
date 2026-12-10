@@ -13,6 +13,7 @@
 namespace App\Tests\Entity;
 
 use App\Entity\SecurityAdvisory;
+use App\SecurityAdvisory\AdvisoryBlockReason;
 use App\SecurityAdvisory\FriendsOfPhpSecurityAdvisoriesSource;
 use App\SecurityAdvisory\GitHubRepositorySecurityAdvisoriesSource;
 use App\SecurityAdvisory\GitHubSecurityAdvisoriesSource;
@@ -328,6 +329,99 @@ class SecurityAdvisoryTest extends TestCase
         $advisory->updateAdvisory($repositoryAdvisory);
 
         $this->assertNull($advisory->getCve());
+    }
+
+    public function testAnAdvisoryWhoseAffectedVersionsIncludeAFixedVersionIsBlocked(): void
+    {
+        $advisory = new SecurityAdvisory($this->generateGitHubAdvisory(null)->withAffectedVersions('<=1.5.0')->withFixedVersions(['1.5.0']), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
+
+        $this->assertTrue($advisory->isBlocked());
+        $this->assertTrue($advisory->isAutomaticallyBlocked());
+        $this->assertSame(AdvisoryBlockReason::AffectedVersionsIncludeFixedVersion->value, $advisory->getBlockedReason());
+        $this->assertSame('<=1.5.0', $advisory->getAffectedVersions());
+    }
+
+    public function testAnAdvisoryWithValidAffectedVersionsIsNotBlocked(): void
+    {
+        $advisory = new SecurityAdvisory($this->generateGitHubAdvisory(null)->withAffectedVersions('<=1.5.0'), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
+
+        $this->assertFalse($advisory->isBlocked());
+        $this->assertNull($advisory->getBlockedReason());
+    }
+
+    public function testAnAutomaticBlockIsLiftedOnceTheSourceIsCorrected(): void
+    {
+        $remoteAdvisory = $this->generateGitHubAdvisory(null)->withAffectedVersions('<=1.5.0')->withFixedVersions(['1.5.0']);
+        $advisory = new SecurityAdvisory($remoteAdvisory, GitHubSecurityAdvisoriesSource::SOURCE_NAME);
+        $this->setUpdatedAt($advisory, new \DateTimeImmutable('2020-01-01'));
+
+        $advisory->updateAdvisory($remoteAdvisory->withAffectedVersions('>=2.0,<1.0'));
+        $this->assertSame(AdvisoryBlockReason::AffectedVersionsMatchNothing->value, $advisory->getBlockedReason());
+        $this->assertSame('>=2.0,<1.0', $advisory->getAffectedVersions());
+
+        $this->setUpdatedAt($advisory, new \DateTimeImmutable('2020-01-01'));
+        $advisory->updateAdvisory($remoteAdvisory->withAffectedVersions('<1.5.0'));
+
+        $this->assertFalse($advisory->isBlocked());
+        $this->assertSame('<1.5.0', $advisory->getAffectedVersions());
+        $this->assertGreaterThan(new \DateTimeImmutable('2020-01-01'), $advisory->getUpdatedAt());
+    }
+
+    public function testAPublishedAdvisoryIsBlockedWhenTheSourceBreaksIt(): void
+    {
+        $remoteAdvisory = $this->generateGitHubAdvisory(null)->withAffectedVersions('>=1.0,<1.5.0')->withFixedVersions(['1.5.0']);
+        $advisory = new SecurityAdvisory($remoteAdvisory, GitHubSecurityAdvisoriesSource::SOURCE_NAME);
+
+        $advisory->updateAdvisory($remoteAdvisory->withAffectedVersions('>=1.0'));
+
+        $this->assertSame(AdvisoryBlockReason::AffectedVersionsIncludeFixedVersion->value, $advisory->getBlockedReason());
+        $this->assertSame('>=1.0', $advisory->getAffectedVersions());
+
+        $updatedAt = new \DateTimeImmutable('2020-01-01');
+        $this->setUpdatedAt($advisory, $updatedAt);
+        $advisory->updateAdvisory($remoteAdvisory->withAffectedVersions('>=1.0'));
+        $this->assertEquals($updatedAt, $advisory->getUpdatedAt());
+    }
+
+    public function testABlockAnAdminSetIsNotLiftedBySyncs(): void
+    {
+        $remoteAdvisory = $this->generateGitHubAdvisory(null)->withAffectedVersions('<1.5.0')->withFixedVersions(['1.5.0']);
+        $advisory = new SecurityAdvisory($remoteAdvisory, GitHubSecurityAdvisoriesSource::SOURCE_NAME);
+
+        $advisory->block('Disputed by the maintainers');
+        $advisory->updateAdvisory($remoteAdvisory);
+        $advisory->updateAdvisory($remoteAdvisory->withAffectedVersions('<=1.5.0'));
+
+        $this->assertSame('Disputed by the maintainers', $advisory->getBlockedReason());
+        $this->assertFalse($advisory->isAutomaticallyBlocked());
+
+        $this->setUpdatedAt($advisory, new \DateTimeImmutable('2020-01-01'));
+        $advisory->unblock();
+        $this->assertFalse($advisory->isBlocked());
+        $this->assertGreaterThan(new \DateTimeImmutable('2020-01-01'), $advisory->getUpdatedAt());
+    }
+
+    public function testBrokenAffectedVersionsOfASecondarySourceAreIgnored(): void
+    {
+        $advisory = new SecurityAdvisory($this->generateFriendsOfPhpRemoteAdvisory('Title', 'https://example.org', 'CVE-2026-1234', 'GHSA-1234-1234-1234'), FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME);
+        $globalAdvisory = $this->generateGitHubAdvisory(null, ['GHSA-1234-1234-1234'], 'CVE-2026-1234')->withAffectedVersions('*')->withFixedVersions(['6.0.4']);
+        $advisory->addSource($globalAdvisory->id, $globalAdvisory->source, null, $globalAdvisory->aliases);
+
+        $advisory->updateAdvisory($globalAdvisory);
+
+        $this->assertFalse($advisory->isBlocked());
+    }
+
+    public function testFriendsOfPhpAdvisoriesAreCheckedToo(): void
+    {
+        $advisory = new SecurityAdvisory($this->generateFriendsOfPhpRemoteAdvisory('Title', 'https://example.org', 'CVE-2026-1234')->withAffectedVersions('<1.5.5e'), FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME);
+
+        $this->assertSame(AdvisoryBlockReason::InvalidAffectedVersions->value, $advisory->getBlockedReason());
+    }
+
+    private function setUpdatedAt(SecurityAdvisory $advisory, \DateTimeImmutable $updatedAt): void
+    {
+        new \ReflectionProperty(SecurityAdvisory::class, 'updatedAt')->setValue($advisory, $updatedAt);
     }
 
     private function generateRepositoryAdvisory(string $ghsaId, string $packageName): RemoteSecurityAdvisory

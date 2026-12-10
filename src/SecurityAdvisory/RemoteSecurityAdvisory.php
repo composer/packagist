@@ -14,6 +14,9 @@ namespace App\SecurityAdvisory;
 
 use App\Entity\SecurityAdvisory;
 use Composer\Pcre\Preg;
+use Composer\Semver\Constraint\Constraint;
+use Composer\Semver\Intervals;
+use Composer\Semver\VersionParser;
 
 /**
  * @phpstan-type FriendsOfPhpSecurityAdvisory array{
@@ -33,7 +36,8 @@ class RemoteSecurityAdvisory
 {
     /**
      * @param list<string> $references
-     * @param list<string> $aliases Global identifiers (CVE, GHSA, ...) the source reports for this advisory
+     * @param list<string> $aliases       Global identifiers (CVE, GHSA, ...) the source reports for this advisory
+     * @param list<string> $fixedVersions The versions the source reports the vulnerability as fixed in
      */
     public function __construct(
         public readonly string $id,
@@ -48,7 +52,42 @@ class RemoteSecurityAdvisory
         public readonly string $source,
         public readonly ?Severity $severity,
         public readonly array $aliases = [],
+        public readonly array $fixedVersions = [],
     ) {
+    }
+
+    /**
+     * Why the affected versions must not be published, if they are broken
+     */
+    public function getBlockReason(): ?AdvisoryBlockReason
+    {
+        $parser = new VersionParser();
+        try {
+            $affected = $parser->parseConstraints($this->affectedVersions);
+        } catch (\UnexpectedValueException) {
+            return AdvisoryBlockReason::InvalidAffectedVersions;
+        }
+
+        // e.g. ">=2.0.0-beta1,<2.0.0", as "<2.0.0" excludes 2.0.0's pre-releases
+        foreach (Preg::split('{\s*\|\|?\s*}', trim($this->affectedVersions)) as $range) {
+            $intervals = Intervals::get($parser->parseConstraints($range));
+            if ([] === $intervals['numeric'] && [] === $intervals['branches']['names'] && !$intervals['branches']['exclude']) {
+                return AdvisoryBlockReason::AffectedVersionsMatchNothing;
+            }
+        }
+
+        foreach ($this->fixedVersions as $version) {
+            try {
+                $normalized = $parser->normalize($version);
+            } catch (\UnexpectedValueException) {
+                continue;
+            }
+            if ($affected->matches(new Constraint('==', $normalized))) {
+                return AdvisoryBlockReason::AffectedVersionsIncludeFixedVersion;
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -65,20 +104,7 @@ class RemoteSecurityAdvisory
             return $this;
         }
 
-        return new self(
-            $this->id,
-            $this->title,
-            $this->packageName,
-            $this->affectedVersions,
-            $this->link,
-            $this->cve,
-            $this->date,
-            $this->composerRepository,
-            $this->references,
-            $this->source,
-            $this->severity,
-            [...$this->aliases, $alias],
-        );
+        return $this->with(aliases: [...$this->aliases, $alias]);
     }
 
     public function withAddedAffectedVersion(string $version): self
@@ -88,11 +114,28 @@ class RemoteSecurityAdvisory
 
     public function withAffectedVersions(string $affectedVersions): self
     {
+        return $this->with(affectedVersions: $affectedVersions);
+    }
+
+    /**
+     * @param list<string> $fixedVersions
+     */
+    public function withFixedVersions(array $fixedVersions): self
+    {
+        return $this->with(fixedVersions: $fixedVersions);
+    }
+
+    /**
+     * @param list<string>|null $aliases
+     * @param list<string>|null $fixedVersions
+     */
+    private function with(?string $affectedVersions = null, ?array $aliases = null, ?array $fixedVersions = null): self
+    {
         return new self(
             $this->id,
             $this->title,
             $this->packageName,
-            $affectedVersions,
+            $affectedVersions ?? $this->affectedVersions,
             $this->link,
             $this->cve,
             $this->date,
@@ -100,7 +143,8 @@ class RemoteSecurityAdvisory
             $this->references,
             $this->source,
             $this->severity,
-            $this->aliases,
+            $aliases ?? $this->aliases,
+            $fixedVersions ?? $this->fixedVersions,
         );
     }
 
