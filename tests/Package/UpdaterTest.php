@@ -25,6 +25,9 @@ use App\Model\PackageManager;
 use App\Model\ProviderManager;
 use App\Model\VersionIdCache;
 use App\Package\PackagistValidatingLoader;
+use App\Package\RemoteIdMismatch;
+use App\Package\RemoteIdMismatchResolver;
+use App\Package\RemoteIdMismatchVerdict;
 use App\Package\Updater;
 use App\SecurityAdvisory\GitHubRepositorySecurityAdvisoriesSource;
 use App\Service\FallbackGitHubAuthProvider;
@@ -97,7 +100,7 @@ class UpdaterTest extends IntegrationTestCase
         $eventDispatcherMock = $this->createStub(EventDispatcher::class);
         $packageManagerMock = $this->createStub(PackageManager::class);
 
-        $this->updater = new Updater($registry, $providerManagerMock, $versionIdCache, $mailerMock, 'foo@example.org', $routerMock, $eventDispatcherMock, $packageManagerMock, new NullLogger(), $this->createStub(Scheduler::class), $this->createStub(GitHubRepositorySecurityAdvisoriesSource::class));
+        $this->updater = new Updater($registry, $providerManagerMock, $versionIdCache, $mailerMock, 'foo@example.org', $routerMock, $eventDispatcherMock, $packageManagerMock, new NullLogger(), $this->createStub(Scheduler::class), $this->createStub(GitHubRepositorySecurityAdvisoriesSource::class), $this->createStub(RemoteIdMismatchResolver::class));
     }
 
     private function bindReadmeDriver(): void
@@ -251,17 +254,60 @@ class UpdaterTest extends IntegrationTestCase
         self::assertStringContainsString('Skipped the check for repository security advisories, the GitHub repository id is not known yet', $io->getOutput());
     }
 
-    public function testGitHubUpdateFreezesOnRepositoryIdMismatch(): void
+    public function testGitHubUpdateFreezesWhenTheMismatchCannotBeTrusted(): void
+    {
+        $package = self::createPackage('test/gh', 'https://github.com/test/gh', 'github.com/1234');
+        $this->store($package);
+
+        $this->bindGitHubDriver('test/gh', ['id' => 5678, 'owner' => ['id' => 99], 'stargazers_count' => 42]);
+        $resolver = $this->createMock(RemoteIdMismatchResolver::class);
+        $resolver->expects($this->once())->method('resolve')->with($package, 'github.com/5678', 99)->willReturn(new RemoteIdMismatch(RemoteIdMismatchVerdict::OtherOwner, 'test/moved'));
+        $this->rebuildUpdater($this->createStub(PackageManager::class), remoteIdMismatchResolver: $resolver);
+
+        $io = new BufferIO();
+        $this->updater->update($io, $this->config, $this->httpDownloader, $package, $this->repositoryMock);
+
+        self::assertSame('github.com/1234', $package->getRemoteId());
+        self::assertSame(PackageFreezeReason::RemoteIdMismatch, $package->getFreezeReason());
+        self::assertNull($package->getGitHubStars());
+        self::assertStringContainsString('Repository github.com/1234 now lives at test/moved', $io->getOutput());
+
+        $audit = $this->getEM()->getRepository(AuditRecord::class)->findOneBy(['type' => AuditLogEventType::PackageFrozen, 'packageId' => $package->getId()]);
+        self::assertNotNull($audit);
+        self::assertSame('Repository github.com/1234 now lives at test/moved, the package URL points to github.com/5678 from another owner', $audit->attributes['internalReason']);
+    }
+
+    public function testGitHubUpdateAdoptsATrustedNewRepositoryId(): void
+    {
+        $package = self::createPackage('test/gh', 'https://github.com/test/gh', 'github.com/1234');
+        $this->store($package);
+
+        $this->bindGitHubDriver('test/gh', ['id' => 5678, 'owner' => ['id' => 99], 'stargazers_count' => 42]);
+        $resolver = $this->createStub(RemoteIdMismatchResolver::class);
+        $resolver->method('resolve')->willReturn(new RemoteIdMismatch(RemoteIdMismatchVerdict::GracePeriod));
+        $this->rebuildUpdater($this->createStub(PackageManager::class), remoteIdMismatchResolver: $resolver);
+
+        $this->updater->update($this->ioMock, $this->config, $this->httpDownloader, $package, $this->repositoryMock);
+
+        self::assertSame('github.com/5678', $package->getRemoteId());
+        self::assertFalse($package->isFrozen());
+        self::assertSame(42, $package->getGitHubStars());
+    }
+
+    public function testGitHubUpdateIsSkippedWithoutFreezingWhenTheMismatchCannotBeChecked(): void
     {
         $package = self::createPackage('test/gh', 'https://github.com/test/gh', 'github.com/1234');
         $this->store($package);
 
         $this->bindGitHubDriver('test/gh', ['id' => 5678, 'stargazers_count' => 42]);
+        $resolver = $this->createStub(RemoteIdMismatchResolver::class);
+        $resolver->method('resolve')->willReturn(new RemoteIdMismatch(RemoteIdMismatchVerdict::Unknown));
+        $this->rebuildUpdater($this->createStub(PackageManager::class), remoteIdMismatchResolver: $resolver);
 
         $this->updater->update($this->ioMock, $this->config, $this->httpDownloader, $package, $this->repositoryMock);
 
         self::assertSame('github.com/1234', $package->getRemoteId());
-        self::assertSame(PackageFreezeReason::RemoteIdMismatch, $package->getFreezeReason());
+        self::assertFalse($package->isFrozen());
         self::assertNull($package->getGitHubStars());
     }
 
@@ -1705,7 +1751,7 @@ class UpdaterTest extends IntegrationTestCase
         return $p;
     }
 
-    private function rebuildUpdater(PackageManager $packageManager, ?ProviderManager $providerManager = null, ?VersionIdCache $versionIdCache = null, ?Scheduler $scheduler = null, ?GitHubRepositorySecurityAdvisoriesSource $repositoryAdvisoriesSource = null): void
+    private function rebuildUpdater(PackageManager $packageManager, ?ProviderManager $providerManager = null, ?VersionIdCache $versionIdCache = null, ?Scheduler $scheduler = null, ?GitHubRepositorySecurityAdvisoriesSource $repositoryAdvisoriesSource = null, ?RemoteIdMismatchResolver $remoteIdMismatchResolver = null): void
     {
         $registry = static::getContainer()->get(ManagerRegistry::class);
         $providerManagerMock = $providerManager ?? $this->createStub(ProviderManager::class);
@@ -1714,7 +1760,7 @@ class UpdaterTest extends IntegrationTestCase
         $routerMock = $this->createStub(UrlGeneratorInterface::class);
         $eventDispatcherMock = $this->createStub(EventDispatcher::class);
 
-        $this->updater = new Updater($registry, $providerManagerMock, $versionIdCache, $mailerMock, 'foo@example.org', $routerMock, $eventDispatcherMock, $packageManager, new NullLogger(), $scheduler ?? $this->createStub(Scheduler::class), $repositoryAdvisoriesSource ?? $this->createStub(GitHubRepositorySecurityAdvisoriesSource::class));
+        $this->updater = new Updater($registry, $providerManagerMock, $versionIdCache, $mailerMock, 'foo@example.org', $routerMock, $eventDispatcherMock, $packageManager, new NullLogger(), $scheduler ?? $this->createStub(Scheduler::class), $repositoryAdvisoriesSource ?? $this->createStub(GitHubRepositorySecurityAdvisoriesSource::class), $remoteIdMismatchResolver ?? $this->createStub(RemoteIdMismatchResolver::class));
     }
 
     private function countAudits(AuditLogEventType $type): int

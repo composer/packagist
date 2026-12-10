@@ -122,11 +122,11 @@ class PackageManager
      * Unfreezes a package: re-adds it to the provider list, clears the frozen flag (which also resets
      * crawledAt), and forces an immediate re-crawl/re-dump so its metadata is regenerated.
      */
-    public function unfreeze(Package $package, string $source): void
+    public function unfreeze(Package $package, string $source, ?string $confirmedRemoteId = null): void
     {
         $this->providerManager->insertPackage($package);
         $package->setUpdatedAt(new \DateTimeImmutable());
-        $package->unfreeze();
+        $package->unfreeze($confirmedRemoteId);
 
         $em = $this->doctrine->getManager();
         $em->persist($package);
