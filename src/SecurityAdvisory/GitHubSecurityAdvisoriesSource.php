@@ -49,7 +49,7 @@ class GitHubSecurityAdvisoriesSource implements SecurityAdvisorySourceInterface
      *
      * A space between two constraints is kept, as it means AND (">= 9.0 <= 9.5" from repository
      * advisories), and so are the spaces of a hyphen range ("1.0 - 2.0"), which are added when missing.
-     * Commas that would make a range match nothing mean OR ("< 9.0, 9.0 - 9.5, 10.0 - 10.4"), so they become "|".
+     * Commas that would make a range match nothing mean OR ("< 9.0, 9.0 - 9.5, 10.0 - 10.4"), so they become "|" between branches. A lower and upper bound on the same release line stay together.
      */
     public static function normalizeVersionRange(string $range, ?string $patchedVersion): string
     {
@@ -115,10 +115,36 @@ class GitHubSecurityAdvisoriesSource implements SecurityAdvisorySourceInterface
         }
 
         if ([] === $intervals['numeric'] && [] === $intervals['branches']['names'] && !$intervals['branches']['exclude']) {
-            return str_replace(',', '|', $range);
+            return self::splitBranchList($range);
         }
 
         return $range;
+    }
+
+    private static function splitBranchList(string $range): string
+    {
+        $bounds = explode(',', $range);
+        $branches = [];
+        $parser = new VersionParser();
+
+        for ($i = 0; $i < \count($bounds); ++$i) {
+            $bound = $bounds[$i];
+            $next = $bounds[$i + 1] ?? '';
+
+            // Some advisories use commas both between branches and between the two bounds of each branch
+            if (Preg::isMatchStrictGroups('{^>=?v?(\d+)(?:\.\d+)*$}', $bound, $lower)
+                && Preg::isMatchStrictGroups('{^<=?v?(\d+)(?:\.\d+)*$}', $next, $upper)
+                && $lower[1] === $upper[1]
+                && $parser->parseConstraints($bound)->matches($parser->parseConstraints($next))
+            ) {
+                $bound .= ','.$next;
+                ++$i;
+            }
+
+            $branches[] = $bound;
+        }
+
+        return implode('|', $branches);
     }
 
     /**

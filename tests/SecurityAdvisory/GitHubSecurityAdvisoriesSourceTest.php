@@ -162,6 +162,9 @@ class GitHubSecurityAdvisoriesSourceTest extends TestCase
         yield 'hyphen ranges per branch' => ['10.0.0-10.4.54, 11.0.0-11.5.48, 14.0.0-14.0.1', null, '10.0.0 - 10.4.54|11.0.0 - 11.5.48|14.0.0 - 14.0.1'];
         yield 'hyphen ranges per branch ending with an exact version' => ['12.0.0-12.4.10, 13.0.0', null, '12.0.0 - 12.4.10|13.0.0'];
         yield 'space separated and per branch with commas' => ['>= 9.0.0 <= 9.5.19, >= 10.0.0 <= 10.4.5', null, '>=9.0.0 <=9.5.19|>=10.0.0 <=10.4.5'];
+        yield 'ascending comma-separated branches' => ['<6.20.45,>=7,<7.30.7,>=8,<8.83.28', null, '<6.20.45|>=7,<7.30.7|>=8,<8.83.28'];
+        yield 'descending comma-separated branches' => ['>=8.0.0, <8.75.0, >=7.0.0, <7.30.6, <6.20.42', null, '>=8.0.0,<8.75.0|>=7.0.0,<7.30.6|<6.20.42'];
+        yield 'disjoint single bounds stay alternatives' => ['>=8.2, <8.1', null, '>=8.2|<8.1'];
         yield 'commas between single bounds stay and' => ['>= 1.0, < 1.5, != 1.2', null, '>=1.0,<1.5,!=1.2'];
         yield 'commas with a single bound stay and' => ['1.0.0-1.4.2, != 1.2.0', null, '1.0.0 - 1.4.2,!=1.2.0'];
         yield 'hyphen ranges per branch after an upper bound' => ['<10.4.57, 11.0.0-11.5.50, 14.0.0-14.3.2', null, '<10.4.57|11.0.0 - 11.5.50|14.0.0 - 14.3.2'];
