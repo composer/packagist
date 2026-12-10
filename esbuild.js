@@ -18,7 +18,7 @@
             '.woff':'file',
             '.woff2':'file',
         },
-        target: ['chrome60', 'firefox60', 'safari14.1', 'edge95'],
+        target: ['chrome63', 'firefox60', 'safari14.1', 'edge95'],
         plugins: [sassPlugin()],
     };
 
