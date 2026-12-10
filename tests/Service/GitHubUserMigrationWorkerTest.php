@@ -56,4 +56,78 @@ class GitHubUserMigrationWorkerTest extends TestCase
         self::assertSame('https://api.github.com/repos/acme/widget/hooks/1', $requests[1][1]);
         self::assertSame(['push', 'repository_advisory'], $requests[1][2]['events']);
     }
+
+    public function testDuplicateHooksAreDeletedBeforeUpdatingTheKeptOne(): void
+    {
+        $requests = [];
+        $hooks = [self::hook(1, ['push']), self::hook(2, ['push'])];
+        $worker = $this->createWorker($hooks, $requests);
+
+        self::assertTrue($worker->setupWebHook('gho_token', $this->createPackage()));
+
+        self::assertSame([
+            ['GET', 'https://api.github.com/repos/acme/widget/hooks'],
+            ['DELETE', 'https://api.github.com/repos/acme/widget/hooks/2'],
+            ['PATCH', 'https://api.github.com/repos/acme/widget/hooks/1'],
+        ], array_map(static fn (array $request) => [$request[0], $request[1]], $requests));
+        self::assertSame(['push', 'repository_advisory'], $requests[2][2]['events'] ?? null);
+    }
+
+    public function testValidHookIsLeftUnchanged(): void
+    {
+        $requests = [];
+        $worker = $this->createWorker([self::hook(1, ['push', 'repository_advisory'])], $requests);
+
+        self::assertFalse($worker->setupWebHook('gho_token', $this->createPackage()));
+
+        self::assertCount(1, $requests);
+        self::assertSame('GET', $requests[0][0]);
+    }
+
+    /**
+     * @param list<array<string, mixed>>                             $hooks
+     * @param list<array{string, string, array<string, mixed>|null}> $requests
+     */
+    private function createWorker(array $hooks, array &$requests): GitHubUserMigrationWorker
+    {
+        $client = new MockHttpClient(static function (string $method, string $url, array $options) use (&$requests, $hooks) {
+            $requests[] = [$method, $url, isset($options['body']) ? json_decode($options['body'], true) : null];
+            if ('GET' === $method) {
+                return new MockResponse(json_encode($hooks, \JSON_THROW_ON_ERROR));
+            }
+
+            return new MockResponse('{}');
+        });
+
+        $httpClient = new NoPrivateNetworkHttpClient($client)->withOptions(['resolve' => ['api.github.com' => '140.82.112.6']]);
+
+        return new GitHubUserMigrationWorker(new NullLogger(), $this->createStub(ManagerRegistry::class), $httpClient, 'secret');
+    }
+
+    private function createPackage(): Package
+    {
+        $package = new Package();
+        $package->setRepository('https://github.com/acme/widget');
+        $package->setAutoUpdated(Package::AUTO_GITHUB_HOOK);
+
+        return $package;
+    }
+
+    /**
+     * @param list<string> $events
+     *
+     * @return array<string, mixed>
+     */
+    private static function hook(int $id, array $events): array
+    {
+        return [
+            'id' => $id,
+            'name' => 'web',
+            'active' => true,
+            'events' => $events,
+            'config' => ['url' => GitHubUserMigrationWorker::HOOK_URL, 'content_type' => 'json', 'insecure_ssl' => '0'],
+            'updated_at' => '2026-01-01T00:00:00Z',
+            'url' => 'https://api.github.com/repos/acme/widget/hooks/'.$id,
+        ];
+    }
 }

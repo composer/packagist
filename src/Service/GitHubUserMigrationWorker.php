@@ -132,36 +132,38 @@ class GitHubUserMigrationWorker
 
             $hookData = $this->getGitHubHookData();
             $hasValidHook = false;
-            foreach ($currentHooks as $index => $hook) {
+            $hookToUpdate = null;
+            if ($currentHooks) {
+                $hook = $currentHooks[0];
                 $expectedConfigWithoutSecret = $hookData['config'];
                 $configWithoutSecret = $hook['config'];
                 unset($configWithoutSecret['secret'], $expectedConfigWithoutSecret['secret']);
 
-                // we don't need to keep multiple valid hooks, once we have a valid one wipe the rest
-                if ($hasValidHook) {
-                    continue;
-                }
-                if (
-                    $hook['updated_at'] < '2018-09-04T13:00:00'
+                $needsUpdate = $hook['updated_at'] < '2018-09-04T13:00:00'
                     || $hook['events'] != $hookData['events']
                     || $configWithoutSecret != $expectedConfigWithoutSecret
-                    || !$hook['active']
-                ) {
-                    $this->logger->debug('Updating hook '.$hook['id'], ['config' => $expectedConfigWithoutSecret]);
-                    $this->request($token, 'PATCH', 'repos/'.$repoKey.'/hooks/'.$hook['id'], $hookData);
-                    $changed = true;
-                } elseif (!$package->isAutoUpdated()) {
-                    // if the hook looks correct but package is not marked auto-updated, we abort so it all gets recreated below
-                    break;
-                }
+                    || !$hook['active'];
 
-                $hasValidHook = true;
-                unset($currentHooks[$index]);
+                // a correct-looking hook on a package not marked auto-updated gets recreated below
+                if ($needsUpdate || $package->isAutoUpdated()) {
+                    $hasValidHook = true;
+                    array_shift($currentHooks);
+                    if ($needsUpdate) {
+                        $hookToUpdate = $hook;
+                    }
+                }
             }
 
-            foreach (array_merge(array_values($currentHooks), $legacyHooks) as $hook) {
+            // duplicates must go before the PATCH, as GitHub rejects it with "Hook already exists" while another hook has the same URL
+            foreach (array_merge($currentHooks, $legacyHooks) as $hook) {
                 $this->logger->debug('Deleting hook '.$hook['id'], ['hook' => $hook]);
                 $this->request($token, 'DELETE', 'repos/'.$repoKey.'/hooks/'.$hook['id']);
+                $changed = true;
+            }
+
+            if ($hookToUpdate !== null) {
+                $this->logger->debug('Updating hook '.$hookToUpdate['id']);
+                $this->request($token, 'PATCH', 'repos/'.$repoKey.'/hooks/'.$hookToUpdate['id'], $hookData);
                 $changed = true;
             }
 
