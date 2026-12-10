@@ -61,6 +61,23 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
         $this->assertSame('>=3.0.0-RC1,<3.7.0', $collection->getAdvisoriesForPackageName('acme/tables')[0]->affectedVersions);
     }
 
+    public function testAnAdvisoryWithSeveralRangesForAPackageIsNotCapped(): void
+    {
+        $client = new MockHttpClient($this->jsonResponse([
+            $this->advisory('GHSA-aaaa-aaaa-aaaa', null, [
+                ['composer', 'acme/forms', '>= 4.0', '4.2.1'],
+                ['composer', 'acme/forms', '>= 3.0, < 3.9.2', '3.9.2'],
+                ['composer', 'acme/actions', '>= 4.0', '4.2.1'],
+            ]),
+        ]));
+
+        $collection = $this->createSource($client)->getAdvisories(123, ['acme'])['advisories'] ?? null;
+
+        $this->assertNotNull($collection);
+        $this->assertSame('>=4.0|>=3.0,<3.9.2', $collection->getAdvisoriesForPackageName('acme/forms')[0]->affectedVersions);
+        $this->assertSame('>=4.0,<4.2.1', $collection->getAdvisoriesForPackageName('acme/actions')[0]->affectedVersions);
+    }
+
     public function testOnlyKeepsComposerPackagesOfTheAllowedVendorsWithARange(): void
     {
         $client = new MockHttpClient($this->jsonResponse([

@@ -99,6 +99,24 @@ class GitHubSecurityAdvisoriesSourceTest extends TestCase
         $this->assertSame('>=3.0.0-RC1,<3.7.0', $advisories[0]->affectedVersions);
     }
 
+    public function testAdvisoryWithSeveralRangesIsNotCapped(): void
+    {
+        $client = new MockHttpClient(new MockResponse(json_encode(['data' => ['securityVulnerabilities' => [
+            'nodes' => [
+                $this->graphQlPackageNode('GHSA-aaaa-aaaa-aaaa', 'vendor/package', '>= 4.0', 'CVE-2026-0001', 'Two branches', '2026-12-01T10:00:00Z', patchedVersion: '4.2.1'),
+                $this->graphQlPackageNode('GHSA-aaaa-aaaa-aaaa', 'vendor/package', '>= 3.0, < 3.9.2', 'CVE-2026-0001', 'Two branches', '2026-12-01T10:00:00Z', patchedVersion: '3.9.2'),
+            ],
+            'pageInfo' => ['hasNextPage' => false, 'endCursor' => null],
+        ]]]), ['http_code' => 200, 'response_headers' => ['Content-Type' => 'application/json']]));
+
+        $source = new GitHubSecurityAdvisoriesSource($client, new NullLogger(), $this->providerManager, [], $this->doctrine);
+        $advisories = $source->getAdvisories(new BufferIO())?->getAdvisoriesForPackageName('vendor/package');
+
+        $this->assertNotNull($advisories);
+        $this->assertCount(1, $advisories);
+        $this->assertSame('>=4.0|>=3.0,<3.9.2', $advisories[0]->affectedVersions);
+    }
+
     /**
      * @return iterable<string, array{string, string|null, string}>
      */
@@ -115,6 +133,11 @@ class GitHubSecurityAdvisoriesSourceTest extends TestCase
         yield 'patched below lower bound' => ['>= 2.0', '1.9', '>=2.0'];
         yield 'patched not a single version' => ['>= 1.0', '1.2.0, 2.0.1', '>=1.0'];
         yield 'invalid lower bound' => ['>= foo', '1.0', '>=foo'];
+        yield 'multiple ranges' => ['>=3.0.0,<3.4.0|>=4.0.0,<4.1.0', '3.4.0', '>=3.0.0,<3.4.0|>=4.0.0,<4.1.0'];
+        yield 'multiple ranges ending open' => ['>=3.0.0,<3.4.0|>=4.0.0', '3.4.0', '>=3.0.0,<3.4.0|>=4.0.0'];
+        yield 'multiple ranges with ||' => ['>=3.0.0,<3.4.0 || >=4.0.0', '4.1.0', '>=3.0.0,<3.4.0||>=4.0.0'];
+        yield 'space separated and' => ['>=1.0 <1.5', '2.0', '>=1.0<1.5'];
+        yield 'not equal' => ['>=1.0,!=1.2', '1.5', '>=1.0,!=1.2'];
     }
 
     #[DataProvider('provideVersionRanges')]

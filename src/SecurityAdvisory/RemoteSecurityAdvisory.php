@@ -83,11 +83,16 @@ class RemoteSecurityAdvisory
 
     public function withAddedAffectedVersion(string $version): self
     {
+        return $this->withAffectedVersions(implode('|', [$this->affectedVersions, $version]));
+    }
+
+    public function withAffectedVersions(string $affectedVersions): self
+    {
         return new self(
             $this->id,
             $this->title,
             $this->packageName,
-            implode('|', [$this->affectedVersions, $version]),
+            $affectedVersions,
             $this->link,
             $this->cve,
             $this->date,
