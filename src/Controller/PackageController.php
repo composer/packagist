@@ -50,7 +50,6 @@ use App\Model\ProviderManager;
 use App\Package\PackageListCache;
 use App\Package\VersionConstraintMatcher;
 use App\Security\Voter\PackageActions;
-use App\SecurityAdvisory\GitHubSecurityAdvisoriesSource;
 use App\Service\GitHubUserMigrationWorker;
 use App\Service\Scheduler;
 use App\Support\UrlChangeRequestTracker;
@@ -2181,7 +2180,7 @@ class PackageController extends Controller
         if (str_starts_with($id, 'CVE-')) {
             $securityAdvisories = $repo->findBy(['cve' => $id]);
         } elseif (str_starts_with($id, 'GHSA-')) {
-            $securityAdvisories = $repo->findByRemoteId(GitHubSecurityAdvisoriesSource::SOURCE_NAME, $id);
+            $securityAdvisories = $repo->findByGitHubAdvisoryId($id);
         } else {
             $securityAdvisories = array_filter([$repo->findOneBy(['packagistAdvisoryId' => $id])]);
         }

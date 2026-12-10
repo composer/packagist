@@ -37,6 +37,7 @@ use App\Log\Display\Event\UserVerifiedDisplay;
 use App\Log\Display\Event\VersionDeletedDisplay;
 use App\Log\Display\Event\WebAuthnCredentialDisplay;
 use App\Security\WebAuthn\CredentialType;
+use App\SecurityAdvisory\GitHubRepositorySecurityAdvisoriesSource;
 use App\Entity\AuditRecord;
 use App\Entity\User;
 use App\FilterList\FilterLists;
@@ -830,8 +831,31 @@ class AuditLogDisplayFactoryTest extends TestCase
 
         self::assertInstanceOf(SecurityAdvisoryMergedDisplay::class, $display);
         self::assertSame('PKSA-wxyz-9876-5432', $display->mergedInto);
+        self::assertSame('GitHub', $display->source);
         self::assertSame(AuditLogEventType::SecurityAdvisoryMerged, $display->getType());
         self::assertSame('log/display/security_advisory_merged.html.twig', $display->getTemplateName());
+    }
+
+    public function testBuildSecurityAdvisoryMergedShowsTheRepositorySourceAsTheMaintainer(): void
+    {
+        $auditRecord = $this->createAuditRecord(
+            AuditLogEventType::SecurityAdvisoryMerged,
+            [
+                'advisoryId' => 'PKSA-abcd-1234-5678',
+                'name' => 'acme/package',
+                'source' => GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME,
+                'remoteId' => 'GHSA-aaaa-bbbb-cccc',
+                'cve' => 'CVE-2024-12345',
+                'title' => 'Merged advisory',
+                'mergedInto' => 'PKSA-wxyz-9876-5432',
+                'actor' => 'automation',
+            ]
+        );
+
+        $display = $this->factory->buildSingle($auditRecord);
+
+        self::assertInstanceOf(SecurityAdvisoryMergedDisplay::class, $display);
+        self::assertSame('Maintainer (via GitHub)', $display->source);
     }
 
     public function testBuildUserFrozenHidesInternalReasonForNonAuditor(): void

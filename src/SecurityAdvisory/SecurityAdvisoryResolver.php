@@ -223,7 +223,11 @@ class SecurityAdvisoryResolver
             foreach ($packageAdvisories as $remoteAdvisory) {
                 $matchedAdvisory = null;
                 $lowestScore = 9999;
-                if (isset($unmatchedExistingAdvisories[$packageName])) {
+                // the advisory holding the CVE wins ties, as a match on anything else would collide with it
+                $cveOwner = null !== $remoteAdvisory->cve ? ($cveOwners[$packageName][$remoteAdvisory->cve] ?? null) : null;
+                if (null !== $cveOwner && isset($unmatchedExistingAdvisories[$packageName][$cveOwner->getPackagistAdvisoryId()])) {
+                    $matchedAdvisory = $cveOwner;
+                } elseif (isset($unmatchedExistingAdvisories[$packageName])) {
                     foreach ($unmatchedExistingAdvisories[$packageName] as $unmatchedAdvisory) {
                         $score = $unmatchedAdvisory->calculateDifferenceScore($remoteAdvisory);
                         if ($score < $lowestScore && $score <= $requiredDifferenceScore) {
@@ -235,7 +239,6 @@ class SecurityAdvisoryResolver
 
                 // Another advisory already covers this CVE (e.g. two remote ids with the same CVE), so
                 // neither a new advisory nor a fuzzy-matched one may take it
-                $cveOwner = null !== $remoteAdvisory->cve ? ($cveOwners[$packageName][$remoteAdvisory->cve] ?? null) : null;
                 if (null !== $cveOwner && $cveOwner !== $matchedAdvisory) {
                     $remoteIdTakenBy[$packageName][$remoteAdvisory->id] = $cveOwner;
                     continue;

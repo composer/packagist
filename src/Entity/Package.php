@@ -201,6 +201,12 @@ class Package
     #[ORM\Column(type: 'datetime_immutable', nullable: true)]
     private ?\DateTimeImmutable $indexedAt = null;
 
+    /**
+     * The latest change to the GitHub repository's own advisories that was fetched, see GitHubRepositorySecurityAdvisoriesSource::getChangeKey()
+     */
+    #[ORM\Column(type: 'string', length: 100, nullable: true)]
+    private ?string $repositoryAdvisoriesChangeKey = null;
+
     #[ORM\Column(type: 'datetime_immutable', nullable: true)]
     private ?\DateTimeImmutable $dumpedAtV2 = null;
 
@@ -758,6 +764,16 @@ class Package
     public function wasUpdatedInTheLast24Hours(): bool
     {
         return $this->updatedAt && $this->updatedAt > new \DateTimeImmutable('-24 hours');
+    }
+
+    public function getRepositoryAdvisoriesChangeKey(): ?string
+    {
+        return $this->repositoryAdvisoriesChangeKey;
+    }
+
+    public function setRepositoryAdvisoriesChangeKey(?string $changeKey): void
+    {
+        $this->repositoryAdvisoriesChangeKey = $changeKey;
     }
 
     public function setCrawledAt(?\DateTimeImmutable $crawledAt): void

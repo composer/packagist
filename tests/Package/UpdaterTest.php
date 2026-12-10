@@ -26,6 +26,9 @@ use App\Model\ProviderManager;
 use App\Model\VersionIdCache;
 use App\Package\PackagistValidatingLoader;
 use App\Package\Updater;
+use App\SecurityAdvisory\GitHubRepositorySecurityAdvisoriesSource;
+use App\Service\FallbackGitHubAuthProvider;
+use App\Service\Scheduler;
 use App\Tests\IntegrationTestCase;
 use Composer\Config;
 use Composer\Downloader\TransportException;
@@ -43,10 +46,13 @@ use Composer\Repository\VcsRepository;
 use Composer\Semver\Constraint\MatchAllConstraint;
 use Composer\Util\HttpDownloader;
 use Doctrine\Persistence\ManagerRegistry;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\MockObject\Stub;
 use Psr\Log\NullLogger;
 use Symfony\Component\EventDispatcher\EventDispatcher;
+use Symfony\Component\HttpClient\MockHttpClient;
+use Symfony\Component\HttpClient\Response\MockResponse;
 use Symfony\Component\Mailer\MailerInterface;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 
@@ -90,7 +96,7 @@ class UpdaterTest extends IntegrationTestCase
         $eventDispatcherMock = $this->createStub(EventDispatcher::class);
         $packageManagerMock = $this->createStub(PackageManager::class);
 
-        $this->updater = new Updater($registry, $providerManagerMock, $versionIdCache, $mailerMock, 'foo@example.org', $routerMock, $eventDispatcherMock, $packageManagerMock, new NullLogger());
+        $this->updater = new Updater($registry, $providerManagerMock, $versionIdCache, $mailerMock, 'foo@example.org', $routerMock, $eventDispatcherMock, $packageManagerMock, new NullLogger(), $this->createStub(Scheduler::class), $this->createStub(GitHubRepositorySecurityAdvisoriesSource::class));
     }
 
     private function bindReadmeDriver(): void
@@ -211,6 +217,54 @@ class UpdaterTest extends IntegrationTestCase
 
         self::assertSame(42, $package->getGitHubStars());
         self::assertSame('Old readme', $this->getEM()->find(PackageReadme::class, $package->getId())->contents);
+    }
+
+    /**
+     * @param list<array<string, mixed>>|null $advisories null for a failed request
+     */
+    #[TestWith([null, [['ghsa_id' => 'GHSA-new', 'state' => 'published', 'updated_at' => '2026-12-01T00:00:00Z']], true, null])]
+    #[TestWith(['GHSA-old@2026-11-01T00:00:00Z', [['ghsa_id' => 'GHSA-old', 'state' => 'withdrawn', 'updated_at' => '2026-12-01T00:00:00Z']], true, 'GHSA-old@2026-11-01T00:00:00Z'])]
+    #[TestWith(['GHSA-old@2026-11-01T00:00:00Z', [['ghsa_id' => 'GHSA-draft', 'state' => 'draft', 'updated_at' => '2026-12-01T00:00:00Z'], ['ghsa_id' => 'GHSA-old', 'state' => 'published', 'updated_at' => '2026-11-01T00:00:00Z']], false, 'GHSA-old@2026-11-01T00:00:00Z'])]
+    #[TestWith([null, [], false, ''])]
+    #[TestWith(['GHSA-old@2026-11-01T00:00:00Z', [], true, 'GHSA-old@2026-11-01T00:00:00Z'])]
+    #[TestWith(['GHSA-old@2026-11-01T00:00:00Z', null, false, 'GHSA-old@2026-11-01T00:00:00Z'])]
+    public function testUpdatesCheckWhetherTheRepositoryAdvisoriesChanged(?string $storedKey, ?array $advisories, bool $expectFetch, ?string $expectedKey): void
+    {
+        $package = self::createPackage('test/gh', 'https://github.com/test/gh', 'github.com/1');
+        $package->setRepositoryAdvisoriesChangeKey($storedKey);
+        $this->store($package);
+
+        $branches = ['main' => 'aaaa'];
+        $this->bindDefaultBranchRepository('test/gh', 'main', $branches);
+        $driver = $this->createStub(GitHubDriver::class);
+        $driver->method('getRootIdentifier')->willReturn('main');
+        $driver->method('getComposerInformation')->willReturn([]);
+        $driver->method('getSource')->willReturn(['type' => 'git', 'url' => 'https://example.com/test/pkg', 'reference' => '']);
+        $driver->method('getRepoData')->willReturn([]);
+        $this->repositoryMock->method('getDriver')->willReturn($driver);
+
+        $client = new MockHttpClient(static function (string $method, string $url) use ($advisories) {
+            if ($url !== GitHubRepositorySecurityAdvisoriesSource::getListUrl(1, changeCheck: true) || null === $advisories) {
+                return new MockResponse('', ['http_code' => 404]);
+            }
+
+            return new MockResponse(json_encode($advisories, \JSON_THROW_ON_ERROR), ['response_headers' => ['Content-Type' => 'application/json']]);
+        });
+        $repositoryAdvisoriesSource = new GitHubRepositorySecurityAdvisoriesSource($client, new NullLogger(), $this->createStub(ProviderManager::class), $this->createStub(FallbackGitHubAuthProvider::class));
+
+        $scheduler = $this->createMock(Scheduler::class);
+        $scheduler->expects($expectFetch ? $this->once() : $this->never())->method('scheduleRepositorySecurityAdvisories')->with($package);
+        $this->rebuildUpdater($this->createStub(PackageManager::class), scheduler: $scheduler, repositoryAdvisoriesSource: $repositoryAdvisoriesSource);
+
+        // the maintainer's token only fetches the readme, the check goes through the fallback token
+        $httpDownloader = $this->createStub(HttpDownloader::class);
+        $httpDownloader->method('get')->willThrowException(new TransportException('Not found', 404));
+
+        $this->updater->update($this->ioMock, $this->config, $httpDownloader, $package, $this->repositoryMock);
+
+        // the worker stores the key once the fetch succeeded
+        $this->getEM()->clear();
+        self::assertSame($expectedKey, $this->getEM()->find(Package::class, $package->getId())->getRepositoryAdvisoriesChangeKey());
     }
 
     public function testGitLabStatsTheHostStopsReportingAreCleared(): void
@@ -1586,7 +1640,7 @@ class UpdaterTest extends IntegrationTestCase
         return $p;
     }
 
-    private function rebuildUpdater(PackageManager $packageManager, ?ProviderManager $providerManager = null, ?VersionIdCache $versionIdCache = null): void
+    private function rebuildUpdater(PackageManager $packageManager, ?ProviderManager $providerManager = null, ?VersionIdCache $versionIdCache = null, ?Scheduler $scheduler = null, ?GitHubRepositorySecurityAdvisoriesSource $repositoryAdvisoriesSource = null): void
     {
         $registry = static::getContainer()->get(ManagerRegistry::class);
         $providerManagerMock = $providerManager ?? $this->createStub(ProviderManager::class);
@@ -1595,7 +1649,7 @@ class UpdaterTest extends IntegrationTestCase
         $routerMock = $this->createStub(UrlGeneratorInterface::class);
         $eventDispatcherMock = $this->createStub(EventDispatcher::class);
 
-        $this->updater = new Updater($registry, $providerManagerMock, $versionIdCache, $mailerMock, 'foo@example.org', $routerMock, $eventDispatcherMock, $packageManager, new NullLogger());
+        $this->updater = new Updater($registry, $providerManagerMock, $versionIdCache, $mailerMock, 'foo@example.org', $routerMock, $eventDispatcherMock, $packageManager, new NullLogger(), $scheduler ?? $this->createStub(Scheduler::class), $repositoryAdvisoriesSource ?? $this->createStub(GitHubRepositorySecurityAdvisoriesSource::class));
     }
 
     private function countAudits(AuditLogEventType $type): int

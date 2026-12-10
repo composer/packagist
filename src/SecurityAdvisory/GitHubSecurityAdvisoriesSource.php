@@ -30,7 +30,7 @@ class GitHubSecurityAdvisoriesSource implements SecurityAdvisorySourceInterface
 {
     public const SOURCE_NAME = 'GitHub';
 
-    private const IGNORE_CVES = [
+    public const IGNORE_CVES = [
         'CVE-2024-36611', // @see https://phpc.social/@wouterj/113588554019692959
         'CVE-2024-36610', // @see https://phpc.social/@wouterj/113588554019692959
         'CVE-2024-57610', // store.sylius.com issue incorrectly filed as general sylius vulnerability https://github.com/nca785/CVE-2024-57610

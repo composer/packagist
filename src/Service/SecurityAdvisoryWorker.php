@@ -13,8 +13,11 @@
 namespace App\Service;
 
 use App\Entity\Job;
+use App\Entity\Package;
 use App\Entity\SecurityAdvisory;
 use App\EventListener\SecurityAdvisoryUpdateListener;
+use App\SecurityAdvisory\GitHubRepositorySecurityAdvisoriesSource;
+use App\SecurityAdvisory\RemoteSecurityAdvisoryCollection;
 use App\SecurityAdvisory\SecurityAdvisoryResolver;
 use App\SecurityAdvisory\SecurityAdvisorySourceInterface;
 use Composer\Console\HtmlOutputFormatter;
@@ -39,23 +42,40 @@ class SecurityAdvisoryWorker
         private array $sources,
         private SecurityAdvisoryResolver $securityAdvisoryResolver,
         private SecurityAdvisoryUpdateListener $advisoryUpdateListener,
+        private GitHubRepositorySecurityAdvisoriesSource $repositorySource,
     ) {
     }
 
     /**
-     * @param Job<SecurityAdvisoryJob> $job
+     * @param Job<SecurityAdvisoryJob>|Job<RepositorySecurityAdvisoryJob> $job
      *
      * @return AdvisoriesCompletedResult|AdvisoriesErroredResult|RescheduleResult
      */
     public function process(Job $job, SignalHandler $signal): array
     {
-        $sourceName = $job->getPayload()['source'];
-
         $lockAcquired = $this->locker->lockSecurityAdvisory(self::ADVISORY_WORKER_RUN);
         if (!$lockAcquired) {
             return ['status' => Job::STATUS_RESCHEDULE, 'after' => new \DateTimeImmutable('+2 minutes'), 'message' => 'Could not acquire lock'];
         }
 
+        try {
+            $payload = $job->getPayload();
+            if (isset($payload['id'])) {
+                return $this->processRepository($payload['id']);
+            }
+            \assert(isset($payload['source']));
+
+            return $this->processSource($payload['source']);
+        } finally {
+            $this->locker->unlockSecurityAdvisory(self::ADVISORY_WORKER_RUN);
+        }
+    }
+
+    /**
+     * @return AdvisoriesCompletedResult|AdvisoriesErroredResult
+     */
+    private function processSource(string $sourceName): array
+    {
         $io = new BufferIO('', OutputInterface::VERBOSITY_VERY_VERBOSE, new HtmlOutputFormatter(Factory::createAdditionalStyles()));
 
         $source = $this->sources[$sourceName];
@@ -73,6 +93,92 @@ class SecurityAdvisoryWorker
         /** @var SecurityAdvisory[] $existingAdvisories */
         $existingAdvisories = $this->doctrine->getRepository(SecurityAdvisory::class)->getPackageAdvisoriesWithSources($packageNames, $sourceName);
 
+        $this->store($existingAdvisories, $remoteAdvisories, $sourceName);
+
+        return [
+            'status' => Job::STATUS_COMPLETED,
+            'message' => 'Update of '.$sourceName.' security advisory complete',
+            'details' => '<pre>'.$io->getOutput().'</pre>',
+        ];
+    }
+
+    /**
+     * @return AdvisoriesCompletedResult|AdvisoriesErroredResult
+     */
+    private function processRepository(int $packageId): array
+    {
+        $package = $this->doctrine->getRepository(Package::class)->find($packageId);
+        if (null === $package) {
+            return ['status' => Job::STATUS_COMPLETED, 'message' => 'Package is gone, skipped', 'details' => ''];
+        }
+        if ($package->isFrozen()) {
+            return ['status' => Job::STATUS_COMPLETED, 'message' => 'Package is frozen, skipped', 'details' => ''];
+        }
+        $repositoryId = GitHubRepositorySecurityAdvisoriesSource::getRepositoryId($package->getRemoteId());
+        if (null === $repositoryId) {
+            return ['status' => Job::STATUS_COMPLETED, 'message' => 'Package is not hosted on GitHub or its repository id is not known yet, skipped', 'details' => ''];
+        }
+
+        $repository = 'GitHub repository '.$repositoryId.' of '.$package->getName();
+        $sourceName = GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME;
+        $vendors = $this->doctrine->getRepository(Package::class)->getVendorsSharingRepository($package);
+
+        $fetched = $this->repositorySource->getAdvisories($repositoryId, $vendors);
+        if (null === $fetched) {
+            return ['status' => Job::STATUS_ERRORED, 'message' => 'Fetching the advisories of the '.$repository.' failed, skipped'];
+        }
+        $remoteAdvisories = $fetched['advisories'];
+
+        // advisories other repositories published for the same packages are theirs to update or remove
+        $existingAdvisories = [];
+        /** @var array<string, array<string, true>> $otherRepositoryCves */
+        $otherRepositoryCves = [];
+        foreach ($this->doctrine->getRepository(SecurityAdvisory::class)->getRepositoryAdvisoriesWithSources($remoteAdvisories->getPackageNames(), $fetched['listedIds']) as $advisory) {
+            $ghsaId = $advisory->getSourceRemoteId($sourceName);
+            if (null === $ghsaId || \in_array($ghsaId, $fetched['listedIds'], true)) {
+                $existingAdvisories[] = $advisory;
+            } elseif (null !== $advisory->getCve()) {
+                $otherRepositoryCves[$advisory->getPackageName()][$advisory->getCve()] = true;
+            }
+        }
+
+        // Such an advisory still holds its (package, CVE) key, so one for the same CVE can't be stored next to it
+        $skipped = [];
+        $keptAdvisories = [];
+        foreach ($remoteAdvisories->getPackageNames() as $packageName) {
+            foreach ($remoteAdvisories->getAdvisoriesForPackageName($packageName) as $remoteAdvisory) {
+                if (null !== $remoteAdvisory->cve && isset($otherRepositoryCves[$packageName][$remoteAdvisory->cve])) {
+                    $skipped[] = $remoteAdvisory->id.' ('.$packageName.')';
+                    continue;
+                }
+                $keptAdvisories[] = $remoteAdvisory;
+            }
+        }
+        if (\count($skipped) > 0) {
+            $this->logger->info('Skipped GitHub repository advisories whose CVE an advisory of another repository holds.', ['repository' => $repositoryId, 'advisories' => $skipped]);
+            $remoteAdvisories = new RemoteSecurityAdvisoryCollection($keptAdvisories);
+        }
+
+        $this->store($existingAdvisories, $remoteAdvisories, $sourceName);
+
+        $this->doctrine->getRepository(Package::class)->setRepositoryAdvisoriesChangeKey('github.com/'.$repositoryId, $fetched['changeKey']);
+
+        $packageNames = $remoteAdvisories->getPackageNames();
+        sort($packageNames);
+
+        return [
+            'status' => Job::STATUS_COMPLETED,
+            'message' => 'Fetched the advisories of the '.$repository,
+            'details' => (\count($packageNames) > 0 ? 'Advisories found for '.implode(', ', $packageNames) : 'No advisories found')
+                .(\count($skipped) > 0 ? '. Skipped as an advisory of another repository holds their CVE: '.implode(', ', $skipped) : ''),
+        ];
+    }
+
+    /**
+     * @param SecurityAdvisory[] $existingAdvisories
+     */
+    private function store(array $existingAdvisories, RemoteSecurityAdvisoryCollection $remoteAdvisories, string $sourceName): void
+    {
         // Remove advisories withdrawn at the source first and flush them on their own, before
         // resolve() mutates any remaining advisory. Doctrine commits inserts/updates before deletes
         // within a single flush, so deleting here frees any (packageName, cve) unique key that a
@@ -108,14 +214,6 @@ class SecurityAdvisoryWorker
         $this->doctrine->getManager()->flush();
 
         $this->advisoryUpdateListener->flushChangesToPackages();
-
-        $this->locker->unlockSecurityAdvisory(self::ADVISORY_WORKER_RUN);
-
-        return [
-            'status' => Job::STATUS_COMPLETED,
-            'message' => 'Update of '.$sourceName.' security advisory complete',
-            'details' => '<pre>'.$io->getOutput().'</pre>',
-        ];
     }
 
     /**
