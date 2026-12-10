@@ -172,6 +172,10 @@ class GitHubSecurityAdvisoriesSourceTest extends TestCase
         yield 'comma-separated branches with an open-ended last branch' => ['>=2.0, <2.5, >=3.0', null, '>=2.0,<2.5|>=3.0'];
         yield 'comma-separated branches with an exclusion' => ['>=1.0, <1.5, !=1.2, >=2.0, <2.3', null, '>=1.0,<1.5,!=1.2|>=2.0,<2.3'];
         yield 'comma-separated branches with an exact version' => ['>=2.0, <2.3, 1.5.0, <1.0', null, '<1.0|1.5.0|>=2.0,<2.3'];
+        yield 'comma-separated branches with an exact version below a leading upper bound' => ['<1.0, 0.5, >=2.0, <2.3', null, '<1.0|0.5|>=2.0,<2.3'];
+        yield 'comma-separated branches leave exact versions out of exclusions' => ['>=2.0, <2.3, 1.5, !=1.5, !=2.1', null, '1.5|>=2.0,<2.3,!=2.1'];
+        yield 'comma-separated branches with a caret constraint stay alternatives' => ['>=2.0, <2.3, ^1.0, <1.0', null, '>=2.0|<2.3|^1.0|<1.0'];
+        yield 'comma-separated branches with an equals constraint stay alternatives' => ['>=2.0, <2.3, =1.5, <1.0', null, '>=2.0|<2.3|=1.5|<1.0'];
         yield 'comma-separated bounds that form no branches stay alternatives' => ['>=3.0, >=2.0, <1.0', null, '>=3.0|>=2.0|<1.0'];
         yield 'commas between single bounds stay and' => ['>= 1.0, < 1.5, != 1.2', null, '>=1.0,<1.5,!=1.2'];
         yield 'commas with a single bound stay and' => ['1.0.0-1.4.2, != 1.2.0', null, '1.0.0 - 1.4.2,!=1.2.0'];

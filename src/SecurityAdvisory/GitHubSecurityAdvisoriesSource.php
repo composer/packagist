@@ -147,13 +147,16 @@ class GitHubSecurityAdvisoriesSource implements SecurityAdvisorySourceInterface
         // Sorted by version, the bounds of disjoint branches alternate: an optional leading upper bound,
         // lower/upper pairs, then an optional trailing lower bound, whichever order the advisory lists them in
         usort($bounds, static fn (array $a, array $b): int => version_compare($a['version'], $b['version']) ?: $b['upper'] <=> $a['upper']);
-        $branches = $exact;
+        $branches = [];
         for ($i = 0, $count = \count($bounds); $i < $count; ++$i) {
             $bound = $bounds[$i];
-            if ($bound['upper'] && 0 !== $i) {
-                return $alternatives;
-            }
-            if (!$bound['upper'] && isset($bounds[$i + 1])) {
+            if ($bound['upper']) {
+                if (0 !== $i) {
+                    return $alternatives;
+                }
+                // a leading upper bound starts below every version
+                $bound['version'] = '';
+            } elseif (isset($bounds[$i + 1])) {
                 if (!$bounds[$i + 1]['upper']) {
                     return $alternatives;
                 }
@@ -162,18 +165,19 @@ class GitHubSecurityAdvisoriesSource implements SecurityAdvisorySourceInterface
             $branches[] = $bound;
         }
 
-        usort($branches, static fn (array $a, array $b): int => version_compare($a['version'], $b['version']));
-        $branches = array_column($branches, 'constraint');
         foreach ($excluded as $exclusion) {
             $version = $parser->parseConstraints(substr($exclusion, 2));
             foreach ($branches as $index => $branch) {
-                if ($parser->parseConstraints($branch)->matches($version)) {
-                    $branches[$index] .= ','.$exclusion;
+                if ($parser->parseConstraints($branch['constraint'])->matches($version)) {
+                    $branches[$index]['constraint'] .= ','.$exclusion;
                 }
             }
         }
 
-        return implode('|', $branches);
+        $branches = array_merge($branches, $exact);
+        usort($branches, static fn (array $a, array $b): int => version_compare($a['version'], $b['version']));
+
+        return implode('|', array_column($branches, 'constraint'));
     }
 
     /**
