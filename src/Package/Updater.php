@@ -215,8 +215,8 @@ class Updater
         $remoteId = null;
         if ($driver instanceof GitHubDriver) {
             $repoData = $driver->getRepoData();
-            if (isset($repoData['repository']['id'])) {
-                $remoteId = 'github.com/'.$repoData['repository']['id'];
+            if (isset($repoData['id'])) {
+                $remoteId = 'github.com/'.$repoData['id'];
             }
         } elseif ($driver instanceof GitLabDriver) {
             $repoData = $driver->getRepoData();
@@ -505,7 +505,7 @@ class Updater
         $package->setGitHubForks(null);
         $package->setGitHubOpenIssues(null);
         if (null !== ($match = $package->getGitHubComponents())) {
-            $this->updateGitHubInfo($httpDownloader, $package, $match[1], $match[2], $driver, $refreshReadme);
+            $this->updateGitHubInfo($httpDownloader, $io, $package, $match[1], $match[2], $driver, $refreshReadme);
         } elseif (null !== ($match = $package->getGitLabComponents())) {
             $this->updateGitLabInfo($httpDownloader, $io, $package, $match[1], $match[2], $driver, $refreshReadme);
         } elseif ($refreshReadme) {
@@ -1126,7 +1126,7 @@ class Updater
         $this->getEM()->persist($readme);
     }
 
-    private function updateGitHubInfo(HttpDownloader $httpDownloader, Package $package, string $owner, string $repo, VcsDriverInterface $driver, bool $refreshReadme): void
+    private function updateGitHubInfo(HttpDownloader $httpDownloader, IOInterface $io, Package $package, string $owner, string $repo, VcsDriverInterface $driver, bool $refreshReadme): void
     {
         if (!$driver instanceof GitHubDriver) {
             return;
@@ -1152,7 +1152,7 @@ class Updater
             $package->setGitHubOpenIssues((int) $repoData['open_issues_count']);
         }
 
-        $this->checkRepositoryAdvisories($package);
+        $this->checkRepositoryAdvisories($io, $package);
 
         if (!$refreshReadme) {
             return;
@@ -1178,30 +1178,38 @@ class Updater
      * Advisories published in the repository can take days to reach the GitHub Advisory Database, so
      * every update checks with one request whether they changed, and schedules a full fetch if so.
      */
-    private function checkRepositoryAdvisories(Package $package): void
+    private function checkRepositoryAdvisories(IOInterface $io, Package $package): void
     {
         $repositoryId = GitHubRepositorySecurityAdvisoriesSource::getRepositoryId($package->getRemoteId());
         if (null === $repositoryId) {
+            $io->writeError('Skipped the check for repository security advisories, the GitHub repository id is not known yet');
+
             return;
         }
 
         $changeKey = $this->repositoryAdvisoriesSource->fetchChangeKey($repositoryId);
         if (null === $changeKey) {
+            $io->writeError('<warning>Could not check the repository security advisories for changes, will retry on the next update</warning>');
+
             return;
         }
 
         if ($changeKey === $package->getRepositoryAdvisoriesChangeKey()) {
+            $io->writeError('Repository security advisories unchanged since the last fetch'.('' === $changeKey ? ' (none published)' : ''));
+
             return;
         }
 
         // nothing to fetch for a repository that never had an advisory
         if ('' === $changeKey && null === $package->getRepositoryAdvisoriesChangeKey()) {
             $package->setRepositoryAdvisoriesChangeKey('');
+            $io->writeError('Repository has no published security advisories');
 
             return;
         }
 
-        $this->scheduler->scheduleRepositorySecurityAdvisories($package);
+        $job = $this->scheduler->scheduleRepositorySecurityAdvisories($package);
+        $io->writeError('Repository security advisories changed, scheduled a fetch (job '.$job->getId().')');
     }
 
     private function updateGitLabInfo(HttpDownloader $httpDownloader, IOInterface $io, Package $package, string $owner, string $repo, VcsDriverInterface $driver, bool $refreshReadme): void

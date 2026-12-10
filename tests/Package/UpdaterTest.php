@@ -32,6 +32,7 @@ use App\Service\Scheduler;
 use App\Tests\IntegrationTestCase;
 use Composer\Config;
 use Composer\Downloader\TransportException;
+use Composer\IO\BufferIO;
 use Composer\IO\IOInterface;
 use Composer\IO\NullIO;
 use Composer\Package\CompletePackage;
@@ -219,16 +220,76 @@ class UpdaterTest extends IntegrationTestCase
         self::assertSame('Old readme', $this->getEM()->find(PackageReadme::class, $package->getId())->contents);
     }
 
+    public function testGitHubUpdateStoresTheRepositoryId(): void
+    {
+        $package = self::createPackage('test/gh', 'https://github.com/test/gh');
+        $this->store($package);
+
+        $this->bindGitHubDriver('test/gh', ['id' => 1234, 'stargazers_count' => 42]);
+
+        $this->updater->update($this->ioMock, $this->config, $this->httpDownloader, $package, $this->repositoryMock);
+
+        self::assertSame('github.com/1234', $package->getRemoteId());
+        self::assertFalse($package->isFrozen());
+        self::assertSame(42, $package->getGitHubStars());
+    }
+
+    public function testGitHubUpdateWithoutRepositoryIdLogsTheSkippedAdvisoryCheck(): void
+    {
+        $package = self::createPackage('test/gh', 'https://github.com/test/gh');
+        $this->store($package);
+
+        $this->bindGitHubDriver('test/gh', ['stargazers_count' => 42]);
+        $scheduler = $this->createMock(Scheduler::class);
+        $scheduler->expects($this->never())->method('scheduleRepositorySecurityAdvisories');
+        $this->rebuildUpdater($this->createStub(PackageManager::class), scheduler: $scheduler);
+
+        $io = new BufferIO();
+        $this->updater->update($io, $this->config, $this->httpDownloader, $package, $this->repositoryMock);
+
+        self::assertNull($package->getRemoteId());
+        self::assertStringContainsString('Skipped the check for repository security advisories, the GitHub repository id is not known yet', $io->getOutput());
+    }
+
+    public function testGitHubUpdateFreezesOnRepositoryIdMismatch(): void
+    {
+        $package = self::createPackage('test/gh', 'https://github.com/test/gh', 'github.com/1234');
+        $this->store($package);
+
+        $this->bindGitHubDriver('test/gh', ['id' => 5678, 'stargazers_count' => 42]);
+
+        $this->updater->update($this->ioMock, $this->config, $this->httpDownloader, $package, $this->repositoryMock);
+
+        self::assertSame('github.com/1234', $package->getRemoteId());
+        self::assertSame(PackageFreezeReason::RemoteIdMismatch, $package->getFreezeReason());
+        self::assertNull($package->getGitHubStars());
+    }
+
+    /**
+     * @param array<string, mixed> $repoData
+     */
+    private function bindGitHubDriver(string $name, array $repoData): void
+    {
+        $branches = ['main' => 'aaaa'];
+        $this->bindDefaultBranchRepository($name, 'main', $branches);
+        $driver = $this->createStub(GitHubDriver::class);
+        $driver->method('getRootIdentifier')->willReturn('main');
+        $driver->method('getComposerInformation')->willReturn([]);
+        $driver->method('getSource')->willReturn(['type' => 'git', 'url' => 'https://github.com/'.$name, 'reference' => '']);
+        $driver->method('getRepoData')->willReturn($repoData);
+        $this->repositoryMock->method('getDriver')->willReturn($driver);
+    }
+
     /**
      * @param list<array<string, mixed>>|null $advisories null for a failed request
      */
-    #[TestWith([null, [['ghsa_id' => 'GHSA-new', 'state' => 'published', 'updated_at' => '2026-12-01T00:00:00Z']], true, null])]
-    #[TestWith(['GHSA-old@2026-11-01T00:00:00Z', [['ghsa_id' => 'GHSA-old', 'state' => 'withdrawn', 'updated_at' => '2026-12-01T00:00:00Z']], true, 'GHSA-old@2026-11-01T00:00:00Z'])]
-    #[TestWith(['GHSA-old@2026-11-01T00:00:00Z', [['ghsa_id' => 'GHSA-draft', 'state' => 'draft', 'updated_at' => '2026-12-01T00:00:00Z'], ['ghsa_id' => 'GHSA-old', 'state' => 'published', 'updated_at' => '2026-11-01T00:00:00Z']], false, 'GHSA-old@2026-11-01T00:00:00Z'])]
-    #[TestWith([null, [], false, ''])]
-    #[TestWith(['GHSA-old@2026-11-01T00:00:00Z', [], true, 'GHSA-old@2026-11-01T00:00:00Z'])]
-    #[TestWith(['GHSA-old@2026-11-01T00:00:00Z', null, false, 'GHSA-old@2026-11-01T00:00:00Z'])]
-    public function testUpdatesCheckWhetherTheRepositoryAdvisoriesChanged(?string $storedKey, ?array $advisories, bool $expectFetch, ?string $expectedKey): void
+    #[TestWith([null, [['ghsa_id' => 'GHSA-new', 'state' => 'published', 'updated_at' => '2026-12-01T00:00:00Z']], true, null, 'Repository security advisories changed, scheduled a fetch'])]
+    #[TestWith(['GHSA-old@2026-11-01T00:00:00Z', [['ghsa_id' => 'GHSA-old', 'state' => 'withdrawn', 'updated_at' => '2026-12-01T00:00:00Z']], true, 'GHSA-old@2026-11-01T00:00:00Z', 'Repository security advisories changed, scheduled a fetch'])]
+    #[TestWith(['GHSA-old@2026-11-01T00:00:00Z', [['ghsa_id' => 'GHSA-draft', 'state' => 'draft', 'updated_at' => '2026-12-01T00:00:00Z'], ['ghsa_id' => 'GHSA-old', 'state' => 'published', 'updated_at' => '2026-11-01T00:00:00Z']], false, 'GHSA-old@2026-11-01T00:00:00Z', 'Repository security advisories unchanged since the last fetch'])]
+    #[TestWith([null, [], false, '', 'Repository has no published security advisories'])]
+    #[TestWith(['GHSA-old@2026-11-01T00:00:00Z', [], true, 'GHSA-old@2026-11-01T00:00:00Z', 'Repository security advisories changed, scheduled a fetch'])]
+    #[TestWith(['GHSA-old@2026-11-01T00:00:00Z', null, false, 'GHSA-old@2026-11-01T00:00:00Z', 'Could not check the repository security advisories for changes'])]
+    public function testUpdatesCheckWhetherTheRepositoryAdvisoriesChanged(?string $storedKey, ?array $advisories, bool $expectFetch, ?string $expectedKey, string $expectedLog): void
     {
         $package = self::createPackage('test/gh', 'https://github.com/test/gh', 'github.com/1');
         $package->setRepositoryAdvisoriesChangeKey($storedKey);
@@ -260,7 +321,9 @@ class UpdaterTest extends IntegrationTestCase
         $httpDownloader = $this->createStub(HttpDownloader::class);
         $httpDownloader->method('get')->willThrowException(new TransportException('Not found', 404));
 
-        $this->updater->update($this->ioMock, $this->config, $httpDownloader, $package, $this->repositoryMock);
+        $io = new BufferIO();
+        $this->updater->update($io, $this->config, $httpDownloader, $package, $this->repositoryMock);
+        self::assertStringContainsString($expectedLog, $io->getOutput());
 
         // the worker stores the key once the fetch succeeded
         $this->getEM()->clear();
