@@ -13,7 +13,9 @@
 namespace App\Tests\SecurityAdvisory;
 
 use App\Entity\SecurityAdvisory;
+use App\SecurityAdvisory\AdvisoryBlockReason;
 use App\SecurityAdvisory\RemoteSecurityAdvisory;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 class RemoteSecurityAdvisoryTest extends TestCase
@@ -153,5 +155,38 @@ class RemoteSecurityAdvisoryTest extends TestCase
         $advisory = $advisory->withAddedAffectedVersion('<2');
 
         $this->assertSame('>=1|<2', $advisory->affectedVersions);
+    }
+
+    /**
+     * @param list<string> $fixedVersions
+     */
+    #[DataProvider('provideBlockReasons')]
+    public function testGetBlockReason(string $affectedVersions, array $fixedVersions, ?AdvisoryBlockReason $expected): void
+    {
+        $advisory = new RemoteSecurityAdvisory('id', 'foobar', 'foo/bar', $affectedVersions, 'https://foobar.com', null, new \DateTimeImmutable(), null, [], 'test', null, [], $fixedVersions);
+
+        $this->assertSame($expected, $advisory->getBlockReason());
+    }
+
+    /**
+     * @return iterable<string, array{string, list<string>, AdvisoryBlockReason|null}>
+     */
+    public static function provideBlockReasons(): iterable
+    {
+        yield 'no fixed version' => ['<=1.5', [], null];
+        yield 'fixed version excluded' => ['>=1.0,<1.5', ['1.5'], null];
+        yield 'inclusive upper bound' => ['<=1.5.0', ['1.5.0'], AdvisoryBlockReason::AffectedVersionsIncludeFixedVersion];
+        yield 'open ended range' => ['>=1.0', ['1.5.0'], AdvisoryBlockReason::AffectedVersionsIncludeFixedVersion];
+        yield 'one of several branches' => ['>=1.0,<1.5|>=2.0,<=2.3', ['1.5', '2.3'], AdvisoryBlockReason::AffectedVersionsIncludeFixedVersion];
+        yield 'fixed in a later branch' => ['>=1.0,<1.5|>=2.0,<2.3', ['1.5', '2.3'], null];
+        yield 'v prefix' => ['<=1.5', ['v1.5'], AdvisoryBlockReason::AffectedVersionsIncludeFixedVersion];
+        yield 'unparseable fixed version is skipped' => ['<=1.5', ['1.5.7c'], null];
+        yield 'unparseable affected versions' => ['<1.5.5e', [], AdvisoryBlockReason::InvalidAffectedVersions];
+        yield 'empty affected versions' => ['', [], AdvisoryBlockReason::InvalidAffectedVersions];
+        yield 'inverted range' => ['>=2.0,<1.0', [], AdvisoryBlockReason::AffectedVersionsMatchNothing];
+        yield 'empty range' => ['>=1.0,<1.0', ['1.0'], AdvisoryBlockReason::AffectedVersionsMatchNothing];
+        yield 'one empty branch among others' => ['>=2.0,<1.0|<3.0', [], null];
+        yield 'everything' => ['*', [], null];
+        yield 'branch' => ['dev-main', [], null];
     }
 }

@@ -15,11 +15,15 @@ namespace App\Tests\Model;
 use App\Entity\AuditRecord;
 use App\Entity\Package;
 use App\Entity\PackageFreezeReason;
+use App\Entity\SecurityAdvisory;
 use App\Entity\User;
 use App\Log\AuditLogEventType;
 use App\Model\MaintainerChangeException;
 use App\Model\PackageManager;
 use App\Model\ProviderManager;
+use App\SecurityAdvisory\AdvisoryBlockReason;
+use App\SecurityAdvisory\GitHubSecurityAdvisoriesSource;
+use App\SecurityAdvisory\RemoteSecurityAdvisory;
 use App\Tests\IntegrationTestCase;
 use Doctrine\DBAL\Connection;
 use PHPUnit\Framework\Attributes\TestWith;
@@ -303,5 +307,36 @@ class PackageManagerTest extends IntegrationTestCase
 
         self::assertSame(1, (int) self::getService(Connection::class)->fetchOne('SELECT COUNT(*) FROM package WHERE name = ?', ['acme/twice']));
         self::assertFalse(self::getService(ProviderManager::class)->packageExists('acme/twice'));
+    }
+
+    public function testNotifySecurityAdvisoryBlockedMailsTheMaintainersOnAutomaticBlocks(): void
+    {
+        $alice = self::createUser('alice', 'alice@example.org');
+        $package = self::createPackage('vendor/package', 'https://github.com/vendor/package', maintainers: [$alice]);
+        $this->store($alice, $package);
+        $advisory = new SecurityAdvisory(new RemoteSecurityAdvisory('GHSA-aaaa-aaaa-aaaa', 'Title <script>', 'vendor/package', '<=1.5.0', 'https://example.org', null, new \DateTimeImmutable(), null, [], GitHubSecurityAdvisoriesSource::SOURCE_NAME, null, [], ['1.5.0']), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
+
+        self::assertTrue($this->packageManager->notifySecurityAdvisoryBlocked($package, $advisory));
+
+        $this->assertEmailCount(1);
+        $email = $this->getMailerMessage();
+        $this->assertNotNull($email);
+        $this->assertEmailHeaderSame($email, 'To', 'alice <alice@example.org>');
+        $this->assertEmailHeaderSame($email, 'Subject', 'vendor/package: security advisory '.$advisory->getPackagistAdvisoryId().' blocked');
+        $this->assertEmailTextBodyContains($email, AdvisoryBlockReason::AffectedVersionsIncludeFixedVersion->value);
+        $this->assertEmailTextBodyContains($email, '/security-advisories/'.$advisory->getPackagistAdvisoryId());
+        $this->assertEmailTextBodyNotContains($email, 'Title');
+    }
+
+    public function testNotifySecurityAdvisoryBlockedSkipsBlocksAnAdminSet(): void
+    {
+        $alice = self::createUser('alice', 'alice@example.org');
+        $package = self::createPackage('vendor/package', 'https://github.com/vendor/package', maintainers: [$alice]);
+        $this->store($alice, $package);
+        $advisory = new SecurityAdvisory(new RemoteSecurityAdvisory('GHSA-aaaa-aaaa-aaaa', 'Title', 'vendor/package', '<1.5.0', 'https://example.org', null, new \DateTimeImmutable(), null, [], GitHubSecurityAdvisoriesSource::SOURCE_NAME, null), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
+        $advisory->block('Disputed');
+
+        self::assertFalse($this->packageManager->notifySecurityAdvisoryBlocked($package, $advisory));
+        $this->assertEmailCount(0);
     }
 }

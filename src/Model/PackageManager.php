@@ -20,11 +20,13 @@ use App\Entity\EmptyReferenceCache;
 use App\Entity\Package;
 use App\Entity\PackageFreezeReason;
 use App\Entity\PhpStat;
+use App\Entity\SecurityAdvisory;
 use App\Entity\User;
 use App\Entity\Vendor;
 use App\Entity\Version;
 use App\Package\PackageListCache;
 use App\Search\PackageIndex;
+use App\SecurityAdvisory\AdvisoryBlockReason;
 use App\Security\MaintainerAdditionRateLimiter;
 use App\Service\CdnClient;
 use App\Service\GitHubUserMigrationWorker;
@@ -348,6 +350,53 @@ class PackageManager
 
         $message = new Email()
             ->subject($package->getName().': re-tag of '.$prettyVersion.' blocked')
+            ->from(new Address($this->options['from'], $this->options['fromName']))
+            ->to(...array_values($recipients))
+            ->text($body)
+        ;
+        $message->getHeaders()->addTextHeader('X-Auto-Response-Suppress', 'OOF, DR, RN, NRN, AutoReply');
+
+        try {
+            $this->mailer->send($message);
+        } catch (\Symfony\Component\Mailer\Exception\TransportExceptionInterface $e) {
+            $this->logger->error('['.$e::class.'] '.$e->getMessage());
+
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * Only for blocks a sync set: their reason is one of {@see AdvisoryBlockReason}, so no free text reaches the mail
+     */
+    public function notifySecurityAdvisoryBlocked(Package $package, SecurityAdvisory $advisory): bool
+    {
+        $reason = AdvisoryBlockReason::tryFrom((string) $advisory->getBlockedReason());
+        if (null === $reason) {
+            return false;
+        }
+
+        $recipients = [];
+        foreach ($package->getMaintainers() as $maintainer) {
+            $mail = $maintainer->getEmail();
+            if ($mail && $maintainer->isNotifiableForFailures()) {
+                $recipients[$mail] = new Address($mail, $maintainer->getUsername());
+            }
+        }
+
+        if (!$recipients) {
+            return false;
+        }
+
+        $body = $this->twig->render('email/security_advisory_blocked.txt.twig', [
+            'package' => $package,
+            'reason' => $reason->value,
+            'advisoryUrl' => $this->urlGenerator->generate('view_advisory', ['id' => $advisory->getPackagistAdvisoryId()], UrlGeneratorInterface::ABSOLUTE_URL),
+        ]);
+
+        $message = new Email()
+            ->subject($package->getName().': security advisory '.$advisory->getPackagistAdvisoryId().' blocked')
             ->from(new Address($this->options['from'], $this->options['fromName']))
             ->to(...array_values($recipients))
             ->text($body)

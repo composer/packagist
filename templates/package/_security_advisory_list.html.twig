@@ -27,6 +27,26 @@
                                     </p>
                                     {% if withPackage|default(false) %}<p>Affected package: {% if advisory.packageName is existing_package %}<a href="{{ path('view_package', { 'name': advisory.packageName }) }}">{{ advisory.packageName }}</a>{% else %}{{ advisory.packageName }}{% endif %}</p>{% endif %}
                                     <p>Affected version: {{ advisory.affectedVersions }}</p>
+                                    {% if advisory.blocked %}
+                                        <div class="alert alert-warning advisory-blocked">
+                                            Blocked: this advisory is not published to Composer{% if advisory.automaticallyBlocked %} until its source corrects it{% endif %}.<br>
+                                            Reason: {{ advisory.blockedReason }}
+                                        </div>
+                                    {% endif %}
+                                    {% if is_granted('ROLE_SECURITY_ADVISORY_ADMIN') %}
+                                        {% if advisory.blocked %}
+                                            <form method="post" action="{{ path('admin_security_advisory_unblock', {id: advisory.packagistAdvisoryId}) }}">
+                                                <input type="hidden" name="token" value="{{ csrf_token('admin_security_advisory') }}">
+                                                <button type="submit" class="btn btn-sm btn-secondary">Unblock</button>
+                                            </form>
+                                        {% else %}
+                                            <form method="post" action="{{ path('admin_security_advisory_block', {id: advisory.packagistAdvisoryId}) }}" class="d-flex gap-2">
+                                                <input type="text" name="reason" required maxlength="255" class="form-control form-control-sm" placeholder="Reason for blocking" aria-label="Reason for blocking">
+                                                <input type="hidden" name="token" value="{{ csrf_token('admin_security_advisory') }}">
+                                                <button type="submit" class="btn btn-sm btn-secondary">Block</button>
+                                            </form>
+                                        {% endif %}
+                                    {% endif %}
                                 </div>
                                 <div class="col-md-4 col-xl-3">
                                     <p>Reported by:<br/>{% for source in advisory.sources %}{{ source.displayName }}{% if not loop.last %}, {% endif %}{% endfor %}</p>

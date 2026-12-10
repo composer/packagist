@@ -91,6 +91,7 @@ security:
         ROLE_DISABLE_2FA: ~
         ROLE_AUDITOR: ~ # grants access to full audit records including PII (IP, emails, ..) as well as wildcard search in audit log
         ROLE_FILTER_LIST_ADMIN: ~
+        ROLE_SECURITY_ADVISORY_ADMIN: ~ # grants blocking/unblocking security advisories and seeing blocked ones
         ROLE_ADMIN_ORGS: [ ROLE_BETA_ORGS ] # grants moderation of all organizations (admin section, acting on any org)
 
         # Beta features: code checks the per-feature ROLE_BETA_* role so releasing a feature is a matter
@@ -99,7 +100,7 @@ security:
         ROLE_BETA_ORGS: ~ # organizations
         ROLE_BETA_USER: [ ROLE_BETA_MFA, ROLE_BETA_ORGS ]
 
-        ROLE_ADMIN:       [ ROLE_USER, ROLE_UPDATE_PACKAGES, ROLE_EDIT_PACKAGES, ROLE_DELETE_PACKAGES, ROLE_DISABLE_USERS, ROLE_DISABLE_PACKAGES, ROLE_DISABLE_2FA, ROLE_AUDITOR, ROLE_FILTER_LIST_ADMIN, ROLE_ADMIN_ORGS, ROLE_BETA_USER ]
+        ROLE_ADMIN:       [ ROLE_USER, ROLE_UPDATE_PACKAGES, ROLE_EDIT_PACKAGES, ROLE_DELETE_PACKAGES, ROLE_DISABLE_USERS, ROLE_DISABLE_PACKAGES, ROLE_DISABLE_2FA, ROLE_AUDITOR, ROLE_FILTER_LIST_ADMIN, ROLE_SECURITY_ADVISORY_ADMIN, ROLE_ADMIN_ORGS, ROLE_BETA_USER ]
         ROLE_SUPERADMIN:  [ ROLE_ADMIN ]
 
 when@test:

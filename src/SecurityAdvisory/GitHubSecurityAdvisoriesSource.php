@@ -106,6 +106,14 @@ class GitHubSecurityAdvisoriesSource implements SecurityAdvisorySourceInterface
         return implode('|', $ranges);
     }
 
+    /**
+     * @return list<string> the non-blank comma-separated versions
+     */
+    public static function splitPatchedVersions(?string $patchedVersions): array
+    {
+        return array_values(array_filter(array_map(trim(...), explode(',', $patchedVersions ?? '')), static fn (string $version) => '' !== $version));
+    }
+
     private static function joinBranches(string $range): string
     {
         if (!str_contains($range, ',')) {
@@ -199,6 +207,8 @@ class GitHubSecurityAdvisoriesSource implements SecurityAdvisorySourceInterface
     {
         /** @var array<string, array<string, RemoteSecurityAdvisory>> $advisoryMap */
         $advisoryMap = [];
+        /** @var array<string, array<string, list<string>>> $fixedVersions package => remote id => patched versions of all its ranges */
+        $fixedVersions = [];
         /** @var array<string, array<string, string>> $foundPackageCves package => cve => remote id of the advisory kept for it */
         $foundPackageCves = [];
         /** @var array<string, array<string, true>> $withdrawnAdvisories */
@@ -278,13 +288,12 @@ class GitHubSecurityAdvisoriesSource implements SecurityAdvisorySourceInterface
                     continue;
                 }
 
-                $versionRange = self::normalizeVersionRange(
-                    $node['vulnerableVersionRange'],
-                    $node['firstPatchedVersion']['identifier'] ?? null,
-                );
+                $patchedVersion = $node['firstPatchedVersion']['identifier'] ?? null;
+                $versionRange = self::normalizeVersionRange($node['vulnerableVersionRange'], $patchedVersion);
 
                 if (isset($advisoryMap[$packageName][$remoteId])) {
                     $advisoryMap[$packageName][$remoteId] = $advisoryMap[$packageName][$remoteId]->withAddedAffectedVersion($versionRange);
+                    array_push($fixedVersions[$packageName][$remoteId], ...self::splitPatchedVersions($patchedVersion));
                     continue;
                 }
 
@@ -312,6 +321,7 @@ class GitHubSecurityAdvisoriesSource implements SecurityAdvisorySourceInterface
                     throw new \InvalidArgumentException('Invalid date format returned from GitHub');
                 }
 
+                $fixedVersions[$packageName][$remoteId] = self::splitPatchedVersions($patchedVersion);
                 $advisoryMap[$packageName][$remoteId] = new RemoteSecurityAdvisory(
                     $remoteId,
                     $node['advisory']['summary'],
@@ -333,8 +343,10 @@ class GitHubSecurityAdvisoriesSource implements SecurityAdvisorySourceInterface
         }
 
         $advisories = [];
-        foreach ($advisoryMap as $packageAdvisories) {
-            array_push($advisories, ...array_values($packageAdvisories));
+        foreach ($advisoryMap as $packageName => $packageAdvisories) {
+            foreach ($packageAdvisories as $remoteId => $packageAdvisory) {
+                $advisories[] = $packageAdvisory->withFixedVersions($fixedVersions[$packageName][$remoteId]);
+            }
         }
 
         // A remote id that is both withdrawn and live in the same run (e.g. withdrawn on one node

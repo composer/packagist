@@ -14,6 +14,7 @@ namespace App\Tests\SecurityAdvisory;
 
 use App\Entity\SecurityAdvisory;
 use App\Model\ProviderManager;
+use App\SecurityAdvisory\AdvisoryBlockReason;
 use App\SecurityAdvisory\GitHubRepositorySecurityAdvisoriesSource;
 use App\SecurityAdvisory\Severity;
 use App\Service\FallbackGitHubAuthProvider;
@@ -68,7 +69,7 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
      * @param list<array{string, string|null}> $ranges
      */
     #[DataProviderExternal(GitHubSecurityAdvisoriesSourceTest::class, 'provideAdvisoryRanges')]
-    public function testEachAdvisoryRangeUsesItsOwnPatchedVersion(array $ranges, string $expected): void
+    public function testEachAdvisoryRangeUsesItsOwnPatchedVersion(array $ranges, string $expected, ?AdvisoryBlockReason $blockReason = null): void
     {
         $vulnerabilities = array_map(static fn (array $range) => ['composer', 'acme/forms', $range[0], $range[1]], $ranges);
         // another package of the same advisory is capped on its own
@@ -82,6 +83,7 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
         $this->assertNotNull($collection);
         $this->assertCount(1, $collection->getAdvisoriesForPackageName('acme/forms'));
         $this->assertSame($expected, $collection->getAdvisoriesForPackageName('acme/forms')[0]->affectedVersions);
+        $this->assertSame($blockReason, $collection->getAdvisoriesForPackageName('acme/forms')[0]->getBlockReason());
         $this->assertSame('>=4.0,<4.2.1', $collection->getAdvisoriesForPackageName('acme/actions')[0]->affectedVersions);
     }
 
@@ -100,6 +102,25 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
         $this->assertNotNull($collection);
         $this->assertSame('>=4.9.0,<5.3.50|>=5.4.0-dev,<5.7.12', $collection->getAdvisoriesForPackageName('acme/forms')[0]->affectedVersions);
         $this->assertSame('>=4.9.0,<5.3.50|>=5.4.0-dev,<5.7.12|>=3.0,<3.9.2', $collection->getAdvisoriesForPackageName('acme/actions')[0]->affectedVersions);
+        $this->assertSame(['5.3.50', '5.7.12'], $collection->getAdvisoriesForPackageName('acme/forms')[0]->fixedVersions);
+        $this->assertSame(['5.3.50', '5.7.12', '3.9.2'], $collection->getAdvisoriesForPackageName('acme/actions')[0]->fixedVersions);
+        $this->assertNull($collection->getAdvisoriesForPackageName('acme/actions')[0]->getBlockReason());
+    }
+
+    public function testBlankPatchedVersionsAreNotFixedVersions(): void
+    {
+        $client = new MockHttpClient($this->jsonResponse([
+            $this->advisory('GHSA-aaaa-aaaa-aaaa', null, [
+                ['composer', 'acme/forms', '<= 2.0', ''],
+                ['composer', 'acme/forms', '>= 3.0, < 3.1', ' , '],
+            ]),
+        ]));
+
+        $collection = $this->createSource($client)->getAdvisories(123, ['acme'])['advisories'] ?? null;
+
+        $this->assertNotNull($collection);
+        $this->assertSame([], $collection->getAdvisoriesForPackageName('acme/forms')[0]->fixedVersions);
+        $this->assertNull($collection->getAdvisoriesForPackageName('acme/forms')[0]->getBlockReason());
     }
 
     public function testKeepsTheSpaceBetweenTwoBoundsOfARange(): void
@@ -255,7 +276,7 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
         $this->assertNotNull($result);
         $this->assertSame(['GHSA-pppp-pppp-pppp'], array_map(static fn ($advisory) => $advisory->id, $result['advisories']->getAdvisoriesForPackageName('acme/forms')));
         // the same key the updater computes, so a withdrawal is noticed and the draft is not
-        $this->assertSame('v4:GHSA-wwww-wwww-wwww@2026-12-02T00:00:00Z', $result['changeKey']);
+        $this->assertSame('v5:GHSA-wwww-wwww-wwww@2026-12-02T00:00:00Z', $result['changeKey']);
         $this->assertSame($result['changeKey'], GitHubRepositorySecurityAdvisoriesSource::getChangeKey([$draft, $withdrawn, $published]));
         // every listed id is covered by the result, so the withdrawn one is removed and the draft has nothing to remove
         $this->assertSame(['GHSA-dddd-dddd-dddd', 'GHSA-wwww-wwww-wwww', 'GHSA-pppp-pppp-pppp'], $result['listedIds']);

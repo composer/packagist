@@ -38,7 +38,7 @@ class GitHubRepositorySecurityAdvisoriesSource
     private const CHANGE_CHECK_PAGE_SIZE = 20;
 
     /** Bump when advisory parsing changes (here or in GitHubSecurityAdvisoriesSource) so stored advisories are fetched again */
-    private const PARSER_VERSION = 4;
+    private const PARSER_VERSION = 5;
 
     public function __construct(
         #[Autowire(service: 'http_client')]
@@ -131,6 +131,8 @@ class GitHubRepositorySecurityAdvisoriesSource
 
         /** @var array<string, array<string, RemoteSecurityAdvisory>> $advisoryMap */
         $advisoryMap = [];
+        /** @var array<string, array<string, list<string>>> $fixedVersions package => remote id => patched versions of all its ranges */
+        $fixedVersions = [];
         /** @var array<string, array<string, string>> $foundPackageCves package => cve => remote id of the advisory kept for it */
         $foundPackageCves = [];
 
@@ -202,13 +204,12 @@ class GitHubRepositorySecurityAdvisoriesSource
                         continue;
                     }
 
-                    $versionRange = GitHubSecurityAdvisoriesSource::normalizeVersionRange(
-                        $vulnerability['vulnerable_version_range'],
-                        \is_string($vulnerability['patched_versions'] ?? null) ? $vulnerability['patched_versions'] : null,
-                    );
+                    $patchedVersion = \is_string($vulnerability['patched_versions'] ?? null) ? $vulnerability['patched_versions'] : null;
+                    $versionRange = GitHubSecurityAdvisoriesSource::normalizeVersionRange($vulnerability['vulnerable_version_range'], $patchedVersion);
 
                     if (isset($advisoryMap[$packageName][$remoteId])) {
                         $advisoryMap[$packageName][$remoteId] = $advisoryMap[$packageName][$remoteId]->withAddedAffectedVersion($versionRange);
+                        array_push($fixedVersions[$packageName][$remoteId], ...GitHubSecurityAdvisoriesSource::splitPatchedVersions($patchedVersion));
                         continue;
                     }
 
@@ -222,6 +223,7 @@ class GitHubRepositorySecurityAdvisoriesSource
                         $foundPackageCves[$packageName][$cve] = $remoteId;
                     }
 
+                    $fixedVersions[$packageName][$remoteId] = GitHubSecurityAdvisoriesSource::splitPatchedVersions($patchedVersion);
                     $advisoryMap[$packageName][$remoteId] = new RemoteSecurityAdvisory(
                         $remoteId,
                         \is_string($advisory['summary'] ?? null) ? $advisory['summary'] : $remoteId,
@@ -241,8 +243,10 @@ class GitHubRepositorySecurityAdvisoriesSource
         }
 
         $result = [];
-        foreach ($advisoryMap as $packageAdvisories) {
-            array_push($result, ...array_values($packageAdvisories));
+        foreach ($advisoryMap as $packageName => $packageAdvisories) {
+            foreach ($packageAdvisories as $remoteId => $packageAdvisory) {
+                $result[] = $packageAdvisory->withFixedVersions($fixedVersions[$packageName][$remoteId]);
+            }
         }
 
         return ['advisories' => new RemoteSecurityAdvisoryCollection($result), 'changeKey' => $changeKey, 'listedIds' => $listedIds];

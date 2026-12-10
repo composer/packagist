@@ -16,6 +16,7 @@ use App\Entity\Job;
 use App\Entity\SecurityAdvisory;
 use App\Entity\SecurityAdvisoryRepository;
 use App\EventListener\SecurityAdvisoryUpdateListener;
+use App\Model\PackageManager;
 use App\SecurityAdvisory\GitHubRepositorySecurityAdvisoriesSource;
 use App\SecurityAdvisory\RemoteSecurityAdvisory;
 use App\SecurityAdvisory\RemoteSecurityAdvisoryCollection;
@@ -47,7 +48,7 @@ class SecurityAdvisoryWorkerTest extends TestCase
         $locker = $this->createStub(Locker::class);
         $doctrine = $this->createStub(ManagerRegistry::class);
         $redis = $this->createStub(Client::class);
-        $this->worker = new SecurityAdvisoryWorker($locker, new NullLogger(), $doctrine, ['test' => $this->source], new SecurityAdvisoryResolver(), new SecurityAdvisoryUpdateListener($doctrine, $redis), $this->createStub(GitHubRepositorySecurityAdvisoriesSource::class));
+        $this->worker = new SecurityAdvisoryWorker($locker, new NullLogger(), $doctrine, ['test' => $this->source], new SecurityAdvisoryResolver(), new SecurityAdvisoryUpdateListener($doctrine, $redis), $this->createStub(GitHubRepositorySecurityAdvisoriesSource::class), $this->createStub(PackageManager::class));
 
         $this->em = $this->createMock(EntityManager::class);
 

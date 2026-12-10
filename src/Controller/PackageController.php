@@ -2126,7 +2126,7 @@ class PackageController extends Controller
     {
         /** @var SecurityAdvisoryRepository $repo */
         $repo = $this->getEM()->getRepository(SecurityAdvisory::class);
-        $securityAdvisories = $repo->findByPackageName($name);
+        $securityAdvisories = $this->filterVisibleAdvisories($repo->findByPackageName($name));
 
         $data = [];
         $data['name'] = $name;
@@ -2140,6 +2140,9 @@ class PackageController extends Controller
                 $versionSecurityAdvisories = [];
                 $versionParser = new VersionParser();
                 foreach ($securityAdvisories as $advisory) {
+                    if ($advisory->isBlocked()) {
+                        continue;
+                    }
                     try {
                         $affectedVersionConstraint = $versionParser->parseConstraints($advisory->getAffectedVersions());
                     } catch (\UnexpectedValueException) {
@@ -2184,12 +2187,40 @@ class PackageController extends Controller
         } else {
             $securityAdvisories = array_filter([$repo->findOneBy(['packagistAdvisoryId' => $id])]);
         }
+        $securityAdvisories = $this->filterVisibleAdvisories($securityAdvisories);
 
         if (0 === \count($securityAdvisories)) {
             throw new NotFoundHttpException();
         }
 
         return $this->render('package/security_advisory.html.twig', ['securityAdvisories' => $securityAdvisories, 'id' => $id]);
+    }
+
+    /**
+     * Blocked advisories are only shown to the package's maintainers and to admins
+     *
+     * @param SecurityAdvisory[] $advisories
+     *
+     * @return list<SecurityAdvisory>
+     */
+    private function filterVisibleAdvisories(array $advisories): array
+    {
+        $isAdmin = $this->isGranted('ROLE_SECURITY_ADVISORY_ADMIN');
+        $canEdit = [];
+
+        return array_values(array_filter($advisories, function (SecurityAdvisory $advisory) use ($isAdmin, &$canEdit): bool {
+            if (!$advisory->isBlocked() || $isAdmin) {
+                return true;
+            }
+
+            $name = $advisory->getPackageName();
+            if (!isset($canEdit[$name])) {
+                $package = $this->getEM()->getRepository(Package::class)->findOneBy(['name' => $name]);
+                $canEdit[$name] = null !== $package && $this->isGranted(PackageActions::Edit->value, $package);
+            }
+
+            return $canEdit[$name];
+        }));
     }
 
     #[Route(path: '/packages/{name}/filter-lists/{list}/', name: 'view_package_filter_lists', requirements: ['name' => Package::PACKAGE_NAME_OR_EXT_REGEX, 'list' => new EnumRequirement(FilterLists::class)])]

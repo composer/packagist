@@ -16,6 +16,7 @@ use App\Entity\Job;
 use App\Entity\Package;
 use App\Entity\SecurityAdvisory;
 use App\EventListener\SecurityAdvisoryUpdateListener;
+use App\Model\PackageManager;
 use App\SecurityAdvisory\GitHubRepositorySecurityAdvisoriesSource;
 use App\SecurityAdvisory\RemoteSecurityAdvisoryCollection;
 use App\SecurityAdvisory\SecurityAdvisoryResolver;
@@ -43,6 +44,7 @@ class SecurityAdvisoryWorker
         private SecurityAdvisoryResolver $securityAdvisoryResolver,
         private SecurityAdvisoryUpdateListener $advisoryUpdateListener,
         private GitHubRepositorySecurityAdvisoriesSource $repositorySource,
+        private PackageManager $packageManager,
     ) {
     }
 
@@ -205,7 +207,28 @@ class SecurityAdvisoryWorker
         }
         $this->doctrine->getManager()->flush();
 
+        $blockedReasons = [];
+        foreach ($existingAdvisories as $advisory) {
+            $blockedReasons[spl_object_id($advisory)] = $advisory->getBlockedReason();
+        }
+
         [$new, $removed] = $this->securityAdvisoryResolver->resolve($existingAdvisories, $remoteAdvisories, $sourceName);
+
+        // acts once per change, as the same broken data comes back on every run
+        $newlyBlocked = [];
+        foreach ([...$existingAdvisories, ...$new] as $advisory) {
+            if ($advisory->isAutomaticallyBlocked() && $advisory->getBlockedReason() !== ($blockedReasons[spl_object_id($advisory)] ?? null)) {
+                $newlyBlocked[] = $advisory;
+                $this->logger->error('Blocked a security advisory as its source reports broken data.', [
+                    'source' => $sourceName,
+                    'advisory' => $advisory->getPackagistAdvisoryId(),
+                    'remoteId' => $advisory->getRemoteId(),
+                    'package' => $advisory->getPackageName(),
+                    'affectedVersions' => $advisory->getAffectedVersions(),
+                    'reason' => $advisory->getBlockedReason(),
+                ]);
+            }
+        }
 
         // Doctrine inserts before it updates, so flush the updates first: a new advisory may take a CVE one of them gave up
         $this->doctrine->getManager()->flush();
@@ -221,6 +244,13 @@ class SecurityAdvisoryWorker
         $this->doctrine->getManager()->flush();
 
         $this->advisoryUpdateListener->flushChangesToPackages();
+
+        foreach ($newlyBlocked as $advisory) {
+            $package = $this->doctrine->getRepository(Package::class)->findOneBy(['name' => $advisory->getPackageName()]);
+            if (null !== $package) {
+                $this->packageManager->notifySecurityAdvisoryBlocked($package, $advisory);
+            }
+        }
     }
 
     /**

@@ -1,0 +1,18 @@
+{% autoescape false -%}
+A security advisory for the {{ package.name }} package of which you are a maintainer
+was blocked, because the data its source reports is broken:
+
+  {{ reason }}
+
+While blocked, the advisory is not published to Composer, so `composer audit` does
+not report it. It is unblocked automatically once its source reports valid data.
+
+If you published this advisory on GitHub, please check its affected and patched
+versions there.
+
+Advisory: {{ advisoryUrl }}
+
+--
+If you do not wish to receive such emails in the future you can disable
+notifications on your profile page: https://packagist.org/profile/edit
+{%- endautoescape %}
