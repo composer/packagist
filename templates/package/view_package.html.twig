@@ -40,7 +40,7 @@
                             {% if is_favorite is defined %}
                                 <i class="mark-favorite bi bi-star-fill {% if is_favorite %}is-starred{% endif %}" data-remove-url="{{ path('user_remove_fav', {name: app.user.username, package: package.name}) }}" data-add-url="{{ path('user_add_fav', {name: app.user.username}) }}" data-package="{{ package.name }}"></i>
                             {% endif %}
-                            <a href="{{ path("view_vendor", {"vendor": package.vendor}) }}">{{ package.vendor }}<span class="d-none"> </span>/</a><span class="d-none"> </span>{{ package.packageName }}
+                            <span><a href="{{ path("view_vendor", {"vendor": package.vendor}) }}">{{ package.vendor }}<span class="d-none"> </span>/</a><span class="d-none"> </span>{{ package.packageName }}</span>
                         </h2>
                     </div>
                     {% if package.maintainers|length %}
