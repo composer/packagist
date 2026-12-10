@@ -284,11 +284,13 @@ class UpdaterTest extends IntegrationTestCase
      * @param list<array<string, mixed>>|null $advisories null for a failed request
      */
     #[TestWith([null, [['ghsa_id' => 'GHSA-new', 'state' => 'published', 'updated_at' => '2026-12-01T00:00:00Z']], true, null, 'Repository security advisories changed, scheduled a fetch'])]
-    #[TestWith(['GHSA-old@2026-11-01T00:00:00Z', [['ghsa_id' => 'GHSA-old', 'state' => 'withdrawn', 'updated_at' => '2026-12-01T00:00:00Z']], true, 'GHSA-old@2026-11-01T00:00:00Z', 'Repository security advisories changed, scheduled a fetch'])]
-    #[TestWith(['GHSA-old@2026-11-01T00:00:00Z', [['ghsa_id' => 'GHSA-draft', 'state' => 'draft', 'updated_at' => '2026-12-01T00:00:00Z'], ['ghsa_id' => 'GHSA-old', 'state' => 'published', 'updated_at' => '2026-11-01T00:00:00Z']], false, 'GHSA-old@2026-11-01T00:00:00Z', 'Repository security advisories unchanged since the last fetch'])]
+    #[TestWith(['v1:GHSA-old@2026-11-01T00:00:00Z', [['ghsa_id' => 'GHSA-old', 'state' => 'withdrawn', 'updated_at' => '2026-12-01T00:00:00Z']], true, 'v1:GHSA-old@2026-11-01T00:00:00Z', 'Repository security advisories changed, scheduled a fetch'])]
+    #[TestWith(['v1:GHSA-old@2026-11-01T00:00:00Z', [['ghsa_id' => 'GHSA-draft', 'state' => 'draft', 'updated_at' => '2026-12-01T00:00:00Z'], ['ghsa_id' => 'GHSA-old', 'state' => 'published', 'updated_at' => '2026-11-01T00:00:00Z']], false, 'v1:GHSA-old@2026-11-01T00:00:00Z', 'Repository security advisories unchanged since the last fetch'])]
+    // a key stored by an older parser version fetches again, so stored advisories get the current parsing
+    #[TestWith(['GHSA-old@2026-11-01T00:00:00Z', [['ghsa_id' => 'GHSA-old', 'state' => 'published', 'updated_at' => '2026-11-01T00:00:00Z']], true, 'GHSA-old@2026-11-01T00:00:00Z', 'Repository security advisories changed, scheduled a fetch'])]
     #[TestWith([null, [], false, '', 'Repository has no published security advisories'])]
-    #[TestWith(['GHSA-old@2026-11-01T00:00:00Z', [], true, 'GHSA-old@2026-11-01T00:00:00Z', 'Repository security advisories changed, scheduled a fetch'])]
-    #[TestWith(['GHSA-old@2026-11-01T00:00:00Z', null, false, 'GHSA-old@2026-11-01T00:00:00Z', 'Could not check the repository security advisories for changes'])]
+    #[TestWith(['v1:GHSA-old@2026-11-01T00:00:00Z', [], true, 'v1:GHSA-old@2026-11-01T00:00:00Z', 'Repository security advisories changed, scheduled a fetch'])]
+    #[TestWith(['v1:GHSA-old@2026-11-01T00:00:00Z', null, false, 'v1:GHSA-old@2026-11-01T00:00:00Z', 'Could not check the repository security advisories for changes'])]
     public function testUpdatesCheckWhetherTheRepositoryAdvisoriesChanged(?string $storedKey, ?array $advisories, bool $expectFetch, ?string $expectedKey, string $expectedLog): void
     {
         $package = self::createPackage('test/gh', 'https://github.com/test/gh', 'github.com/1');

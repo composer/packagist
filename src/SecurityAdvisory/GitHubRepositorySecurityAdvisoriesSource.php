@@ -37,6 +37,9 @@ class GitHubRepositorySecurityAdvisoriesSource
     /** Enough to see past the drafts listed before the latest public change, on repositories where the token can see drafts */
     private const CHANGE_CHECK_PAGE_SIZE = 20;
 
+    /** Bump when advisory parsing changes (here or in GitHubSecurityAdvisoriesSource) so stored advisories are fetched again */
+    private const PARSER_VERSION = 1;
+
     public function __construct(
         #[Autowire(service: 'http_client')]
         private readonly HttpClientInterface $httpClient,
@@ -82,7 +85,7 @@ class GitHubRepositorySecurityAdvisoriesSource
                 && \is_string($advisory['ghsa_id'] ?? null)
                 && \is_string($advisory['updated_at'] ?? null)
             ) {
-                return $advisory['ghsa_id'].'@'.$advisory['updated_at'];
+                return 'v'.self::PARSER_VERSION.':'.$advisory['ghsa_id'].'@'.$advisory['updated_at'];
             }
         }
 
