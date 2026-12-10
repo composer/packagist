@@ -475,6 +475,35 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
         $this->assertMergeAudited($repositoryAdvisoryId, $fop->getPackagistAdvisoryId());
     }
 
+    public function testExistingRepositoryPrimarySwitchesOnFriendsOfPhpSync(): void
+    {
+        $repositorySource = GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME;
+        $friendsOfPhpSource = FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME;
+        $repositoryAdvisory = $this->remoteAdvisory('GHSA-0001', 'acme/package', 'CVE-2026-0001', source: $repositorySource);
+        $friendsOfPhpAdvisory = $this->friendsOfPhpAdvisory('CVE-2026-0001', null);
+        $advisory = new SecurityAdvisory($repositoryAdvisory, $repositorySource);
+        $advisory->addSource($friendsOfPhpAdvisory->id, $friendsOfPhpSource, null);
+        $this->store($advisory);
+
+        // Recreate the stored primary source and remote ID from before the priority order changed
+        $em = $this->getEM();
+        $em->getConnection()->update('security_advisory', [
+            'source' => $repositorySource,
+            'remoteId' => $repositoryAdvisory->id,
+        ], ['id' => $advisory->getId()]);
+        $em->clear();
+
+        $this->runWorkerWithSource(new RemoteSecurityAdvisoryCollection([$friendsOfPhpAdvisory]), $friendsOfPhpSource);
+
+        $em->clear();
+        $advisories = $em->getRepository(SecurityAdvisory::class)->findByPackageName('acme/package');
+        $this->assertCount(1, $advisories);
+        $this->assertSame($advisory->getPackagistAdvisoryId(), $advisories[0]->getPackagistAdvisoryId());
+        $this->assertSame($friendsOfPhpSource, $advisories[0]->getSource());
+        $this->assertSame($friendsOfPhpAdvisory->id, $advisories[0]->getRemoteId());
+        $this->assertSame($friendsOfPhpAdvisory->affectedVersions, $advisories[0]->getAffectedVersions());
+    }
+
     public function testRepositoryAdvisoryForACveAnotherRepositoryHoldsIsSkipped(): void
     {
         $first = self::createPackage('acme/acme', 'https://github.com/acme/monorepo', 'github.com/1');

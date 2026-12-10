@@ -279,22 +279,6 @@ class SecurityAdvisoryTest extends TestCase
         $this->assertSame(GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME, $advisory->getSource());
     }
 
-    public function testExistingRepositoryPrimarySwitchesOnFriendsOfPhpUpdate(): void
-    {
-        $friendsOfPhpAdvisory = $this->generateFriendsOfPhpRemoteAdvisory('FriendsOfPHP title', 'https://example.org', 'CVE-2022-24894');
-        $repositoryAdvisory = $this->generateRepositoryAdvisory('GHSA-1234-1234-1234', 'symfony/framework-bundle');
-        $advisory = new SecurityAdvisory($repositoryAdvisory, $repositoryAdvisory->source);
-        $advisory->addSource($friendsOfPhpAdvisory->id, $friendsOfPhpAdvisory->source, null);
-        (new \ReflectionProperty(SecurityAdvisory::class, 'source'))->setValue($advisory, $repositoryAdvisory->source);
-        (new \ReflectionProperty(SecurityAdvisory::class, 'remoteId'))->setValue($advisory, $repositoryAdvisory->id);
-
-        $advisory->updateAdvisory($friendsOfPhpAdvisory);
-
-        $this->assertSame(FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME, $advisory->getSource());
-        $this->assertSame($friendsOfPhpAdvisory->id, $advisory->getRemoteId());
-        $this->assertSame($friendsOfPhpAdvisory->affectedVersions, $advisory->getAffectedVersions());
-    }
-
     public function testTheGlobalGitHubSourceDoesNotTakeOverFromFriendsOfPhp(): void
     {
         $friendsOfPhpRemoteAdvisory = $this->generateFriendsOfPhpRemoteAdvisory('CVE-2022-xxxx: CSRF token missing in forms', 'https://symfony.com/cve-2022-xxxx', 'CVE-2022-xxxx');
