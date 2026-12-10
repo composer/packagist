@@ -38,6 +38,7 @@ class GitHubUserMigrationWorker
         private ManagerRegistry $doctrine,
         private NoPrivateNetworkHttpClient $httpClient,
         private string $githubWebhookSecret,
+        private Scheduler $scheduler,
     ) {
     }
 
@@ -68,6 +69,8 @@ class GitHubUserMigrationWorker
         try {
             $results = ['hooks_setup' => 0, 'hooks_failed' => [], 'hooks_ok_unchanged' => 0];
             foreach ($packageRepository->getGitHubPackagesByMaintainer($id) as $package) {
+                // a co-maintainer's job running in parallel may have renamed it since the list was loaded
+                $em->refresh($package);
                 $result = $this->setupWebHook($user->getGithubToken(), $package);
                 if (\is_array($result)) {
                     $results['hooks_failed'][] = ['package' => $package->getName(), 'reason' => $result['message'], 'reasonIsHtml' => $result['html']];
@@ -110,6 +113,11 @@ class GitHubUserMigrationWorker
         try {
             $hooks = $this->getHooks($token, $repoKey);
             $this->logger->debug(\count($hooks).' existing hooks', ['hooks' => $hooks]);
+
+            // rename before touching hooks: a new hook makes GitHub send a ping that would apply the rename again
+            if ($hooks) {
+                $this->applyRepositoryRename($package, $repoKey, $hooks[0]['url']);
+            }
 
             $legacyHooks = array_values(array_filter(
                 $hooks,
@@ -171,16 +179,12 @@ class GitHubUserMigrationWorker
                 $this->logger->debug('Creating hook');
                 $resp = $this->request($token, 'POST', 'repos/'.$repoKey.'/hooks', $hookData);
                 if ($resp->getStatusCode() === 201) {
-                    $hooks[] = $resp->toArray();
+                    $hook = $resp->toArray();
+                    if (!$hooks) {
+                        $this->applyRepositoryRename($package, $repoKey, $hook['url']);
+                    }
+                    $hooks[] = $hook;
                     $changed = true;
-                }
-            }
-
-            if (\count($hooks) && !Preg::isMatch('{^https://api\.github\.com/repos/'.$repoKey.'/hooks/}', $hooks[0]['url'])) {
-                if (Preg::isMatch('{https://api\.github\.com/repos/([^/]+/[^/]+)/hooks}', $hooks[0]['url'], $match)) {
-                    $package->setRepository('https://github.com/'.$match[1]);
-                    $this->getEM()->persist($package);
-                    $this->getEM()->flush();
                 }
             }
         } catch (HttpExceptionInterface $e) {
@@ -196,6 +200,21 @@ class GitHubUserMigrationWorker
         }
 
         return $changed;
+    }
+
+    private function applyRepositoryRename(Package $package, string $repoKey, string $hookUrl): void
+    {
+        if (Preg::isMatch('{^https://api\.github\.com/repos/'.$repoKey.'/hooks/}', $hookUrl) || !Preg::isMatchStrictGroups('{https://api\.github\.com/repos/([^/]+/[^/]+)/hooks}', $hookUrl, $match)) {
+            return;
+        }
+
+        $package->setRepository('https://github.com/'.$match[1]);
+        $this->getEM()->persist($package);
+        $this->getEM()->flush();
+
+        if (!$package->isFrozen()) {
+            $this->scheduler->scheduleUpdate($package, 'github hook migration', updateSourceDistUrl: true, forceDump: true);
+        }
     }
 
     public function deleteWebHook(string $token, Package $package): bool
@@ -242,7 +261,8 @@ class GitHubUserMigrationWorker
      *         secret: string,
      *         insecure_ssl: numeric-string|int
      *     },
-     *     updated_at: string
+     *     updated_at: string,
+     *     url: string
      * }>
      */
     private function getHooks(string $token, string $repoKey): array
