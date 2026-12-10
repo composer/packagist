@@ -238,6 +238,7 @@ class UpdaterTest extends IntegrationTestCase
         self::assertSame('99', $package->remoteOwnerId);
         self::assertFalse($package->isFrozen());
         self::assertSame(42, $package->getGitHubStars());
+        self::assertSame([], $this->getEM()->getRepository(AuditRecord::class)->findBy(['type' => AuditLogEventType::RemoteIdChanged]));
     }
 
     public function testGitHubUpdateTracksTheOwnerOfTheKnownRepository(): void
@@ -348,6 +349,7 @@ class UpdaterTest extends IntegrationTestCase
         $audit = $this->getEM()->getRepository(AuditRecord::class)->findOneBy(['type' => AuditLogEventType::PackageFrozen, 'packageId' => $package->getId()]);
         self::assertNotNull($audit);
         self::assertSame('Repository github.com/1234 now lives at test/moved, the package URL points to github.com/5678 from another owner', $audit->attributes['internalReason']);
+        self::assertSame([], $this->getEM()->getRepository(AuditRecord::class)->findBy(['type' => AuditLogEventType::RemoteIdChanged]));
     }
 
     public function testGitHubUpdateAdoptsATrustedNewRepositoryId(): void
@@ -426,6 +428,7 @@ class UpdaterTest extends IntegrationTestCase
         self::assertSame('github.com/1234', $package->getRemoteId());
         self::assertFalse($package->isFrozen());
         self::assertNull($package->getGitHubStars());
+        self::assertSame([], $this->getEM()->getRepository(AuditRecord::class)->findBy(['type' => AuditLogEventType::RemoteIdChanged]));
     }
 
     /**
