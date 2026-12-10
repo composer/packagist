@@ -1,5 +1,5 @@
 {% autoescape false -%}
-A security advisory for the {{ package.name }} package of which you are a maintainer
+A security advisory for the {{ package.name }} package{% if toMaintainers %} of which you are a maintainer{% endif %}
 was blocked, because the data its source reports is broken:
 
   {{ reason }}
@@ -11,13 +11,23 @@ excludes the pre-releases of 2.0.0. Use "<2.0.0-stable" to include them.
 While blocked, the advisory is not published to Composer, so `composer audit` does
 not report it. It is unblocked automatically once its source reports valid data.
 
-If you published this advisory on GitHub, please check its affected and patched
-versions there. If it comes from the GitHub Advisory Database, you can suggest
-a correction on the advisory's page at https://github.com/advisories.
+{% if source == 'friendsofphp' -%}
+The advisory comes from the FriendsOfPHP security advisories database. Please
+correct its affected versions with a pull request there:
+https://github.com/FriendsOfPHP/security-advisories
+{%- elseif source == 'repository' -%}
+The advisory was published in the package's GitHub repository. Please correct its
+affected and patched versions in the repository's Security tab.
+{%- else -%}
+The advisory comes from the GitHub Advisory Database. You can suggest a correction
+of its affected and patched versions on its page:
+{{ ghsaUrl }}
+{%- endif %}
 
 Advisory: {{ advisoryUrl }}
-
+{% if toMaintainers %}
 --
 If you do not wish to receive such emails in the future you can disable
 notifications on your profile page: https://packagist.org/profile/edit
+{% endif %}
 {%- endautoescape %}

@@ -395,8 +395,10 @@ class SecurityAdvisoryTest extends TestCase
         $this->assertSame('Disputed by the maintainers', $advisory->getBlockedReason());
         $this->assertFalse($advisory->isAutomaticallyBlocked());
 
+        $this->setUpdatedAt($advisory, new \DateTimeImmutable('2020-01-01'));
         $advisory->unblock();
         $this->assertFalse($advisory->isBlocked());
+        $this->assertGreaterThan(new \DateTimeImmutable('2020-01-01'), $advisory->getUpdatedAt());
     }
 
     public function testBrokenAffectedVersionsOfASecondarySourceAreIgnored(): void

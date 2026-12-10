@@ -599,12 +599,16 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
         sort($blockedReasons);
         $this->assertSame([null, AdvisoryBlockReason::AffectedVersionsIncludeFixedVersion->value], $blockedReasons);
 
+        // clients fetching incrementally get the advisory once it is unblocked
+        $this->getEM()->getConnection()->executeStatement('UPDATE security_advisory SET updatedAt = :past', ['past' => '2020-01-01 00:00:00']);
+        $this->getEM()->clear();
         $this->runWorkerWithSource(new RemoteSecurityAdvisoryCollection([$broken->withAffectedVersions('<1.5.0'), $published]));
 
         $this->getEM()->clear();
         $cves = array_column($repository->searchSecurityAdvisories([], 0)['acme/package'], 'cve');
         sort($cves);
         $this->assertSame(['CVE-2026-0001', 'CVE-2026-0002'], $cves);
+        $this->assertSame(['CVE-2026-0001'], array_column($repository->searchSecurityAdvisories([], strtotime('2021-01-01'))['acme/package'], 'cve'));
         $edited = $this->getEM()->getRepository(AuditRecord::class)->findBy(['type' => AuditLogEventType::SecurityAdvisoryEdited]);
         $this->assertCount(1, $edited);
         $this->assertEquals(['from' => AdvisoryBlockReason::AffectedVersionsIncludeFixedVersion->value, 'to' => null], $edited[0]->attributes['changes']['blockedReason']);

@@ -28,6 +28,9 @@ use App\Package\PackageListCache;
 use App\Search\PackageIndex;
 use App\Security\MaintainerAdditionRateLimiter;
 use App\SecurityAdvisory\AdvisoryBlockReason;
+use App\SecurityAdvisory\AdvisoryParser;
+use App\SecurityAdvisory\FriendsOfPhpSecurityAdvisoriesSource;
+use App\SecurityAdvisory\GitHubRepositorySecurityAdvisoriesSource;
 use App\Service\CdnClient;
 use App\Service\GitHubUserMigrationWorker;
 use App\Service\Scheduler;
@@ -391,16 +394,26 @@ class PackageManager
             'package' => $package,
             'reason' => $reason->value,
             'preReleaseHint' => AdvisoryBlockReason::AffectedVersionsMatchNothing === $reason,
+            'toMaintainers' => [] !== $recipients,
+            'source' => match ($advisory->getSource()) {
+                FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME => 'friendsofphp',
+                GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME => 'repository',
+                default => 'github',
+            },
+            'ghsaUrl' => AdvisoryParser::isValidGhsa($advisory->getRemoteId()) ? 'https://github.com/advisories/'.$advisory->getRemoteId() : 'https://github.com/advisories',
             'advisoryUrl' => $this->urlGenerator->generate('view_advisory', ['id' => $advisory->getPackagistAdvisoryId()], UrlGeneratorInterface::ABSOLUTE_URL),
         ]);
 
         $message = new Email()
             ->subject($package->getName().': security advisory '.$advisory->getPackagistAdvisoryId().' blocked')
             ->from(new Address($this->options['from'], $this->options['fromName']))
-            ->to(...($recipients ? array_values($recipients) : [self::SECURITY_ADVISORY_CONTACT]))
-            ->cc(self::SECURITY_ADVISORY_CONTACT)
             ->text($body)
         ;
+        if ([] !== $recipients) {
+            $message->to(...array_values($recipients))->cc(self::SECURITY_ADVISORY_CONTACT);
+        } else {
+            $message->to(self::SECURITY_ADVISORY_CONTACT);
+        }
         $message->getHeaders()->addTextHeader('X-Auto-Response-Suppress', 'OOF, DR, RN, NRN, AutoReply');
 
         try {
