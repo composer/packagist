@@ -47,7 +47,8 @@ class GitHubSecurityAdvisoriesSource implements SecurityAdvisorySourceInterface
      * several, one entry's patched version says nothing about the other branches.
      *
      * A space between two constraints is kept, as it means AND (">= 9.0 <= 9.5" from repository
-     * advisories), and so are the spaces of a hyphen range ("1.0 - 2.0").
+     * advisories), and so are the spaces of a hyphen range ("1.0 - 2.0"), which are added when missing.
+     * Commas between complete ranges mean OR ("9.0 - 9.5, 10.0 - 10.4"), so they become "|".
      */
     public static function normalizeVersionRange(string $range, ?string $patchedVersion): string
     {
@@ -55,6 +56,14 @@ class GitHubSecurityAdvisoriesSource implements SecurityAdvisorySourceInterface
         $range = trim(Preg::replace('{\s+}', ' ', $range));
         $range = Preg::replace('{([<>=!^~]+) }', '$1', $range);
         $range = Preg::replace('{ ?(\|\||[,|]) ?}', '$1', $range);
+        $range = Preg::replace('{(?<![\w.-])(v?\d+(?:\.\d+)*) ?- ?(v?\d+(?:\.\d+)+)(?![\w.-])}', '$1 - $2', $range);
+        if (!str_contains($range, '|') && str_contains($range, ',')) {
+            $parts = explode(',', $range);
+            $completeRanges = array_filter($parts, static fn (string $part): bool => Preg::isMatch('{^(?:[^ <>=!^~]+|[<>=!^~]+[^ ]+ [<>=!^~]+[^ ]+|[^ ]+ - [^ ]+)$}', $part));
+            if (\count($completeRanges) === \count($parts)) {
+                $range = implode('|', $parts);
+            }
+        }
         if (null === $patchedVersion || !Preg::isMatchStrictGroups('{^>=?([^,|<>=!\s]+)$}', $range, $match)) {
             return $range;
         }

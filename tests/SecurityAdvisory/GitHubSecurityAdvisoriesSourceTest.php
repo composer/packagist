@@ -157,6 +157,16 @@ class GitHubSecurityAdvisoriesSourceTest extends TestCase
         yield '&&' => ['>= 26.9.20260918 && < 26.10.20261012', null, '>=26.9.20260918 <26.10.20261012'];
         yield '&& without spaces' => ['>=1.0&&<1.5', null, '>=1.0 <1.5'];
         yield 'hyphen range' => ['1.0.0 - 1.4.2', null, '1.0.0 - 1.4.2'];
+        yield 'hyphen range without spaces' => ['13.0.0-13.1.0', null, '13.0.0 - 13.1.0'];
+        yield 'hyphen range with one space' => ['1.0.0 -1.4.2', null, '1.0.0 - 1.4.2'];
+        yield 'hyphen ranges per branch' => ['10.0.0-10.4.54, 11.0.0-11.5.48, 14.0.0-14.0.1', null, '10.0.0 - 10.4.54|11.0.0 - 11.5.48|14.0.0 - 14.0.1'];
+        yield 'hyphen ranges per branch ending with an exact version' => ['12.0.0-12.4.10, 13.0.0', null, '12.0.0 - 12.4.10|13.0.0'];
+        yield 'space separated and per branch with commas' => ['>= 9.0.0 <= 9.5.19, >= 10.0.0 <= 10.4.5', null, '>=9.0.0 <=9.5.19|>=10.0.0 <=10.4.5'];
+        yield 'commas between single bounds stay and' => ['>= 1.0, < 1.5, != 1.2', null, '>=1.0,<1.5,!=1.2'];
+        yield 'commas with a single bound stay and' => ['1.0.0-1.4.2, != 1.2.0', null, '1.0.0 - 1.4.2,!=1.2.0'];
+        yield 'pre-release is not a hyphen range' => ['>= 3.0.0-RC1, < 3.7.0', null, '>=3.0.0-RC1,<3.7.0'];
+        yield 'numeric pre-release suffix is not a hyphen range' => ['1.0.0-1', null, '1.0.0-1'];
+        yield 'hyphen range of pre-releases is left alone' => ['1.0.0-beta1-1.4.2', null, '1.0.0-beta1-1.4.2'];
         yield 'leading and trailing whitespace' => ["  >= 1.0,\t< 1.5\n", null, '>=1.0,<1.5'];
         yield 'and inside a word is kept' => ['1.0.0-candidate', null, '1.0.0-candidate'];
         yield 'open ended with and keyword stays uncapped' => ['>= 1.0 and != 1.2', '1.5', '>=1.0 !=1.2'];

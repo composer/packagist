@@ -17,6 +17,8 @@ use App\Model\ProviderManager;
 use App\SecurityAdvisory\GitHubRepositorySecurityAdvisoriesSource;
 use App\SecurityAdvisory\Severity;
 use App\Service\FallbackGitHubAuthProvider;
+use Composer\Semver\Constraint\Constraint;
+use Composer\Semver\VersionParser;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
 use Symfony\Component\HttpClient\MockHttpClient;
@@ -112,6 +114,29 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
         $this->assertNotNull($collection);
         $this->assertSame('>=6.6.0.0 <=6.6.10.2|<=6.5.8.17', $collection->getAdvisoriesForPackageName('acme/forms')[0]->affectedVersions);
         $this->assertSame('>=8.0.0 <8.1.1', $collection->getAdvisoriesForPackageName('acme/actions')[0]->affectedVersions);
+    }
+
+    public function testHyphenRangesPerBranchMatchOnlyTheirBranches(): void
+    {
+        $client = new MockHttpClient($this->jsonResponse([
+            $this->advisory('GHSA-aaaa-aaaa-aaaa', null, [
+                ['composer', 'acme/core', '12.0.0-12.4.40, 13.0.0-13.4.22, 14.0.0', '12.4.41, 13.4.23, 14.0.1'],
+            ]),
+        ]));
+
+        $collection = $this->createSource($client)->getAdvisories(123, ['acme'])['advisories'] ?? null;
+
+        $this->assertNotNull($collection);
+        $range = $collection->getAdvisoriesForPackageName('acme/core')[0]->affectedVersions;
+        $this->assertSame('12.0.0 - 12.4.40|13.0.0 - 13.4.22|14.0.0', $range);
+
+        $constraint = new VersionParser()->parseConstraints($range);
+        foreach (['12.0.0', '12.4.40', '13.2.0', '14.0.0'] as $affected) {
+            $this->assertTrue($constraint->matches(new Constraint('==', new VersionParser()->normalize($affected))), $affected.' should be affected');
+        }
+        foreach (['11.5.0', '12.4.41', '13.4.23', '14.0.1', '15.0.0'] as $fixed) {
+            $this->assertFalse($constraint->matches(new Constraint('==', new VersionParser()->normalize($fixed))), $fixed.' should not be affected');
+        }
     }
 
     public function testOnlyKeepsComposerPackagesOfTheAllowedVendorsWithARange(): void
@@ -225,7 +250,7 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
         $this->assertNotNull($result);
         $this->assertSame(['GHSA-pppp-pppp-pppp'], array_map(static fn ($advisory) => $advisory->id, $result['advisories']->getAdvisoriesForPackageName('acme/forms')));
         // the same key the updater computes, so a withdrawal is noticed and the draft is not
-        $this->assertSame('v1:GHSA-wwww-wwww-wwww@2026-12-02T00:00:00Z', $result['changeKey']);
+        $this->assertSame('v2:GHSA-wwww-wwww-wwww@2026-12-02T00:00:00Z', $result['changeKey']);
         $this->assertSame($result['changeKey'], GitHubRepositorySecurityAdvisoriesSource::getChangeKey([$draft, $withdrawn, $published]));
         // every listed id is covered by the result, so the withdrawn one is removed and the draft has nothing to remove
         $this->assertSame(['GHSA-dddd-dddd-dddd', 'GHSA-wwww-wwww-wwww', 'GHSA-pppp-pppp-pppp'], $result['listedIds']);
