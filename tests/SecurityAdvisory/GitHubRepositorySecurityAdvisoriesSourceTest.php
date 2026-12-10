@@ -78,6 +78,23 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
         $this->assertSame('>=4.0,<4.2.1', $collection->getAdvisoriesForPackageName('acme/actions')[0]->affectedVersions);
     }
 
+    public function testSplitsAnOpenEndedRangeBySeveralPatchedVersions(): void
+    {
+        $client = new MockHttpClient($this->jsonResponse([
+            $this->advisory('GHSA-aaaa-aaaa-aaaa', null, [
+                ['composer', 'acme/forms', '>= 4.9.0', '5.3.50, 5.7.12'],
+                ['composer', 'acme/actions', '>= 4.9.0', '5.3.50, 5.7.12'],
+                ['composer', 'acme/actions', '>= 3.0, < 3.9.2', '3.9.2'],
+            ]),
+        ]));
+
+        $collection = $this->createSource($client)->getAdvisories(123, ['acme'])['advisories'] ?? null;
+
+        $this->assertNotNull($collection);
+        $this->assertSame('>=4.9.0,<5.3.50|>=5.4.0-dev,<5.7.12', $collection->getAdvisoriesForPackageName('acme/forms')[0]->affectedVersions);
+        $this->assertSame('>=4.9.0|>=3.0,<3.9.2', $collection->getAdvisoriesForPackageName('acme/actions')[0]->affectedVersions);
+    }
+
     public function testKeepsTheSpaceBetweenTwoBoundsOfARange(): void
     {
         $client = new MockHttpClient($this->jsonResponse([
