@@ -1,0 +1,9 @@
+{% import 'log/macros.html.twig' as log %}
+
+<strong>{{ log.packageLink(display.packageName) }}</strong><br>
+{% if display.repository %}Repository: {{ display.repository }}<br>{% endif %}
+Repository ID: <code>{{ display.remoteIdFrom ?: '<none>' }}</code> → <code>{{ display.remoteIdTo ?: '<none>' }}</code><br>
+{# raw value when it has no label #}
+{% if display.reasonTranslationKey %}Reason: {{ display.reasonTranslationKey|trans }}<br>
+{% elseif display.reason %}Reason: {{ display.reason }}<br>{% endif %}
+Changed by: {{ log.user(display.actor) }}

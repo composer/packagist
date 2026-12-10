@@ -97,6 +97,17 @@ class AuditLogDisplayFactory extends AbstractLogDisplayFactory
                 $this->buildActor($record->attributes['actor']),
                 $record->ip,
             ),
+            AuditLogEventType::RemoteIdChanged => new Event\RemoteIdChangedDisplay(
+                $record->type,
+                $record->datetime,
+                $record->attributes['name'],
+                $record->attributes['repository'] ?? null,
+                $record->attributes['remote_id_from'],
+                $record->attributes['remote_id_to'],
+                $record->attributes['reason'] ?? null,
+                $this->buildActor($record->attributes['actor']),
+                $record->ip,
+            ),
             AuditLogEventType::VersionCreated => new Event\VersionCreatedDisplay(
                 $record->type,
                 $record->datetime,

@@ -27,6 +27,7 @@ use App\Log\Display\Event\PackageAbandonedDisplay;
 use App\Log\Display\Event\PackageDeletedDisplay;
 use App\Log\Display\Event\PackageWithRepositoryDisplay;
 use App\Log\Display\Event\PackageFrozenDisplay;
+use App\Log\Display\Event\RemoteIdChangedDisplay;
 use App\Log\Display\Event\SecurityAdvisoryCreatedDisplay;
 use App\Log\Display\Event\SecurityAdvisoryEditedDisplay;
 use App\Log\Display\Event\SecurityAdvisoryMergedDisplay;
@@ -205,6 +206,32 @@ class AuditLogDisplayFactoryTest extends TestCase
         self::assertSame('maintainer', $display->actor->username);
         self::assertSame(AuditLogEventType::CanonicalUrlChanged, $display->getType());
         self::assertSame('log/display/canonical_url_changed.html.twig', $display->getTemplateName());
+    }
+
+    public function testBuildRemoteIdChanged(): void
+    {
+        $auditRecord = $this->createAuditRecord(
+            AuditLogEventType::RemoteIdChanged,
+            [
+                'name' => 'vendor/package',
+                'repository' => 'https://github.com/vendor/package',
+                'remote_id_from' => 'github.com/1',
+                'remote_id_to' => 'github.com/2',
+                'reason' => 'same_owner',
+                'actor' => 'automation',
+            ]
+        );
+
+        $display = $this->factory->buildSingle($auditRecord);
+
+        self::assertInstanceOf(RemoteIdChangedDisplay::class, $display);
+        self::assertSame('vendor/package', $display->packageName);
+        self::assertSame('https://github.com/vendor/package', $display->repository);
+        self::assertSame('github.com/1', $display->remoteIdFrom);
+        self::assertSame('github.com/2', $display->remoteIdTo);
+        self::assertSame('log.remote_id_change_reason.same_owner', $display->getReasonTranslationKey());
+        self::assertSame(AuditLogEventType::RemoteIdChanged, $display->getType());
+        self::assertSame('log/display/remote_id_changed.html.twig', $display->getTemplateName());
     }
 
     public function testBuildVersionDeleted(): void

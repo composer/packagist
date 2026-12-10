@@ -29,7 +29,7 @@ class TransparencyLogTemplateTest extends IntegrationTestCase
     /**
      * Enum-backed reasons render as a label from these groups.
      */
-    private const REASON_LABEL_GROUPS = ['abandonment_reason', 'freeze_reason', 'deletion_reason'];
+    private const REASON_LABEL_GROUPS = ['abandonment_reason', 'freeze_reason', 'deletion_reason', 'remote_id_change_reason'];
 
     /**
      * @return iterable<string, array{AuditLogEventType, AuditRecord}>

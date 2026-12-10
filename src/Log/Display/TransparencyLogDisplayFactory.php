@@ -76,6 +76,16 @@ class TransparencyLogDisplayFactory extends AbstractLogDisplayFactory
                 $attributes['repository_to'] ?? null,
                 $this->buildActor($attributes['actor'] ?? null),
             ),
+            TransparencyLogEventType::RemoteIdChanged => new Event\RemoteIdChangedDisplay(
+                $entry->type,
+                $entry->datetime,
+                $attributes['name'],
+                $attributes['repository'] ?? null,
+                $attributes['remote_id_from'] ?? null,
+                $attributes['remote_id_to'] ?? null,
+                $attributes['reason'] ?? null,
+                $this->buildActor($attributes['actor'] ?? null),
+            ),
             TransparencyLogEventType::PackageAbandoned => new Event\PackageAbandonedDisplay(
                 $entry->type,
                 $entry->datetime,
