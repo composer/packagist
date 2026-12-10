@@ -73,10 +73,13 @@ class ResolveRemoteIdMismatchesCommand extends Command
         $counts = [];
         foreach ($packages as $package) {
             $knownRemoteId = (string) $package->getRemoteId();
-            $current = $this->resolver->fetchCurrentRepository($package);
+            $current = null !== $package->getGitHubComponents() ? $this->resolver->fetchCurrentRepository($package) : false;
             if (\is_array($current)) {
                 $mismatch = $this->resolver->resolve($package, $current['remoteId'], $current['ownerId']);
                 $details = $mismatch->describe($knownRemoteId, $current['remoteId']);
+            } elseif (null === $package->getGitHubComponents()) {
+                $mismatch = new RemoteIdMismatch(RemoteIdMismatchVerdict::Unsupported);
+                $details = 'Only GitHub repositories can be reviewed';
             } else {
                 // the repository at the package URL itself is gone or unreachable, that is a different problem
                 $mismatch = new RemoteIdMismatch(null === $current ? RemoteIdMismatchVerdict::Unsupported : RemoteIdMismatchVerdict::Unknown);
@@ -85,7 +88,7 @@ class ResolveRemoteIdMismatchesCommand extends Command
 
             $verdict = $mismatch->verdict;
             $counts[$verdict->value] = ($counts[$verdict->value] ?? 0) + 1;
-            $table->addRow([$package->getName(), $downloads[$package->getId()] ?? '?', $knownRemoteId, $current['remoteId'] ?? '-', $verdict->value.($verdict->adoptsNewId() ? ' (adopt)' : ''), $details]);
+            $table->addRow([$package->getName(), $downloads[$package->getId()] ?? '?', $knownRemoteId, $current['remoteId'] ?? '-', $verdict->value.($verdict->adoptsNewId() ? ' (adopt'.($mismatch->notifyAdmins ? ', double-check' : '').')' : ''), $details]);
 
             if ($apply && $verdict->adoptsNewId() && \is_array($current)) {
                 $this->packageManager->unfreeze($package, 'remote id mismatch review', $current['remoteId']);

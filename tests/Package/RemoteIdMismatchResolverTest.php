@@ -75,13 +75,17 @@ class RemoteIdMismatchResolverTest extends TestCase
         self::assertSame(RemoteIdMismatchVerdict::OtherOwner, $mismatch->verdict);
     }
 
-    public function testDeletedRepositoryIsAdoptedDuringTheGracePeriodWhateverTheDownloads(): void
+    #[TestWith([999, false])]
+    #[TestWith([1000, true])]
+    #[TestWith([null, true])]
+    public function testDeletedRepositoryIsAdoptedDuringTheGracePeriodWhateverTheDownloads(?int $downloads, bool $notifyAdmins): void
     {
-        $mismatch = $this->createResolver([new MockResponse('', ['http_code' => 404])], self::BEFORE_GRACE_END, downloads: 1_000_000)
+        $mismatch = $this->createResolver([new MockResponse('', ['http_code' => 404])], self::BEFORE_GRACE_END, downloads: $downloads)
             ->resolve($this->createGitHubPackage(), 'github.com/2', 20);
 
         self::assertSame(RemoteIdMismatchVerdict::GracePeriod, $mismatch->verdict);
         self::assertTrue($mismatch->verdict->adoptsNewId());
+        self::assertSame($notifyAdmins, $mismatch->notifyAdmins);
     }
 
     #[TestWith([999, RemoteIdMismatchVerdict::LowDownloads])]
@@ -100,6 +104,7 @@ class RemoteIdMismatchResolverTest extends TestCase
             ->resolve($this->createGitHubPackage(), 'github.com/2', 20);
 
         self::assertSame(RemoteIdMismatchVerdict::Unknown, $mismatch->verdict);
+        self::assertSame('Could not check whether github.com/1 may be replaced by github.com/2', $mismatch->describe('github.com/1', 'github.com/2'));
     }
 
     public function testFailedLookupDecidesNothing(): void

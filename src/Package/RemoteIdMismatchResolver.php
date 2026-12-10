@@ -71,17 +71,21 @@ class RemoteIdMismatchResolver
             return new RemoteIdMismatch(RemoteIdMismatchVerdict::OtherOwner, \is_string($knownRepository['full_name'] ?? null) ? $knownRepository['full_name'] : null);
         }
 
-        if ($this->clock->now() < new \DateTimeImmutable(self::GRACE_PERIOD_END)) {
-            return new RemoteIdMismatch(RemoteIdMismatchVerdict::GracePeriod);
-        }
-
         try {
-            $downloads = $this->downloadManager->getTotalDownloads($package);
+            $popular = $this->downloadManager->getTotalDownloads($package) >= self::LOW_DOWNLOADS_THRESHOLD;
         } catch (PredisException) {
-            return new RemoteIdMismatch(RemoteIdMismatchVerdict::Unknown);
+            $popular = null;
         }
 
-        return new RemoteIdMismatch($downloads < self::LOW_DOWNLOADS_THRESHOLD ? RemoteIdMismatchVerdict::LowDownloads : RemoteIdMismatchVerdict::Popular);
+        if ($this->clock->now() < new \DateTimeImmutable(self::GRACE_PERIOD_END)) {
+            return new RemoteIdMismatch(RemoteIdMismatchVerdict::GracePeriod, notifyAdmins: false !== $popular);
+        }
+
+        return match ($popular) {
+            false => new RemoteIdMismatch(RemoteIdMismatchVerdict::LowDownloads),
+            true => new RemoteIdMismatch(RemoteIdMismatchVerdict::Popular),
+            null => new RemoteIdMismatch(RemoteIdMismatchVerdict::Unknown),
+        };
     }
 
     /**
@@ -93,7 +97,7 @@ class RemoteIdMismatchResolver
     {
         $components = $package->getGitHubComponents();
         if (null === $components) {
-            return false;
+            throw new \InvalidArgumentException($package->getName().' is not hosted on GitHub');
         }
 
         $repository = $this->fetch('https://api.github.com/repos/'.$components[1].'/'.$components[2]);

@@ -58,6 +58,7 @@ use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
 use Symfony\Component\Mailer\MailerInterface;
+use Symfony\Component\Mime\Email;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 
 class UpdaterTest extends IntegrationTestCase
@@ -277,15 +278,20 @@ class UpdaterTest extends IntegrationTestCase
         self::assertSame('Repository github.com/1234 now lives at test/moved, the package URL points to github.com/5678 from another owner', $audit->attributes['internalReason']);
     }
 
-    public function testGitHubUpdateAdoptsATrustedNewRepositoryId(): void
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testGitHubUpdateAdoptsATrustedNewRepositoryId(bool $notifyAdmins): void
     {
         $package = self::createPackage('test/gh', 'https://github.com/test/gh', 'github.com/1234');
         $this->store($package);
 
         $this->bindGitHubDriver('test/gh', ['id' => 5678, 'owner' => ['id' => 99], 'stargazers_count' => 42]);
         $resolver = $this->createStub(RemoteIdMismatchResolver::class);
-        $resolver->method('resolve')->willReturn(new RemoteIdMismatch(RemoteIdMismatchVerdict::GracePeriod));
-        $this->rebuildUpdater($this->createStub(PackageManager::class), remoteIdMismatchResolver: $resolver);
+        $resolver->method('resolve')->willReturn(new RemoteIdMismatch(RemoteIdMismatchVerdict::GracePeriod, notifyAdmins: $notifyAdmins));
+        $mailer = $this->createMock(MailerInterface::class);
+        $mailer->expects($notifyAdmins ? $this->once() : $this->never())->method('send')
+            ->with($this->callback(static fn (Email $email) => 'test/gh adopted a new remote id' === $email->getSubject() && str_contains((string) $email->getTextBody(), 'Repository github.com/1234 was deleted, adopted github.com/5678 during the grace period')));
+        $this->rebuildUpdater($this->createStub(PackageManager::class), remoteIdMismatchResolver: $resolver, mailer: $mailer);
 
         $this->updater->update($this->ioMock, $this->config, $this->httpDownloader, $package, $this->repositoryMock);
 
@@ -1751,12 +1757,12 @@ class UpdaterTest extends IntegrationTestCase
         return $p;
     }
 
-    private function rebuildUpdater(PackageManager $packageManager, ?ProviderManager $providerManager = null, ?VersionIdCache $versionIdCache = null, ?Scheduler $scheduler = null, ?GitHubRepositorySecurityAdvisoriesSource $repositoryAdvisoriesSource = null, ?RemoteIdMismatchResolver $remoteIdMismatchResolver = null): void
+    private function rebuildUpdater(PackageManager $packageManager, ?ProviderManager $providerManager = null, ?VersionIdCache $versionIdCache = null, ?Scheduler $scheduler = null, ?GitHubRepositorySecurityAdvisoriesSource $repositoryAdvisoriesSource = null, ?RemoteIdMismatchResolver $remoteIdMismatchResolver = null, ?MailerInterface $mailer = null): void
     {
         $registry = static::getContainer()->get(ManagerRegistry::class);
         $providerManagerMock = $providerManager ?? $this->createStub(ProviderManager::class);
         $versionIdCache ??= $this->createStub(VersionIdCache::class);
-        $mailerMock = $this->createStub(MailerInterface::class);
+        $mailerMock = $mailer ?? $this->createStub(MailerInterface::class);
         $routerMock = $this->createStub(UrlGeneratorInterface::class);
         $eventDispatcherMock = $this->createStub(EventDispatcher::class);
 

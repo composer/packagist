@@ -18,6 +18,8 @@ final readonly class RemoteIdMismatch
         public RemoteIdMismatchVerdict $verdict,
         /** Where the known repository lives now, for {@see RemoteIdMismatchVerdict::OtherOwner} */
         public ?string $knownRepositoryName = null,
+        /** Adopted, but popular enough that admins should double-check it */
+        public bool $notifyAdmins = false,
     ) {
     }
 
@@ -31,7 +33,7 @@ final readonly class RemoteIdMismatch
             RemoteIdMismatchVerdict::OtherOwner => 'Repository '.$knownRemoteId.' now lives at '.$this->knownRepositoryName.', the package URL points to '.$newRemoteId.' from another owner',
             RemoteIdMismatchVerdict::Popular => 'Repository '.$knownRemoteId.' was deleted, the package URL points to '.$newRemoteId,
             RemoteIdMismatchVerdict::Unsupported => 'Repository id '.$knownRemoteId.' does not match '.$newRemoteId,
-            RemoteIdMismatchVerdict::Unknown => 'Could not look up repository '.$knownRemoteId.' on GitHub',
+            RemoteIdMismatchVerdict::Unknown => 'Could not check whether '.$knownRemoteId.' may be replaced by '.$newRemoteId,
         };
     }
 }

@@ -69,6 +69,9 @@ class ResolveRemoteIdMismatchesCommandTest extends IntegrationTestCase
             $package->freeze(PackageFreezeReason::RemoteIdMismatch);
             $this->store($package);
         }
+        $gitLab = self::createPackage('test/gitlab', 'https://gitlab.com/test/gitlab', 'gitlab.com/7');
+        $gitLab->freeze(PackageFreezeReason::RemoteIdMismatch);
+        $this->store($gitLab);
         $other = self::createPackage('test/spam', 'https://github.com/test/spam', 'github.com/6');
         $other->freeze(PackageFreezeReason::Spam);
         $this->store($other);
@@ -83,6 +86,7 @@ class ResolveRemoteIdMismatchesCommandTest extends IntegrationTestCase
         self::assertMatchesRegularExpression('{test/recreated .* grace_period \(adopt\)}', $output);
         self::assertMatchesRegularExpression('{test/taken .* other_owner .* now lives at moved/taken}', $output);
         self::assertMatchesRegularExpression('{test/gone .* unsupported .* No GitHub repository found}', $output);
+        self::assertMatchesRegularExpression('{test/gitlab .* unsupported .* Only GitHub repositories can be reviewed}', $output);
         self::assertStringNotContainsString('test/spam', $output);
 
         self::getEM()->clear();
@@ -99,7 +103,7 @@ class ResolveRemoteIdMismatchesCommandTest extends IntegrationTestCase
         self::assertFalse($recreated->isFrozen());
         self::assertSame('github.com/2', $recreated->getRemoteId());
 
-        foreach (['test/taken' => 'github.com/3', 'test/gone' => 'github.com/5'] as $name => $remoteId) {
+        foreach (['test/taken' => 'github.com/3', 'test/gone' => 'github.com/5', 'test/gitlab' => 'gitlab.com/7'] as $name => $remoteId) {
             $package = $this->findPackage($name);
             self::assertSame(PackageFreezeReason::RemoteIdMismatch, $package->getFreezeReason(), $name);
             self::assertSame($remoteId, $package->getRemoteId(), $name);
