@@ -49,7 +49,7 @@ class FilterListController extends Controller
     #[Route(path: '/admin/filter-lists/', name: 'admin_filter_lists', methods: ['GET'])]
     public function index(Request $request): Response
     {
-        $packageQuery = trim($request->query->getString('q'));
+        $packageQuery = trim($request->query->getString('package'));
         $listFilter = $request->query->get('list');
         $sourceFilter = $request->query->get('source');
         $stateFilter = $request->query->get('state');
@@ -96,7 +96,7 @@ class FilterListController extends Controller
             'lists' => FilterLists::cases(),
             'sources' => FilterSources::cases(),
             'filters' => [
-                'q' => $packageQuery,
+                'package' => $packageQuery,
                 'list' => $listFilter,
                 'source' => $sourceFilter,
                 'state' => $stateFilter,

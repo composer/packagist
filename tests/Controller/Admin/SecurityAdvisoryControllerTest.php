@@ -40,8 +40,26 @@ class SecurityAdvisoryControllerTest extends IntegrationTestCase
         self::assertSame([$automatic->getPackagistAdvisoryId()], $crawler->filter('tr[data-advisory]')->each(static fn ($row) => $row->attr('data-advisory')));
         $crawler = $this->client->request('GET', '/admin/security-advisories/?origin=admin');
         self::assertSame([$byAdmin->getPackagistAdvisoryId()], $crawler->filter('tr[data-advisory]')->each(static fn ($row) => $row->attr('data-advisory')));
-        $crawler = $this->client->request('GET', '/admin/security-advisories/?q=tables');
+        $crawler = $this->client->request('GET', '/admin/security-advisories/?package=tables');
         self::assertSame([$byAdmin->getPackagistAdvisoryId()], $crawler->filter('tr[data-advisory]')->each(static fn ($row) => $row->attr('data-advisory')));
+    }
+
+    // js/search.js reads q, query, type and tags off any page's URL and shows package search results
+    public function testFilterNamesDoNotCollideWithTheGlobalSearch(): void
+    {
+        $admin = self::createUser('advisoryadmin', 'advisoryadmin@example.org', roles: ['ROLE_SECURITY_ADVISORY_ADMIN']);
+        $this->store($admin);
+
+        $this->client->loginUser($admin);
+        $crawler = $this->client->request('GET', '/admin/security-advisories/');
+        self::assertResponseIsSuccessful();
+
+        $filters = $crawler->filter('form[action="/admin/security-advisories/"]');
+        self::assertCount(1, $filters);
+        foreach (['q', 'query', 'type', 'tags'] as $reserved) {
+            self::assertCount(0, $filters->filter('[name="'.$reserved.'"]'), $reserved.' is read by js/search.js');
+        }
+        self::assertCount(1, $filters->filter('[name="package"]'));
     }
 
     public function testUnblockingFromTheListReturnsToIt(): void

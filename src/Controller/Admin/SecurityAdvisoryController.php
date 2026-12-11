@@ -40,7 +40,7 @@ class SecurityAdvisoryController extends Controller
     #[Route(path: '/admin/security-advisories/', name: 'admin_security_advisories', methods: ['GET'])]
     public function index(Request $request): Response
     {
-        $packageQuery = trim($request->query->getString('q'));
+        $packageQuery = trim($request->query->getString('package'));
         $origin = $request->query->getString('origin');
         $automaticReasons = array_column(AdvisoryBlockReason::cases(), 'value');
 
@@ -66,7 +66,7 @@ class SecurityAdvisoryController extends Controller
 
         return $this->render('admin/security_advisory/index.html.twig', [
             'paginator' => $paginator,
-            'filters' => ['q' => $packageQuery, 'origin' => $origin],
+            'filters' => ['package' => $packageQuery, 'origin' => $origin],
         ]);
     }
 
