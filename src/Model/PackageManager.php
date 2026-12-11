@@ -390,9 +390,13 @@ class PackageManager
             }
         }
 
+        $block = $advisory->syncBlock;
         $body = $this->twig->render('email/security_advisory_blocked.txt.twig', [
             'package' => $package,
-            'reason' => $reason->value,
+            'reason' => $reason,
+            'affectedVersions' => self::mailableConstraint($advisory->getAffectedVersions()),
+            'range' => self::mailableConstraint($block?->range),
+            'fixedVersion' => self::mailableConstraint($block?->fixedVersion),
             'toMaintainers' => [] !== $recipients,
             'source' => match ($advisory->getSource()) {
                 FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME => 'friendsofphp',
@@ -424,6 +428,14 @@ class PackageManager
         }
 
         return true;
+    }
+
+    /**
+     * Source data reaches the mail only when it looks like a version constraint, so it cannot carry prose or links
+     */
+    private static function mailableConstraint(?string $constraint): ?string
+    {
+        return null !== $constraint && Preg::isMatch('{^[a-zA-Z0-9 .,_|<>=!~^*@+-]{1,200}$}', $constraint) ? $constraint : null;
     }
 
     public function notifyNewMaintainer(User $user, Package $package): bool
