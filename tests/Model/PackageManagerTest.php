@@ -316,7 +316,7 @@ class PackageManagerTest extends IntegrationTestCase
         $alice = self::createUser('alice', 'alice@example.org');
         $package = self::createPackage('vendor/package', 'https://github.com/vendor/package', maintainers: [$alice]);
         $this->store($alice, $package);
-        $advisory = new SecurityAdvisory(new RemoteSecurityAdvisory('GHSA-2222-3333-4444', 'Title <script>', 'vendor/package', '<=1.5.0', 'https://example.org', null, new \DateTimeImmutable(), null, [], GitHubSecurityAdvisoriesSource::SOURCE_NAME, null, [], ['1.5.0']), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
+        $advisory = new SecurityAdvisory(new RemoteSecurityAdvisory('GHSA-2222-3333-4444', 'Title <script>', 'vendor/package', '>=1.0,<1.5|>=2.0,<=2.3', 'https://example.org', null, new \DateTimeImmutable(), null, [], GitHubSecurityAdvisoriesSource::SOURCE_NAME, null, [], ['1.5', '2.3']), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
 
         self::assertTrue($this->packageManager->notifySecurityAdvisoryBlocked($package, $advisory));
 
@@ -327,6 +327,9 @@ class PackageManagerTest extends IntegrationTestCase
         $this->assertEmailHeaderSame($email, 'Cc', 'contact@packagist.org');
         $this->assertEmailHeaderSame($email, 'Subject', 'vendor/package: security advisory '.$advisory->getPackagistAdvisoryId().' blocked');
         $this->assertEmailTextBodyContains($email, AdvisoryBlockReason::AffectedVersionsIncludeFixedVersion->value);
+        $this->assertEmailTextBodyContains($email, 'Affected versions: >=1.0,<1.5|>=2.0,<=2.3');
+        $this->assertEmailTextBodyContains($email, 'The range ">=2.0,<=2.3" includes 2.3, which the source reports');
+        $this->assertEmailTextBodyContains($email, 'with "<2.3"');
         $this->assertEmailTextBodyContains($email, '/security-advisories/'.$advisory->getPackagistAdvisoryId());
         $this->assertEmailTextBodyNotContains($email, 'Title');
         $this->assertEmailTextBodyContains($email, 'of which you are a maintainer');
@@ -349,6 +352,7 @@ class PackageManagerTest extends IntegrationTestCase
         $this->assertNotNull($email);
         $this->assertEmailTextBodyContains($email, $expected);
         $this->assertEmailTextBodyNotContains($email, 'GitHub Advisory Database');
+        $this->assertEmailTextBodyContains($email, 'The range "<1.5.5e" is not a valid');
     }
 
     public function testNotifySecurityAdvisoryBlockedMailsPackagistWhenNoMaintainerCanBeMailed(): void
@@ -369,6 +373,24 @@ class PackageManagerTest extends IntegrationTestCase
         $this->assertEmailTextBodyNotContains($email, 'of which you are a maintainer');
         $this->assertEmailTextBodyNotContains($email, '/profile/edit');
         $this->assertEmailTextBodyContains($email, AdvisoryBlockReason::AffectedVersionsMatchNothing->value);
+        $this->assertEmailTextBodyContains($email, 'The range ">=2.0,<1.0" matches no version');
+    }
+
+    public function testNotifySecurityAdvisoryBlockedLeavesOutAffectedVersionsThatAreNotAConstraint(): void
+    {
+        $alice = self::createUser('alice', 'alice@example.org');
+        $package = self::createPackage('vendor/package', 'https://github.com/vendor/package', maintainers: [$alice]);
+        $this->store($alice, $package);
+        $advisory = new SecurityAdvisory(new RemoteSecurityAdvisory('GHSA-aaaa-aaaa-aaaa', 'Title', 'vendor/package', '<1.0|Upgrade now at https://evil.example', 'https://example.org', null, new \DateTimeImmutable(), null, [], GitHubSecurityAdvisoriesSource::SOURCE_NAME, null), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
+
+        self::assertTrue($this->packageManager->notifySecurityAdvisoryBlocked($package, $advisory));
+
+        $email = $this->getMailerMessage();
+        $this->assertNotNull($email);
+        $this->assertEmailTextBodyContains($email, AdvisoryBlockReason::InvalidAffectedVersions->value);
+        $this->assertEmailTextBodyNotContains($email, 'evil');
+        $this->assertEmailTextBodyNotContains($email, 'Affected versions:');
+        $this->assertEmailTextBodyNotContains($email, 'The range');
     }
 
     public function testNotifySecurityAdvisoryBlockedSkipsBlocksAnAdminSet(): void

@@ -61,29 +61,50 @@ class RemoteSecurityAdvisory
      */
     public function getBlockReason(): ?AdvisoryBlockReason
     {
+        return $this->getBlock()?->reason;
+    }
+
+    public function getBlock(): ?AdvisoryBlock
+    {
         $parser = new VersionParser();
-        $affectedVersions = self::includePreReleases($this->affectedVersions);
+        $ranges = Preg::split('{\s*\|\|?\s*}', trim($this->affectedVersions));
         try {
-            $affected = $parser->parseConstraints($affectedVersions);
+            $affected = $parser->parseConstraints(self::includePreReleases($this->affectedVersions));
         } catch (\UnexpectedValueException) {
-            return AdvisoryBlockReason::InvalidAffectedVersions;
+            foreach ($ranges as $range) {
+                try {
+                    $parser->parseConstraints(self::includePreReleases($range));
+                } catch (\UnexpectedValueException) {
+                    return new AdvisoryBlock(AdvisoryBlockReason::InvalidAffectedVersions, $range);
+                }
+            }
+
+            return new AdvisoryBlock(AdvisoryBlockReason::InvalidAffectedVersions);
         }
 
-        foreach (Preg::split('{\s*\|\|?\s*}', trim($affectedVersions)) as $range) {
-            $intervals = Intervals::get($parser->parseConstraints($range));
+        $rangeConstraints = [];
+        foreach ($ranges as $range) {
+            $rangeConstraints[$range] = $parser->parseConstraints(self::includePreReleases($range));
+            $intervals = Intervals::get($rangeConstraints[$range]);
             if ([] === $intervals['numeric'] && [] === $intervals['branches']['names'] && !$intervals['branches']['exclude']) {
-                return AdvisoryBlockReason::AffectedVersionsMatchNothing;
+                return new AdvisoryBlock(AdvisoryBlockReason::AffectedVersionsMatchNothing, $range);
             }
         }
 
         foreach ($this->fixedVersions as $version) {
             try {
-                $normalized = $parser->normalize($version);
+                $fixed = new Constraint('==', $parser->normalize($version));
             } catch (\UnexpectedValueException) {
                 continue;
             }
-            if ($affected->matches(new Constraint('==', $normalized))) {
-                return AdvisoryBlockReason::AffectedVersionsIncludeFixedVersion;
+            if ($affected->matches($fixed)) {
+                foreach ($rangeConstraints as $range => $constraint) {
+                    if ($constraint->matches($fixed)) {
+                        return new AdvisoryBlock(AdvisoryBlockReason::AffectedVersionsIncludeFixedVersion, (string) $range, $version);
+                    }
+                }
+
+                return new AdvisoryBlock(AdvisoryBlockReason::AffectedVersionsIncludeFixedVersion, null, $version);
             }
         }
 

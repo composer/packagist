@@ -13,6 +13,7 @@
 namespace App\Tests\SecurityAdvisory;
 
 use App\Entity\SecurityAdvisory;
+use App\SecurityAdvisory\AdvisoryBlock;
 use App\SecurityAdvisory\AdvisoryBlockReason;
 use App\SecurityAdvisory\RemoteSecurityAdvisory;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -166,6 +167,29 @@ class RemoteSecurityAdvisoryTest extends TestCase
         $advisory = new RemoteSecurityAdvisory('id', 'foobar', 'foo/bar', $affectedVersions, 'https://foobar.com', null, new \DateTimeImmutable(), null, [], 'test', null, [], $fixedVersions);
 
         $this->assertSame($expected, $advisory->getBlockReason());
+    }
+
+    /**
+     * @param list<string> $fixedVersions
+     */
+    #[DataProvider('provideBlocks')]
+    public function testGetBlockNamesWhatIsBroken(string $affectedVersions, array $fixedVersions, AdvisoryBlock $expected): void
+    {
+        $advisory = new RemoteSecurityAdvisory('id', 'foobar', 'foo/bar', $affectedVersions, 'https://foobar.com', null, new \DateTimeImmutable(), null, [], 'test', null, [], $fixedVersions);
+
+        $this->assertEquals($expected, $advisory->getBlock());
+    }
+
+    /**
+     * @return iterable<string, array{string, list<string>, AdvisoryBlock}>
+     */
+    public static function provideBlocks(): iterable
+    {
+        yield 'unparseable range' => ['>=1.0,<1.5|<1.5.5e', [], new AdvisoryBlock(AdvisoryBlockReason::InvalidAffectedVersions, '<1.5.5e')];
+        yield 'empty affected versions' => ['', [], new AdvisoryBlock(AdvisoryBlockReason::InvalidAffectedVersions, '')];
+        yield 'range matching nothing' => ['<1.0 || >=2.0,<1.5', [], new AdvisoryBlock(AdvisoryBlockReason::AffectedVersionsMatchNothing, '>=2.0,<1.5')];
+        yield 'range including a fixed version' => ['>=1.0,<1.5|>=2.0,<=2.3', ['1.5', 'v2.3'], new AdvisoryBlock(AdvisoryBlockReason::AffectedVersionsIncludeFixedVersion, '>=2.0,<=2.3', 'v2.3')];
+        yield 'pre-release fixed version, reported as written' => ['>=1.0,<2.0.0', ['2.0.0-RC2'], new AdvisoryBlock(AdvisoryBlockReason::AffectedVersionsIncludeFixedVersion, '>=1.0,<2.0.0', '2.0.0-RC2')];
     }
 
     /**

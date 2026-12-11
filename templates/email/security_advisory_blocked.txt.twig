@@ -2,7 +2,25 @@
 A security advisory for the {{ package.name }} package{% if toMaintainers %} of which you are a maintainer {% endif %}
 was blocked, because the data its source reports is broken:
 
-  {{ reason }}
+  {{ reason.value }}
+{% if affectedVersions %}
+
+Affected versions: {{ affectedVersions }}
+{% endif %}
+{% if reason.name == 'InvalidAffectedVersions' and range %}
+
+The range "{{ range }}" is not a valid Composer version constraint,
+see https://getcomposer.org/doc/articles/versions.md for the syntax.
+{% elseif reason.name == 'AffectedVersionsMatchNothing' and range %}
+
+The range "{{ range }}" matches no version. Check that its lower bound
+is below its upper bound, and note that "<2.0.0" includes the pre-releases
+of 2.0.0 but "<2.0.0-dev" does not.
+{% elseif reason.name == 'AffectedVersionsIncludeFixedVersion' and fixedVersion %}
+
+{% if range %}The range "{{ range }}" includes{% else %}The affected versions include{% endif %} {{ fixedVersion }}, which the source reports
+as fixed. The upper bound should exclude it, for example with "<{{ fixedVersion }}".
+{% endif %}
 
 While blocked, the advisory is not published to Composer, so `composer audit` does
 not report it. It is unblocked automatically once its source reports valid data.

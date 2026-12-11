@@ -12,6 +12,7 @@
 
 namespace App\Entity;
 
+use App\SecurityAdvisory\AdvisoryBlock;
 use App\SecurityAdvisory\AdvisoryBlockReason;
 use App\SecurityAdvisory\AdvisoryParser;
 use App\SecurityAdvisory\FriendsOfPhpSecurityAdvisoriesSource;
@@ -64,6 +65,9 @@ class SecurityAdvisory
     /** Set while the advisory must not be published (metadata, API), by a sync ({@see AdvisoryBlockReason}) or an admin */
     #[ORM\Column(nullable: true)]
     private ?string $blockedReason = null;
+
+    /** Not persisted: what the last sync found broken, for the block notification */
+    public private(set) ?AdvisoryBlock $syncBlock = null;
 
     #[ORM\Column(type: 'string')]
     private string $source;
@@ -162,7 +166,8 @@ class SecurityAdvisory
         $this->affectedVersions = $advisory->affectedVersions;
         // a block an admin set stays until an admin lifts it
         if (null === $this->blockedReason || null !== AdvisoryBlockReason::tryFrom($this->blockedReason)) {
-            $this->blockedReason = $advisory->getBlockReason()?->value;
+            $this->syncBlock = $advisory->getBlock();
+            $this->blockedReason = $this->syncBlock?->reason->value;
         }
         $this->composerRepository = $advisory->composerRepository;
 
