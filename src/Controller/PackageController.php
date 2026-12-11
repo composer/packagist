@@ -50,6 +50,7 @@ use App\Model\ProviderManager;
 use App\Package\PackageListCache;
 use App\Package\VersionConstraintMatcher;
 use App\Security\Voter\PackageActions;
+use App\SecurityAdvisory\GitHubRepositorySecurityAdvisoriesSource;
 use App\Service\GitHubUserMigrationWorker;
 use App\Service\Scheduler;
 use App\Support\UrlChangeRequestTracker;
@@ -2163,6 +2164,36 @@ class PackageController extends Controller
         $data['count'] = \count($securityAdvisories);
 
         return $this->render('package/security_advisories.html.twig', $data);
+    }
+
+    // GitHub does not report every advisory change to the update check, so maintainers can force a fetch
+    #[IsGranted('ROLE_USER')]
+    #[Route(path: '/packages/{name}/advisories/fetch', name: 'fetch_package_advisories', requirements: ['name' => Package::PACKAGE_NAME_REGEX], methods: ['POST'])]
+    public function fetchSecurityAdvisoriesAction(Request $req, string $name): Response
+    {
+        if (!$this->isCsrfTokenValid('fetch_advisories', $req->request->getString('token'))) {
+            throw new BadRequestHttpException('Invalid CSRF token');
+        }
+
+        $package = $this->getPackageByName($req, $name);
+        if ($package instanceof Response) {
+            return $package;
+        }
+
+        if (!$this->isGranted(PackageActions::Update->value, $package)) {
+            throw new AccessDeniedException();
+        }
+
+        if ($package->isFrozen()) {
+            $this->addFlash('error', 'Advisories cannot be fetched for a frozen package.');
+        } elseif (null === GitHubRepositorySecurityAdvisoriesSource::getRepositoryId($package->getRemoteId())) {
+            $this->addFlash('error', 'Advisories can only be fetched for packages hosted on GitHub. If this one is, update it first so Packagist learns its GitHub repository.');
+        } else {
+            $this->scheduler->scheduleRepositorySecurityAdvisories($package);
+            $this->addFlash('success', 'The advisories published in the GitHub repository will be fetched shortly.');
+        }
+
+        return $this->redirectToRoute('view_package', ['name' => $package->getName()]);
     }
 
     #[Route(path: '/security-advisories/', name: 'security_advisories')]

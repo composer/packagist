@@ -2456,6 +2456,92 @@ class PackageControllerTest extends IntegrationTestCase
         self::assertCount(1, $crawler->filter('a[href="https://github.com/acme/forms/security/advisories/GHSA-1234-1234-1234"]:contains("GHSA-1234-1234-1234")'));
     }
 
+    public function testMaintainersCanFetchRepositoryAdvisories(): void
+    {
+        $maintainer = self::createUser('maintainer', 'maintainer@example.org');
+        $package = self::createPackage('acme/forms', 'https://github.com/acme/forms', 'github.com/1', [$maintainer]);
+        $this->store($maintainer, $package);
+
+        $this->client->loginUser($maintainer);
+        $crawler = $this->client->request('GET', '/packages/acme/forms');
+        $form = $crawler->filter('form[action="/packages/acme/forms/advisories/fetch"]');
+        self::assertCount(1, $form);
+        $token = $form->filter('input[name="token"]')->attr('value');
+
+        $this->client->request('POST', '/packages/acme/forms/advisories/fetch', ['token' => 'invalid']);
+        self::assertResponseStatusCodeSame(400);
+        self::assertSame(0, $this->countRepositoryAdvisoryJobs());
+
+        // a second fetch while the first is queued reuses it
+        foreach ([1, 2] as $attempt) {
+            $this->client->request('POST', '/packages/acme/forms/advisories/fetch', ['token' => $token]);
+            self::assertResponseRedirects('/packages/acme/forms');
+            $crawler = $this->client->followRedirect();
+            self::assertStringContainsString('will be fetched shortly', $crawler->filter('.alert-success')->text());
+        }
+
+        $jobs = $this->getEM()->getRepository(Job::class)->findBy(['type' => 'security:repository-advisory']);
+        self::assertCount(1, $jobs);
+        self::assertSame($package->getId(), $jobs[0]->getPackageId());
+    }
+
+    public function testOnlyMaintainersCanFetchRepositoryAdvisories(): void
+    {
+        $maintainer = self::createUser('maintainer', 'maintainer@example.org');
+        $other = self::createUser('other', 'other@example.org', githubId: '23456');
+        $package = self::createPackage('acme/forms', 'https://github.com/acme/forms', 'github.com/1', [$maintainer]);
+        $this->store($maintainer, $other, $package, self::createPackage('acme/token', 'https://github.com/acme/token', 'github.com/2', [$other]));
+
+        $this->client->request('POST', '/packages/acme/forms/advisories/fetch', ['token' => 'x']);
+        self::assertResponseRedirects('/login/');
+
+        $this->client->loginUser($other);
+        $crawler = $this->client->request('GET', '/packages/acme/forms');
+        self::assertCount(0, $crawler->filter('form[action="/packages/acme/forms/advisories/fetch"]'));
+
+        $token = $this->fetchAdvisoriesToken();
+        $this->client->request('POST', '/packages/acme/forms/advisories/fetch', ['token' => $token]);
+        self::assertResponseStatusCodeSame(403);
+        self::assertSame(0, $this->countRepositoryAdvisoryJobs());
+    }
+
+    #[TestWith(['https://example.com/acme/forms', null, false, 0, 'only be fetched for packages hosted on GitHub'], 'not on GitHub')]
+    #[TestWith(['https://github.com/acme/forms', null, false, 1, 'update it first'], 'repository id unknown')]
+    #[TestWith(['https://github.com/acme/forms', 'github.com/1', true, 0, 'frozen package'], 'frozen')]
+    public function testRepositoryAdvisoriesAreOnlyFetchedForUnfrozenPackagesOfAKnownGitHubRepository(string $url, ?string $remoteId, bool $frozen, int $buttons, string $error): void
+    {
+        $maintainer = self::createUser('maintainer', 'maintainer@example.org');
+        $package = self::createPackage('acme/forms', $url, $remoteId, [$maintainer]);
+        if ($frozen) {
+            $package->freeze(PackageFreezeReason::Temporary);
+        }
+        $this->store($maintainer, $package, self::createPackage('acme/token', 'https://github.com/acme/token', 'github.com/2', [$maintainer]));
+
+        $this->client->loginUser($maintainer);
+        $crawler = $this->client->request('GET', '/packages/acme/forms');
+        self::assertCount($buttons, $crawler->filter('form[action="/packages/acme/forms/advisories/fetch"]'));
+
+        $token = $this->fetchAdvisoriesToken();
+        $this->client->request('POST', '/packages/acme/forms/advisories/fetch', ['token' => $token]);
+        self::assertResponseRedirects('/packages/acme/forms');
+        $crawler = $this->client->followRedirect();
+        self::assertStringContainsString($error, $crawler->filter('.alert-error')->text());
+        self::assertSame(0, $this->countRepositoryAdvisoryJobs());
+    }
+
+    private function fetchAdvisoriesToken(): string
+    {
+        $token = $this->client->request('GET', '/packages/acme/token')->filter('form[action="/packages/acme/token/advisories/fetch"] input[name="token"]')->attr('value');
+        self::assertNotNull($token);
+
+        return $token;
+    }
+
+    private function countRepositoryAdvisoryJobs(): int
+    {
+        return $this->getEM()->getRepository(Job::class)->count(['type' => 'security:repository-advisory']);
+    }
+
     public function testBlockedAdvisoriesAreOnlyShownToMaintainersAndAdmins(): void
     {
         $maintainer = self::createUser('maintainer', 'maintainer@example.org');
