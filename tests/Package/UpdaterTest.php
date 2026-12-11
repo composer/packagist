@@ -236,6 +236,7 @@ class UpdaterTest extends IntegrationTestCase
         self::assertSame('github.com/1234', $package->getRemoteId());
         self::assertFalse($package->isFrozen());
         self::assertSame(42, $package->getGitHubStars());
+        self::assertSame([], $this->getEM()->getRepository(AuditRecord::class)->findBy(['type' => AuditLogEventType::RemoteIdChanged]));
     }
 
     public function testGitHubUpdateWithoutRepositoryIdLogsTheSkippedAdvisoryCheck(): void
@@ -276,6 +277,7 @@ class UpdaterTest extends IntegrationTestCase
         $audit = $this->getEM()->getRepository(AuditRecord::class)->findOneBy(['type' => AuditLogEventType::PackageFrozen, 'packageId' => $package->getId()]);
         self::assertNotNull($audit);
         self::assertSame('Repository github.com/1234 now lives at test/moved, the package URL points to github.com/5678 from another owner', $audit->attributes['internalReason']);
+        self::assertSame([], $this->getEM()->getRepository(AuditRecord::class)->findBy(['type' => AuditLogEventType::RemoteIdChanged]));
     }
 
     #[TestWith([false])]
@@ -298,6 +300,13 @@ class UpdaterTest extends IntegrationTestCase
         self::assertSame('github.com/5678', $package->getRemoteId());
         self::assertFalse($package->isFrozen());
         self::assertSame(42, $package->getGitHubStars());
+
+        $audit = $this->getEM()->getRepository(AuditRecord::class)->findOneBy(['type' => AuditLogEventType::RemoteIdChanged, 'packageId' => $package->getId()]);
+        self::assertNotNull($audit);
+        self::assertSame('github.com/1234', $audit->attributes['remote_id_from']);
+        self::assertSame('github.com/5678', $audit->attributes['remote_id_to']);
+        self::assertSame('grace_period', $audit->attributes['reason']);
+        self::assertSame('automation', $audit->attributes['actor']);
     }
 
     public function testGitHubUpdateIsSkippedWithoutFreezingWhenTheMismatchCannotBeChecked(): void
@@ -315,6 +324,7 @@ class UpdaterTest extends IntegrationTestCase
         self::assertSame('github.com/1234', $package->getRemoteId());
         self::assertFalse($package->isFrozen());
         self::assertNull($package->getGitHubStars());
+        self::assertSame([], $this->getEM()->getRepository(AuditRecord::class)->findBy(['type' => AuditLogEventType::RemoteIdChanged]));
     }
 
     /**

@@ -19,6 +19,7 @@ use App\Audit\VersionDeletionReason;
 use App\Log\ActorLabel;
 use App\Log\AuditLogEventType;
 use App\Log\Display\OrganizationDisplay;
+use App\Package\RemoteIdMismatchVerdict;
 use Composer\Pcre\Preg;
 use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\Mapping as ORM;
@@ -413,6 +414,16 @@ class AuditRecord
             $actor?->getId(),
             $package->getVendor(),
             $package->getId()
+        );
+    }
+
+    public static function remoteIdChanged(Package $package, string $oldRemoteId, RemoteIdMismatchVerdict $verdict): self
+    {
+        return new self(
+            AuditLogEventType::RemoteIdChanged,
+            ['name' => $package->getName(), 'repository' => $package->getRepository(), 'remote_id_from' => $oldRemoteId, 'remote_id_to' => $package->getRemoteId(), 'reason' => $verdict->value, 'actor' => self::getUserData(null, ActorLabel::Automation)],
+            vendor: $package->getVendor(),
+            packageId: $package->getId()
         );
     }
 
