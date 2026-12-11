@@ -393,7 +393,6 @@ class PackageManager
         $body = $this->twig->render('email/security_advisory_blocked.txt.twig', [
             'package' => $package,
             'reason' => $reason->value,
-            'preReleaseHint' => AdvisoryBlockReason::AffectedVersionsMatchNothing === $reason,
             'toMaintainers' => [] !== $recipients,
             'source' => match ($advisory->getSource()) {
                 FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME => 'friendsofphp',

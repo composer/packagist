@@ -329,7 +329,6 @@ class PackageManagerTest extends IntegrationTestCase
         $this->assertEmailTextBodyContains($email, AdvisoryBlockReason::AffectedVersionsIncludeFixedVersion->value);
         $this->assertEmailTextBodyContains($email, '/security-advisories/'.$advisory->getPackagistAdvisoryId());
         $this->assertEmailTextBodyNotContains($email, 'Title');
-        $this->assertEmailTextBodyNotContains($email, '-stable');
         $this->assertEmailTextBodyContains($email, 'of which you are a maintainer');
         $this->assertEmailTextBodyContains($email, 'https://github.com/advisories/GHSA-2222-3333-4444');
         $this->assertEmailTextBodyContains($email, '/profile/edit');
@@ -358,7 +357,7 @@ class PackageManagerTest extends IntegrationTestCase
         $alice->setFailureNotifications(false);
         $package = self::createPackage('vendor/package', 'https://github.com/vendor/package', maintainers: [$alice]);
         $this->store($alice, $package);
-        $advisory = new SecurityAdvisory(new RemoteSecurityAdvisory('GHSA-aaaa-aaaa-aaaa', 'Title', 'vendor/package', '>=2.0.0-beta1,<2.0.0|<1.5.0', 'https://example.org', null, new \DateTimeImmutable(), null, [], GitHubSecurityAdvisoriesSource::SOURCE_NAME, null), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
+        $advisory = new SecurityAdvisory(new RemoteSecurityAdvisory('GHSA-aaaa-aaaa-aaaa', 'Title', 'vendor/package', '>=2.0,<1.0|<1.5.0', 'https://example.org', null, new \DateTimeImmutable(), null, [], GitHubSecurityAdvisoriesSource::SOURCE_NAME, null), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
 
         self::assertTrue($this->packageManager->notifySecurityAdvisoryBlocked($package, $advisory));
 
@@ -370,7 +369,6 @@ class PackageManagerTest extends IntegrationTestCase
         $this->assertEmailTextBodyNotContains($email, 'of which you are a maintainer');
         $this->assertEmailTextBodyNotContains($email, '/profile/edit');
         $this->assertEmailTextBodyContains($email, AdvisoryBlockReason::AffectedVersionsMatchNothing->value);
-        $this->assertEmailTextBodyContains($email, '"<2.0.0-stable"');
     }
 
     public function testNotifySecurityAdvisoryBlockedSkipsBlocksAnAdminSet(): void

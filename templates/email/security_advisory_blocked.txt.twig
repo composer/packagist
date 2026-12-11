@@ -3,10 +3,6 @@ A security advisory for the {{ package.name }} package{% if toMaintainers %} of 
 was blocked, because the data its source reports is broken:
 
   {{ reason }}
-{% if preReleaseHint %}
-Note that a range like ">=2.0.0-beta1,<2.0.0" matches no version, as "<2.0.0"
-excludes the pre-releases of 2.0.0. Use "<2.0.0-stable" to include them.
-{% endif %}
 
 While blocked, the advisory is not published to Composer, so `composer audit` does
 not report it. It is unblocked automatically once its source reports valid data.
