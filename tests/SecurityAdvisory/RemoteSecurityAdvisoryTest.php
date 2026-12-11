@@ -184,10 +184,13 @@ class RemoteSecurityAdvisoryTest extends TestCase
         yield 'unparseable affected versions' => ['<1.5.5e', [], AdvisoryBlockReason::InvalidAffectedVersions];
         yield 'empty affected versions' => ['', [], AdvisoryBlockReason::InvalidAffectedVersions];
         yield 'inverted range' => ['>=2.0,<1.0', [], AdvisoryBlockReason::AffectedVersionsMatchNothing];
-        yield 'empty range' => ['>=1.0,<1.0', ['1.0'], AdvisoryBlockReason::AffectedVersionsMatchNothing];
+        yield 'empty range' => ['>1.0,<1.0', ['1.0'], AdvisoryBlockReason::AffectedVersionsMatchNothing];
         yield 'one empty branch among others' => ['>=2.0,<1.0|<3.0', [], AdvisoryBlockReason::AffectedVersionsMatchNothing];
-        yield 'pre-releases below their own release' => ['>=3.10.0-beta,<3.10.0|>=3.9.0,<3.9.3', [], AdvisoryBlockReason::AffectedVersionsMatchNothing];
+        yield 'pre-releases below their own release' => ['>=3.10.0-beta,<3.10.0|>=3.9.0,<3.9.3', ['3.10.0', '3.9.3'], null];
         yield 'pre-releases below their stable release' => ['>=3.10.0-beta,<3.10.0-stable|>=3.9.0,<3.9.3', [], null];
+        yield 'pre-releases below their own dev release' => ['>=3.10.0-beta,<3.10.0-dev', [], AdvisoryBlockReason::AffectedVersionsMatchNothing];
+        yield 'pre-release fixed version below a release' => ['>=1.0,<2.0.0', ['2.0.0-RC2'], AdvisoryBlockReason::AffectedVersionsIncludeFixedVersion];
+        yield 'pre-release fixed version below a pre-release' => ['>=1.0,<2.0.0-RC2', ['2.0.0-RC2'], null];
         yield 'double pipe' => ['<1.0 || >=2.0,<1.5', [], AdvisoryBlockReason::AffectedVersionsMatchNothing];
         yield 'everything' => ['*', [], null];
         yield 'branch' => ['dev-main', [], null];

@@ -62,14 +62,14 @@ class RemoteSecurityAdvisory
     public function getBlockReason(): ?AdvisoryBlockReason
     {
         $parser = new VersionParser();
+        $affectedVersions = self::includePreReleases($this->affectedVersions);
         try {
-            $affected = $parser->parseConstraints($this->affectedVersions);
+            $affected = $parser->parseConstraints($affectedVersions);
         } catch (\UnexpectedValueException) {
             return AdvisoryBlockReason::InvalidAffectedVersions;
         }
 
-        // e.g. ">=2.0.0-beta1,<2.0.0", as "<2.0.0" excludes 2.0.0's pre-releases
-        foreach (Preg::split('{\s*\|\|?\s*}', trim($this->affectedVersions)) as $range) {
+        foreach (Preg::split('{\s*\|\|?\s*}', trim($affectedVersions)) as $range) {
             $intervals = Intervals::get($parser->parseConstraints($range));
             if ([] === $intervals['numeric'] && [] === $intervals['branches']['names'] && !$intervals['branches']['exclude']) {
                 return AdvisoryBlockReason::AffectedVersionsMatchNothing;
@@ -88,6 +88,14 @@ class RemoteSecurityAdvisory
         }
 
         return null;
+    }
+
+    /**
+     * Composer reads "<2.0.0" in advisories as "<2.0.0-stable", which includes 2.0.0's pre-releases
+     */
+    private static function includePreReleases(string $affectedVersions): string
+    {
+        return Preg::replace('{(?<![<>=!])<\s*(v?\d+(?:\.\d+)*)(?![\w.@+*-])}', '<$1-stable', $affectedVersions);
     }
 
     /**
