@@ -75,37 +75,51 @@ class PackageRepository extends ServiceEntityRepository
     }
 
     /**
-     * Vendors whose packages are built from the given package's repository, identified by its remote id.
-     * Packagist only lets maintainers of a vendor add packages to it, so these are the packages that
-     * repository speaks for. Frozen packages do not vouch for anything.
+     * A repository speaks for the vendors built from it. A split pointing back to it via
+     * support.source only vouches for itself, even if the monorepo has no package here.
      *
-     * @return list<string>
+     * @return array{list<string>, list<string>}
      */
-    public function getVendorsSharingRepository(Package $package): array
+    public function getAdvisoryVendorsAndSplits(int $repositoryId): array
     {
-        if (null === $package->getRemoteId() || $package->isFrozen()) {
-            return [];
-        }
+        $connection = $this->getEntityManager()->getConnection();
 
-        $vendors = [
-            $package->getVendor(),
-            ...$this->getEntityManager()->getConnection()->fetchFirstColumn(
+        return [
+            $connection->fetchFirstColumn(
                 'SELECT DISTINCT vendor FROM package WHERE remoteId = :remoteId AND frozen IS NULL',
-                ['remoteId' => $package->getRemoteId()],
+                ['remoteId' => 'github.com/'.$repositoryId],
+            ),
+            $connection->fetchFirstColumn(
+                'SELECT name FROM package WHERE advisoryMonorepoId = :id AND frozen IS NULL',
+                ['id' => $repositoryId],
             ),
         ];
-
-        $vendors = array_values(array_unique(array_map(strtolower(...), $vendors)));
-        sort($vendors);
-
-        return $vendors;
     }
 
-    public function setRepositoryAdvisoriesChangeKey(string $remoteId, string $changeKey): void
+    /**
+     * @param list<string> $vendors
+     * @param list<string> $splitPackages
+     */
+    public function setRepositoryAdvisoriesChangeKey(int $repositoryId, string $changeKey, array $vendors, array $splitPackages): void
     {
-        $this->getEntityManager()
-            ->createQuery('UPDATE '.Package::class.' p SET p.repositoryAdvisoriesChangeKey = :changeKey WHERE p.remoteId = :remoteId')
-            ->execute(['changeKey' => $changeKey, 'remoteId' => $remoteId]);
+        $connection = $this->getEntityManager()->getConnection();
+
+        // Vendors and splits added or unfrozen during the fetch still need their first import.
+        if ($vendors) {
+            $connection->executeStatement(
+                'UPDATE package SET repositoryAdvisoriesChangeKey = :changeKey WHERE remoteId = :remoteId AND frozen IS NULL AND vendor IN (:vendors)',
+                ['changeKey' => $changeKey, 'remoteId' => 'github.com/'.$repositoryId, 'vendors' => $vendors],
+                ['vendors' => ArrayParameterType::STRING],
+            );
+        }
+
+        if ($splitPackages) {
+            $connection->executeStatement(
+                'UPDATE package SET monorepoAdvisoriesChangeKey = :changeKey WHERE advisoryMonorepoId = :id AND frozen IS NULL AND name IN (:names)',
+                ['changeKey' => $changeKey, 'id' => $repositoryId, 'names' => $splitPackages],
+                ['names' => ArrayParameterType::STRING],
+            );
+        }
     }
 
     /**

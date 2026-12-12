@@ -63,7 +63,7 @@ class SecurityAdvisoryWorker
         try {
             $payload = $job->getPayload();
             if (isset($payload['id'])) {
-                return $this->processRepository($payload['id']);
+                return $this->processRepository($payload['id'], $payload['repositoryId'] ?? null);
             }
             \assert(isset($payload['source']));
 
@@ -107,29 +107,33 @@ class SecurityAdvisoryWorker
     /**
      * @return AdvisoriesCompletedResult|AdvisoriesErroredResult
      */
-    private function processRepository(int $packageId): array
+    private function processRepository(int $packageId, ?int $repositoryId): array
     {
-        $package = $this->doctrine->getRepository(Package::class)->find($packageId);
-        if (null === $package) {
-            return ['status' => Job::STATUS_COMPLETED, 'message' => 'Package is gone, skipped', 'details' => ''];
-        }
-        if ($package->isFrozen()) {
-            return ['status' => Job::STATUS_COMPLETED, 'message' => 'Package is frozen, skipped', 'details' => ''];
-        }
-        $repositoryId = GitHubRepositorySecurityAdvisoriesSource::getRepositoryId($package->getRemoteId());
+        $packages = $this->doctrine->getRepository(Package::class);
+        // Jobs queued before split support only carry the package id.
+        $repositoryId ??= GitHubRepositorySecurityAdvisoriesSource::getRepositoryId($packages->find($packageId)?->getRemoteId());
         if (null === $repositoryId) {
             return ['status' => Job::STATUS_COMPLETED, 'message' => 'Package is not hosted on GitHub or its repository id is not known yet, skipped', 'details' => ''];
         }
 
-        $repository = 'GitHub repository '.$repositoryId.' of '.$package->getName();
-        $sourceName = GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME;
-        $vendors = $this->doctrine->getRepository(Package::class)->getVendorsSharingRepository($package);
+        [$vendors, $splitPackages] = $packages->getAdvisoryVendorsAndSplits($repositoryId);
+        if (!$vendors && !$splitPackages) {
+            return ['status' => Job::STATUS_COMPLETED, 'message' => 'No active packages for this repository, skipped', 'details' => ''];
+        }
 
-        $fetched = $this->repositorySource->getAdvisories($repositoryId, $vendors);
+        $repository = 'GitHub repository '.$repositoryId;
+        $sourceName = GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME;
+
+        $fetched = $this->repositorySource->getAdvisories($repositoryId, $vendors, $splitPackages);
         if (null === $fetched) {
             return ['status' => Job::STATUS_ERRORED, 'message' => 'Fetching the advisories of the '.$repository.' failed, skipped'];
         }
         $remoteAdvisories = $fetched['advisories'];
+
+        // A package can opt out while GitHub responds. Newly eligible packages were not part of this fetch.
+        [$currentVendors, $currentSplits] = $packages->getAdvisoryVendorsAndSplits($repositoryId);
+        $vendors = array_values(array_intersect($vendors, $currentVendors));
+        $splitPackages = array_values(array_intersect($splitPackages, $currentSplits));
 
         // advisories other repositories published for the same packages are theirs to update or remove
         $existingAdvisories = [];
@@ -137,6 +141,11 @@ class SecurityAdvisoryWorker
         $otherRepositoryCves = [];
         foreach ($this->doctrine->getRepository(SecurityAdvisory::class)->getRepositoryAdvisoriesWithSources($remoteAdvisories->getPackageNames(), $fetched['listedIds']) as $advisory) {
             $ghsaId = $advisory->getSourceRemoteId($sourceName);
+            // Once a split opts out, only an explicit withdrawal can remove its existing advisory.
+            if (!\in_array($ghsaId, $fetched['withdrawnIds'], true) && !GitHubRepositorySecurityAdvisoriesSource::canPublishFor($advisory->getPackageName(), $vendors, $splitPackages)) {
+                continue;
+            }
+
             if (null === $ghsaId || \in_array($ghsaId, $fetched['listedIds'], true)) {
                 $existingAdvisories[] = $advisory;
             } elseif (null !== $advisory->getCve()) {
@@ -148,6 +157,10 @@ class SecurityAdvisoryWorker
         $skipped = [];
         $keptAdvisories = [];
         foreach ($remoteAdvisories->getPackageNames() as $packageName) {
+            if (!GitHubRepositorySecurityAdvisoriesSource::canPublishFor($packageName, $vendors, $splitPackages)) {
+                continue;
+            }
+
             foreach ($remoteAdvisories->getAdvisoriesForPackageName($packageName) as $remoteAdvisory) {
                 if (null !== $remoteAdvisory->cve && isset($otherRepositoryCves[$packageName][$remoteAdvisory->cve])) {
                     $skipped[] = $remoteAdvisory->id.' ('.$packageName.')';
@@ -158,12 +171,12 @@ class SecurityAdvisoryWorker
         }
         if (\count($skipped) > 0) {
             $this->logger->info('Skipped GitHub repository advisories whose CVE an advisory of another repository holds.', ['repository' => $repositoryId, 'advisories' => $skipped]);
-            $remoteAdvisories = new RemoteSecurityAdvisoryCollection($keptAdvisories);
         }
 
+        $remoteAdvisories = new RemoteSecurityAdvisoryCollection($keptAdvisories);
         $this->store($existingAdvisories, $remoteAdvisories, $sourceName);
 
-        $this->doctrine->getRepository(Package::class)->setRepositoryAdvisoriesChangeKey('github.com/'.$repositoryId, $fetched['changeKey']);
+        $packages->setRepositoryAdvisoriesChangeKey($repositoryId, $fetched['changeKey'], $vendors, $splitPackages);
 
         $packageNames = $remoteAdvisories->getPackageNames();
         sort($packageNames);

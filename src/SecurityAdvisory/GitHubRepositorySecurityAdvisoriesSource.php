@@ -12,6 +12,7 @@
 
 namespace App\SecurityAdvisory;
 
+use App\Entity\Package;
 use App\Entity\SecurityAdvisory;
 use App\Model\ProviderManager;
 use App\Service\FallbackGitHubAuthProvider;
@@ -59,6 +60,40 @@ class GitHubRepositorySecurityAdvisoriesSource
         }
 
         return null;
+    }
+
+    public function updateMonorepo(Package $package, ?string $supportSource): void
+    {
+        // Composer fills in a /tree/... link when support.source is missing. Only an explicit
+        // repository URL on the default branch opts this package into another repository's advisories.
+        if (
+            null === $supportSource
+            || !Preg::isMatchStrictGroups('{^https://github\.com/([a-z0-9-]{1,39}/[a-z0-9_.-]{1,100}?)(?:\.git)?/?$}iD', $supportSource, $match)
+            || 0 === strcasecmp('https://github.com/'.$match[1], $package->getRepository())
+        ) {
+            $package->setAdvisoryMonorepo(null, null);
+
+            return;
+        }
+
+        $name = strtolower($match[1]);
+        if ($name === $package->advisoryMonorepo) {
+            return;
+        }
+
+        // Revoke the previous association even if the new name cannot be resolved yet.
+        $package->setAdvisoryMonorepo(null, null);
+        try {
+            $repo = $this->httpClient->request('GET', 'https://api.github.com/repos/'.$name, ['headers' => $this->getHeaders()])->toArray();
+        } catch (ExceptionInterface $e) {
+            $this->logger->warning('Failed to resolve GitHub advisory monorepo.', ['repository' => $name, 'exception' => $e]);
+
+            return;
+        }
+
+        if (\is_int($repo['id'] ?? null) && $repo['id'] > 0 && 'github.com/'.$repo['id'] !== $package->getRemoteId()) {
+            $package->setAdvisoryMonorepo($name, $repo['id']);
+        }
     }
 
     /**
@@ -116,17 +151,28 @@ class GitHubRepositorySecurityAdvisoriesSource
     }
 
     /**
+     * @param list<string> $vendors
+     * @param list<string> $splitPackages
+     */
+    public static function canPublishFor(string $packageName, array $vendors, array $splitPackages): bool
+    {
+        $vendor = explode('/', $packageName)[0];
+
+        return array_any($vendors, static fn (string $allowed) => 0 === strcasecmp($vendor, $allowed))
+            || array_any($splitPackages, static fn (string $split) => 0 === strcasecmp($packageName, $split));
+    }
+
+    /**
      * listedIds holds every GHSA id the repository lists, in any state: the result is authoritative for those only
      *
-     * @param list<string> $allowedVendors only advisories for packages of these vendors are returned, as a
-     *                                     repository must not publish advisories for packages it does not own
+     * @param list<string> $allowedVendors vendors of packages built from this repository
+     * @param list<string> $splitPackages packages explicitly naming this repository, not their whole vendor
      *
-     * @return array{advisories: RemoteSecurityAdvisoryCollection, changeKey: string, listedIds: list<string>}|null null if the advisories could not be fetched completely
+     * @return array{advisories: RemoteSecurityAdvisoryCollection, changeKey: string, listedIds: list<string>, withdrawnIds: list<string>}|null null if the advisories could not be fetched completely
      */
-    public function getAdvisories(int $repositoryId, array $allowedVendors): ?array
+    public function getAdvisories(int $repositoryId, array $allowedVendors, array $splitPackages = []): ?array
     {
         $sourceName = self::SOURCE_NAME;
-        $allowedVendors = array_map(strtolower(...), $allowedVendors);
         $headers = $this->getHeaders();
 
         /** @var array<string, array<string, RemoteSecurityAdvisory>> $advisoryMap */
@@ -138,6 +184,7 @@ class GitHubRepositorySecurityAdvisoriesSource
 
         $changeKey = null;
         $listedIds = [];
+        $withdrawnIds = [];
         $url = self::getListUrl($repositoryId);
         $pages = 0;
         while (null !== $url) {
@@ -168,6 +215,9 @@ class GitHubRepositorySecurityAdvisoriesSource
             foreach ($advisories as $advisory) {
                 if (\is_array($advisory) && \is_string($advisory['ghsa_id'] ?? null)) {
                     $listedIds[] = $advisory['ghsa_id'];
+                    if (($advisory['state'] ?? null) === 'withdrawn') {
+                        $withdrawnIds[] = $advisory['ghsa_id'];
+                    }
                 }
             }
 
@@ -195,7 +245,7 @@ class GitHubRepositorySecurityAdvisoriesSource
                     }
 
                     $packageName = strtolower($vulnerability['package']['name']);
-                    if (!\in_array(explode('/', $packageName)[0], $allowedVendors, true)) {
+                    if (!self::canPublishFor($packageName, $allowedVendors, $splitPackages)) {
                         $this->logger->info('Skipped GitHub repository advisory for a package of another vendor.', ['repository' => $repositoryId, 'advisory' => $remoteId, 'package' => $packageName]);
                         continue;
                     }
@@ -249,7 +299,7 @@ class GitHubRepositorySecurityAdvisoriesSource
             }
         }
 
-        return ['advisories' => new RemoteSecurityAdvisoryCollection($result), 'changeKey' => $changeKey, 'listedIds' => $listedIds];
+        return ['advisories' => new RemoteSecurityAdvisoryCollection($result), 'changeKey' => $changeKey, 'listedIds' => $listedIds, 'withdrawnIds' => $withdrawnIds];
     }
 
     /**
