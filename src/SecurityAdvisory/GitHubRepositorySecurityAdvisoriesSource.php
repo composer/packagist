@@ -62,7 +62,7 @@ class GitHubRepositorySecurityAdvisoriesSource
         return null;
     }
 
-    public function updateMonorepo(Package $package, ?string $supportSource): void
+    public function updateAdvisoryMonorepo(Package $package, ?string $supportSource): void
     {
         // Composer fills in a /tree/... link when support.source is missing. Only an explicit
         // repository URL on the default branch opts this package into another repository's advisories.
@@ -77,7 +77,7 @@ class GitHubRepositorySecurityAdvisoriesSource
         }
 
         $name = strtolower($match[1]);
-        if ($name === $package->advisoryMonorepo) {
+        if ($name === $package->advisoryMonorepoName) {
             return;
         }
 

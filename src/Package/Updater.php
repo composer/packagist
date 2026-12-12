@@ -1184,7 +1184,7 @@ class Updater
             $io->writeError('Skipped the check for repository security advisories, the GitHub repository id is not known yet');
         } else {
             $previousMonorepoId = $package->advisoryMonorepoId;
-            $this->repositoryAdvisoriesSource->updateMonorepo($package, $supportSource);
+            $this->repositoryAdvisoriesSource->updateAdvisoryMonorepo($package, $supportSource);
             if ($previousMonorepoId !== $package->advisoryMonorepoId) {
                 // A fetch already queued by another split must see this change before we reuse it.
                 $this->getEM()->flush();

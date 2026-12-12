@@ -210,7 +210,7 @@ class Package
 
     // Keep the GitHub id pinned while the default branch declares the same support.source.
     #[ORM\Column(nullable: true)]
-    public private(set) ?string $advisoryMonorepo = null;
+    public private(set) ?string $advisoryMonorepoName = null;
 
     #[ORM\Column(type: 'bigint', nullable: true)]
     public private(set) ?int $advisoryMonorepoId = null;
@@ -941,7 +941,7 @@ class Package
 
     public function setAdvisoryMonorepo(?string $name, ?int $id): void
     {
-        $this->advisoryMonorepo = $name;
+        $this->advisoryMonorepoName = $name;
         $this->advisoryMonorepoId = $id;
         $this->monorepoAdvisoriesChangeKey = null;
     }

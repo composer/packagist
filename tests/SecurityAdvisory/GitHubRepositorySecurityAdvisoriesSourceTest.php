@@ -38,7 +38,7 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
         $source = $this->createSource($client);
         foreach (['https://github.com/Acme/Forms.git', 'https://github.com/acme/other/tree/main', 'https://github.com.example.org/acme/other', 'https://gitlab.com/acme/other'] as $url) {
             $package->setAdvisoryMonorepo('acme/previous', 42);
-            $source->updateMonorepo($package, $url);
+            $source->updateAdvisoryMonorepo($package, $url);
             self::assertNull($package->advisoryMonorepoId);
         }
         self::assertSame(0, $client->getRequestsCount());
@@ -50,10 +50,10 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
         $package->setAdvisoryMonorepo('acme/previous', 42);
         $package->monorepoAdvisoriesChangeKey = 'previous';
         $source = $this->createSource(new MockHttpClient([new MockResponse('', ['http_code' => 503]), $this->jsonResponse(['id' => 43])]));
-        $source->updateMonorepo($package, 'https://github.com/acme/framework');
+        $source->updateAdvisoryMonorepo($package, 'https://github.com/acme/framework');
         self::assertNull($package->advisoryMonorepoId);
         self::assertNull($package->monorepoAdvisoriesChangeKey);
-        $source->updateMonorepo($package, 'https://github.com/acme/framework');
+        $source->updateAdvisoryMonorepo($package, 'https://github.com/acme/framework');
         self::assertSame(43, $package->advisoryMonorepoId);
     }
 
