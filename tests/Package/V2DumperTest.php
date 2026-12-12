@@ -604,6 +604,33 @@ class V2DumperTest extends IntegrationTestCase
         self::assertSame([], $gaps[0]->context['changes']['changed']);
     }
 
+    public function testAChangeMarkedAfterThePackageWasLoadedIsNotLoggedAsUnmarked(): void
+    {
+        $records = [];
+        $logger = self::recordCapturingLogger($records);
+        $this->primeBuildDir();
+        $packageId = $this->storeMarkedPackage('acme/package');
+        $this->rebuildDumperWithLogger($logger);
+        $this->dumper->dump([$packageId]);
+
+        // the change goes in unmarked, and its mark only lands mid-dump, as when an advisory job races a crawl
+        self::getEM()->getConnection()->executeStatement('UPDATE package_version SET description = :d WHERE package_id = :id', ['d' => 'changed', 'id' => $packageId]);
+        self::getEM()->clear();
+        $conn = self::getEM()->getConnection();
+        $cdnClient = $this->createStub(CdnClient::class);
+        $cdnClient->method('uploadMetadata')->willReturnCallback(static function () use ($conn, $packageId): int {
+            $conn->executeStatement('UPDATE package SET dumpRequestedAt = :now WHERE id = :id', ['now' => date('Y-m-d H:i:s'), 'id' => $packageId]);
+
+            return 16062106090001;
+        });
+        $cdnClient->method('purgeMetadataCache')->willReturn(true);
+        $this->rebuildDumper($cdnClient, logger: $logger);
+
+        $this->dumper->dump([$packageId]);
+
+        self::assertSame([], self::gapRecords($records));
+    }
+
     public function testTheUnmarkedChangeLogNamesTheChangedField(): void
     {
         $records = [];
