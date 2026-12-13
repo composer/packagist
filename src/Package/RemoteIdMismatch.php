@@ -31,6 +31,7 @@ final readonly class RemoteIdMismatch
             RemoteIdMismatchVerdict::GracePeriod => 'Repository '.$knownRemoteId.' was deleted, adopted '.$newRemoteId.' during the grace period',
             RemoteIdMismatchVerdict::LowDownloads => 'Repository '.$knownRemoteId.' was deleted, adopted '.$newRemoteId.' as the package has few downloads',
             RemoteIdMismatchVerdict::OtherOwner => 'Repository '.$knownRemoteId.' now lives at '.$this->knownRepositoryName.', the package URL points to '.$newRemoteId.' from another owner',
+            RemoteIdMismatchVerdict::OwnerChanged => 'Repository '.$knownRemoteId.' was replaced by '.$newRemoteId.' from another account',
             RemoteIdMismatchVerdict::Popular => 'Repository '.$knownRemoteId.' was deleted, the package URL points to '.$newRemoteId,
             RemoteIdMismatchVerdict::Unsupported => 'Repository id '.$knownRemoteId.' does not match '.$newRemoteId,
             RemoteIdMismatchVerdict::Unknown => 'Could not check whether '.$knownRemoteId.' may be replaced by '.$newRemoteId,

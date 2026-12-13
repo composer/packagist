@@ -228,13 +228,36 @@ class UpdaterTest extends IntegrationTestCase
         $package = self::createPackage('test/gh', 'https://github.com/test/gh');
         $this->store($package);
 
-        $this->bindGitHubDriver('test/gh', ['id' => 1234, 'stargazers_count' => 42]);
+        $this->bindGitHubDriver('test/gh', ['id' => 1234, 'owner' => ['id' => 99], 'stargazers_count' => 42]);
 
         $this->updater->update($this->ioMock, $this->config, $this->httpDownloader, $package, $this->repositoryMock);
 
         self::assertSame('github.com/1234', $package->getRemoteId());
+        self::assertSame('99', $package->remoteOwnerId);
         self::assertFalse($package->isFrozen());
         self::assertSame(42, $package->getGitHubStars());
+    }
+
+    public function testGitHubUpdateTracksTheOwnerOfTheKnownRepository(): void
+    {
+        $package = self::createPackage('test/gh', 'https://github.com/test/gh', 'github.com/1234');
+        $this->store($package);
+        self::assertNull($package->remoteOwnerId);
+
+        // backfilled for packages stored before owners were tracked, then following transfers
+        foreach ([99, 100] as $ownerId) {
+            $this->bindGitHubDriver('test/gh', ['id' => 1234, 'owner' => ['id' => $ownerId], 'stargazers_count' => 42]);
+            $this->updater->update($this->ioMock, $this->config, $this->httpDownloader, $package, $this->repositoryMock);
+
+            self::assertSame('github.com/1234', $package->getRemoteId());
+            self::assertSame((string) $ownerId, $package->remoteOwnerId);
+        }
+
+        $this->bindGitHubDriver('test/gh', ['id' => 1234, 'stargazers_count' => 42]);
+        $this->updater->update($this->ioMock, $this->config, $this->httpDownloader, $package, $this->repositoryMock);
+
+        self::assertSame('100', $package->remoteOwnerId, 'An owner missing from the API response keeps the known one');
+        self::assertFalse($package->isFrozen());
     }
 
     public function testGitHubUpdateWithoutRepositoryIdLogsTheSkippedAdvisoryCheck(): void
@@ -292,6 +315,7 @@ class UpdaterTest extends IntegrationTestCase
         $this->updater->update($this->ioMock, $this->config, $this->httpDownloader, $package, $this->repositoryMock);
 
         self::assertSame('github.com/5678', $package->getRemoteId());
+        self::assertSame('99', $package->remoteOwnerId);
         self::assertFalse($package->isFrozen());
         self::assertSame(42, $package->getGitHubStars());
     }

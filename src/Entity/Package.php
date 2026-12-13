@@ -14,6 +14,7 @@ namespace App\Entity;
 
 use App\Log\ActorLabel;
 use App\Package\Git\RepositoryNotFoundException;
+use App\Package\RemoteRepositoryIdentity;
 use App\Package\VcsRepositoryFactory;
 use App\Util\HttpDownloaderOptionsFactory;
 use App\Validator\Copyright;
@@ -221,6 +222,10 @@ class Package
 
     #[ORM\Column(type: 'string', nullable: true)]
     private ?string $remoteId = null;
+
+    /** Host id of the account owning the repository behind {@see $remoteId}, as account names can be re-registered */
+    #[ORM\Column(type: 'string', length: 64, nullable: true)]
+    public private(set) ?string $remoteOwnerId = null;
 
     /**
      * @var int one of self::AUTO_*
@@ -611,7 +616,7 @@ class Package
         $repoUrl = self::normalizeRepositoryUrl($repoUrl);
 
         $this->repository = $repoUrl;
-        $this->remoteId = null;
+        $this->setRemoteId(null);
         $this->unreachableSince = null;
 
         // prevent local filesystem URLs
@@ -659,9 +664,9 @@ class Package
             }
             if ($driver instanceof GitHubDriver) {
                 $this->repository = $driver->getRepositoryUrl();
-                if ($repoData = $driver->getRepoData()) {
-                    $this->remoteId = parse_url($this->repository, \PHP_URL_HOST).'/'.$repoData['id'];
-                }
+            }
+            if ($identity = RemoteRepositoryIdentity::fromDriver($driver)) {
+                $this->setRemoteId($identity->remoteId, $identity->ownerId);
             }
 
             // when a package URL is updated to a new one we should assume it is now valid and not gone anymore
@@ -920,9 +925,10 @@ class Package
         return \in_array($this->getType(), ['php-ext', 'php-ext-zend'], true);
     }
 
-    public function setRemoteId(?string $remoteId): void
+    public function setRemoteId(?string $remoteId, ?string $ownerId = null): void
     {
         $this->remoteId = $remoteId;
+        $this->remoteOwnerId = null === $remoteId ? null : $ownerId;
     }
 
     public function getRemoteId(): ?string
