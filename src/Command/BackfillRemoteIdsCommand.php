@@ -79,7 +79,7 @@ class BackfillRemoteIdsCommand extends Command
         $mismatches = [];
         while (true) {
             $rows = $this->connection->fetchAllAssociative(
-                'SELECT id, name, repository, remoteId FROM package WHERE '.$where.' ORDER BY id LIMIT '.self::BATCH_SIZE,
+                'SELECT id, name, repository, remoteId, frozen FROM package WHERE '.$where.' ORDER BY id LIMIT '.self::BATCH_SIZE,
                 $params,
             );
             if ([] === $rows) {
@@ -190,7 +190,8 @@ class BackfillRemoteIdsCommand extends Command
         }
 
         if (null === $row['remoteId']) {
-            return 'stored';
+            // the crawler saw the repository deleted, so whatever is at the URL now was re-created and must not become the baseline
+            return PackageFreezeReason::Gone->value === $row['frozen'] ? 'marked gone' : 'stored';
         }
         if ($row['remoteId'] !== $result->remoteId) {
             return 'mismatch';

@@ -53,6 +53,8 @@ class BackfillRemoteIdsCommandTest extends IntegrationTestCase
         $complete = $this->storePackage('test/complete', 'https://github.com/test/complete', 'github.com/6', '60');
         $mismatchFrozen = $this->storePackage('test/frozen', 'https://github.com/test/frozen', 'github.com/7', freeze: PackageFreezeReason::RemoteIdMismatch);
         $goneFrozen = $this->storePackage('test/gone-frozen', 'https://github.com/test/gone-frozen', 'github.com/8', freeze: PackageFreezeReason::Gone);
+        $recreated = $this->storePackage('test/recreated', 'https://github.com/test/recreated', freeze: PackageFreezeReason::Gone);
+        $cameBack = $this->storePackage('test/came-back', 'https://github.com/test/came-back', 'github.com/11', freeze: PackageFreezeReason::Gone);
 
         $this->respond('https://api.github.com/repos/test/new', ['id' => 1, 'owner' => ['id' => 10]]);
         $this->respond('https://gitlab.com/api/v4/projects/test%2Fknown', ['id' => 2, 'namespace' => ['id' => 20]]);
@@ -61,6 +63,8 @@ class BackfillRemoteIdsCommandTest extends IntegrationTestCase
         $this->respond('https://api.github.com/repos/test/moved', ['id' => 5, 'owner' => ['id' => 50]]);
         $this->respond('https://codeberg.org/api/v1/repos/test/failing', 500);
         $this->respond('https://api.github.com/repos/test/gone-frozen', 404);
+        $this->respond('https://api.github.com/repos/test/recreated', ['id' => 10, 'owner' => ['id' => 100]]);
+        $this->respond('https://api.github.com/repos/test/came-back', ['id' => 11, 'owner' => ['id' => 110]]);
 
         $tester = $this->runBackfill([]);
 
@@ -75,13 +79,15 @@ class BackfillRemoteIdsCommandTest extends IntegrationTestCase
         self::assertSame(['github.com/6', '60'], $this->getIds($complete));
         self::assertSame(['github.com/7', null], $this->getIds($mismatchFrozen));
         self::assertSame(['github.com/8', Package::REMOTE_OWNER_GONE], $this->getIds($goneFrozen));
+        self::assertSame([null, Package::REMOTE_OWNER_GONE], $this->getIds($recreated), 'A repository found at the URL of a package frozen as gone was re-created');
+        self::assertSame(['github.com/11', '110'], $this->getIds($cameBack), 'The known repository coming back is fine');
 
         $output = $tester->getDisplay();
         self::assertStringContainsString('Remote id mismatch, left for the next update to resolve: test/moved: known github.com/4, found github.com/5', $output);
-        foreach (['stored: 1', 'owner added: 1', 'marked gone: 3', 'mismatch: 1', 'unsupported: 1', 'failed: 1'] as $count) {
+        foreach (['stored: 1', 'owner added: 2', 'marked gone: 4', 'mismatch: 1', 'unsupported: 1', 'failed: 1'] as $count) {
             self::assertStringContainsString($count, $output);
         }
-        self::assertStringContainsString('Done, the last package id was '.$goneFrozen->getId(), $output);
+        self::assertStringContainsString('Done, the last package id was '.$cameBack->getId(), $output);
 
         // only the failures and what remains unknown are looked up again
         $this->requestedUrls = [];
