@@ -78,7 +78,8 @@ class FilterListEntryBulkRequest
     public function validateEntries(ExecutionContextInterface $context): void
     {
         // Without a list (its own NotNull reports that) there is no slot to check against.
-        if ($this->list === null) {
+        $list = $this->list;
+        if ($list === null) {
             return;
         }
 
@@ -119,7 +120,7 @@ class FilterListEntryBulkRequest
 
             // UniqueEntity only looks at the database, so two identical lines would
             // otherwise pass validation and collide on the unique index at flush time.
-            $slot = $this->list->value."\0".$line->packageName."\0".$line->version;
+            $slot = $list->value."\0".$line->packageName."\0".$line->version;
             if (isset($seen[$slot])) {
                 $context->buildViolation('Line %line%: duplicates line %first% (%package% %version%).')
                     ->setParameter('%line%', (string) $line->lineNumber)
