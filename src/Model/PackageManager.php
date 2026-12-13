@@ -413,7 +413,7 @@ class PackageManager
             ->text($body)
         ;
         if ([] !== $recipients) {
-            $message->to(...array_values($recipients))->cc(self::SECURITY_ADVISORY_CONTACT);
+            $message->to(...array_values($recipients));
         } else {
             $message->to(self::SECURITY_ADVISORY_CONTACT);
         }
