@@ -53,6 +53,10 @@ class RemoteIdMismatchResolver
             return new RemoteIdMismatch(RemoteIdMismatchVerdict::Matches);
         }
 
+        if ($package->isRemoteRepositoryGone()) {
+            return new RemoteIdMismatch(RemoteIdMismatchVerdict::OwnerChanged);
+        }
+
         $knownRepositoryId = GitHubRepositorySecurityAdvisoriesSource::getRepositoryId($knownRemoteId);
         if (null === $knownRepositoryId || null === GitHubRepositorySecurityAdvisoriesSource::getRepositoryId($newRemoteId)) {
             // other hosts are not asked whether the known repository still exists, so only a same-owner replacement is safe

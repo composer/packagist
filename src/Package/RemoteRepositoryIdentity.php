@@ -32,28 +32,33 @@ final readonly class RemoteRepositoryIdentity
     public static function fromDriver(VcsDriverInterface $driver): ?self
     {
         if ($driver instanceof GitHubDriver) {
-            $data = $driver->getRepoData();
-
-            return self::create('github.com', $data['id'] ?? null, $data['owner']['id'] ?? null);
+            return self::fromApiResponse('github.com', $driver->getRepoData());
         }
         if ($driver instanceof GitLabDriver) {
-            $data = $driver->getRepoData();
-
-            return self::create('gitlab.com', $data['id'] ?? null, $data['namespace']['id'] ?? null);
+            return self::fromApiResponse('gitlab.com', $driver->getRepoData());
         }
         if ($driver instanceof GitBitbucketDriver) {
-            $data = $driver->getRemoteRepositoryData();
-
-            return self::create('bitbucket.org', $data['uuid'] ?? null, $data['workspace']['uuid'] ?? null);
+            return self::fromApiResponse('bitbucket.org', $driver->getRemoteRepositoryData());
         }
         if ($driver instanceof ForgejoDriver) {
-            $data = $driver->getRemoteRepositoryData();
-            $host = \is_string($data['html_url'] ?? null) ? parse_url($data['html_url'], \PHP_URL_HOST) : null;
-
-            return \is_string($host) ? self::create(strtolower($host), $data['id'] ?? null, $data['owner']['id'] ?? null) : null;
+            // the host queried, not the one the server claims in its answer
+            return self::fromApiResponse(strtolower($driver->getOriginHost()), $driver->getRemoteRepositoryData());
         }
 
         return null;
+    }
+
+    /**
+     * @param array<mixed>|null $data the repository as the host's API returns it, any host not named is taken for Forgejo
+     */
+    public static function fromApiResponse(string $host, ?array $data): ?self
+    {
+        return match ($host) {
+            'github.com' => self::create($host, $data['id'] ?? null, $data['owner']['id'] ?? null),
+            'gitlab.com' => self::create($host, $data['id'] ?? null, $data['namespace']['id'] ?? null),
+            'bitbucket.org' => self::create($host, $data['uuid'] ?? null, $data['workspace']['uuid'] ?? null),
+            default => self::create($host, $data['id'] ?? null, $data['owner']['id'] ?? null),
+        };
     }
 
     /**

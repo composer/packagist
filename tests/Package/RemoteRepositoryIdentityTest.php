@@ -71,7 +71,8 @@ class RemoteRepositoryIdentityTest extends TestCase
             'https://codeberg.org/api/v1/repos/acme/pkg' => [
                 'id' => 1,
                 'owner' => ['id' => 10, 'login' => 'acme'],
-                'html_url' => 'https://codeberg.org/acme/pkg',
+                // the host comes from the URL queried, whatever the server claims
+                'html_url' => 'https://github.com/acme/pkg',
                 'clone_url' => 'https://codeberg.org/acme/pkg.git',
                 'ssh_url' => 'git@codeberg.org:acme/pkg.git',
                 'private' => false,

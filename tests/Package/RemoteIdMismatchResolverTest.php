@@ -130,6 +130,16 @@ class RemoteIdMismatchResolverTest extends TestCase
         self::assertSame(RemoteIdMismatchVerdict::Popular, $mismatch->verdict);
     }
 
+    public function testRepositoryMarkedGoneIsNeverReplacedBlindly(): void
+    {
+        $mismatch = $this->createResolver([], self::BEFORE_GRACE_END, downloads: 0)
+            ->resolve($this->createGitHubPackage(Package::REMOTE_OWNER_GONE), 'github.com/2', '10');
+
+        self::assertSame(RemoteIdMismatchVerdict::OwnerChanged, $mismatch->verdict);
+        self::assertSame([], $this->requestedUrls);
+        self::assertSame('The repository was deleted, the package URL now points to github.com/2', $mismatch->describe('', 'github.com/2'));
+    }
+
     public function testUnreadableDownloadsAfterTheGracePeriodDecideNothing(): void
     {
         $mismatch = $this->createResolver([new MockResponse('', ['http_code' => 404])], self::AFTER_GRACE_END, downloads: null)

@@ -38,6 +38,11 @@ class ForgejoDriver extends \Composer\Repository\Vcs\ForgejoDriver
         return $this->remoteRepositoryData;
     }
 
+    public function getOriginHost(): string
+    {
+        return $this->originUrl;
+    }
+
     protected function getContents(string $url, bool $fetchingRepoData = false): Response
     {
         $response = parent::getContents($url, $fetchingRepoData);

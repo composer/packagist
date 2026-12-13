@@ -217,7 +217,7 @@ class Updater
         $remoteId = $identity?->remoteId;
         $remoteOwnerId = $identity?->ownerId;
         if ($remoteId !== null) {
-            if (!$package->getRemoteId() || ($package->getRemoteId() === $remoteId && null !== $remoteOwnerId)) {
+            if ((!$package->getRemoteId() && !$package->isRemoteRepositoryGone()) || ($package->getRemoteId() === $remoteId && null !== $remoteOwnerId)) {
                 $package->setRemoteId($remoteId, $remoteOwnerId);
             }
             if ($package->getRemoteId() !== $remoteId) {

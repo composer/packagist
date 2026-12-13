@@ -133,6 +133,9 @@ class Package
 
     public const int MAX_MAINTAINERS = 10;
 
+    /** Stored as {@see $remoteOwnerId} for a repository that was deleted before its owner was known */
+    public const string REMOTE_OWNER_GONE = 'gone';
+
     public const string PACKAGE_NAME_REGEX = '[a-zA-Z0-9]++(?:[_.-]?[a-zA-Z0-9]++)*+/[a-zA-Z0-9]++(?:[_.-]?[a-zA-Z0-9]++)*+';
     public const string PACKAGE_NAME_OR_EXT_REGEX = '(?:[a-zA-Z0-9]++(?:[_.-]?[a-zA-Z0-9]++)*+/[a-zA-Z0-9]++(?:[_.-]?[a-zA-Z0-9]++)*+|ext-[A-Za-z0-9_.-]+)';
     // This is needed if you have `.{_format}` or similar following the regex, as the regex above will eat up the trailing format
@@ -223,7 +226,10 @@ class Package
     #[ORM\Column(type: 'string', nullable: true)]
     private ?string $remoteId = null;
 
-    /** Host id of the account owning the repository behind {@see $remoteId}, as account names can be re-registered */
+    /**
+     * Host id of the account owning the repository behind {@see $remoteId}, as account names can be re-registered,
+     * or {@see self::REMOTE_OWNER_GONE}
+     */
     #[ORM\Column(type: 'string', length: 64, nullable: true)]
     public private(set) ?string $remoteOwnerId = null;
 
@@ -923,6 +929,14 @@ class Package
     public function isPiePackage(): bool
     {
         return \in_array($this->getType(), ['php-ext', 'php-ext-zend'], true);
+    }
+
+    /**
+     * Whether the repository was found deleted while backfilling remote ids, so a new one must not be adopted blindly
+     */
+    public function isRemoteRepositoryGone(): bool
+    {
+        return self::REMOTE_OWNER_GONE === $this->remoteOwnerId;
     }
 
     public function setRemoteId(?string $remoteId, ?string $ownerId = null): void
