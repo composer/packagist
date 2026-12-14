@@ -814,7 +814,7 @@ class ApiController extends Controller
         // a user-signed payload can carry any repository id, so only GitHub's own hook may set it (the crawler sets it otherwise)
         if (null === $user && '' !== $remoteId) {
             foreach ($packages as $package) {
-                if (!$package->getRemoteId()) {
+                if (!$package->getRemoteId() && !$package->isRemoteRepositoryGone()) {
                     $package->setRemoteId($remoteId);
                 }
             }

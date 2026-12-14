@@ -33,8 +33,9 @@ use App\Service\FallbackGitHubAuthProvider;
 use App\Service\Locker;
 use App\Service\SecurityAdvisoryWorker;
 use Composer\IO\ConsoleIO;
+use Doctrine\DBAL\ArrayParameterType;
+use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\Persistence\ManagerRegistry;
-use Predis\Client;
 use Psr\Log\NullLogger;
 use Seld\Signal\SignalHandler;
 use Symfony\Component\HttpClient\MockHttpClient;
@@ -706,6 +707,61 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
         $this->assertSame([], $this->getEM()->getRepository(SecurityAdvisory::class)->getAdvisoryIdsAndVersions(['acme/package']));
     }
 
+    public function testPackagesChangedByAnEarlierFlushAreMarkedWhenALaterFlushFails(): void
+    {
+        $withdrawnPackage = self::createPackage('acme/withdrawn', 'https://github.com/acme/withdrawn');
+        $insertPackage = self::createPackage('acme/insert', 'https://github.com/acme/insert');
+        $this->store($withdrawnPackage, $insertPackage);
+        $this->store(new SecurityAdvisory($this->remoteAdvisory('GHSA-gone-0000-0000', 'acme/withdrawn', 'CVE-2026-1001'), GitHubSecurityAdvisoriesSource::SOURCE_NAME));
+
+        // the worker can't see an advisory without sources, so inserting the same one again violates the unique key in the last flush
+        $hidden = new SecurityAdvisory($this->remoteAdvisory('GHSA-dupe-0000-0000', 'acme/insert', 'CVE-2026-1002'), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
+        $this->store($hidden);
+        $this->getEM()->getConnection()->executeStatement('DELETE FROM security_advisory_source WHERE securityAdvisory_id = ?', [$hidden->getId()]);
+        $this->markDumpedInThePast('acme/withdrawn', 'acme/insert');
+
+        $collection = new RemoteSecurityAdvisoryCollection(
+            [$this->remoteAdvisory('GHSA-dupe-0000-0000', 'acme/insert', 'CVE-2026-1002')],
+            ['acme/withdrawn' => ['GHSA-gone-0000-0000' => true]],
+        );
+
+        try {
+            $this->runWorkerWithSource($collection);
+            $this->fail('The last flush should have failed');
+        } catch (UniqueConstraintViolationException) {
+        }
+
+        $this->assertSame([], $this->getEM()->getConnection()->fetchFirstColumn('SELECT id FROM security_advisory WHERE packageName = ?', ['acme/withdrawn']));
+        $this->assertTrue($this->isDumpRequested('acme/withdrawn'));
+    }
+
+    public function testUnchangedAdvisoriesDoNotMarkTheirPackage(): void
+    {
+        $package = self::createPackage('acme/package', 'https://github.com/acme/package');
+        $this->store($package);
+        $remoteAdvisory = $this->remoteAdvisory('GHSA-same-0000-0000', 'acme/package', 'CVE-2026-1003');
+        $this->runWorkerWithSource(new RemoteSecurityAdvisoryCollection([$remoteAdvisory]));
+        $this->markDumpedInThePast('acme/package');
+
+        $this->runWorkerWithSource(new RemoteSecurityAdvisoryCollection([$remoteAdvisory]));
+
+        $this->assertFalse($this->isDumpRequested('acme/package'));
+    }
+
+    private function markDumpedInThePast(string ...$packageNames): void
+    {
+        $this->getEM()->getConnection()->executeStatement(
+            'UPDATE package SET dumpedAtV2 = :dumped, dumpRequestedAt = :requested WHERE name IN (:names)',
+            ['dumped' => '2026-01-02 00:00:00', 'requested' => '2026-01-01 00:00:00', 'names' => $packageNames],
+            ['names' => ArrayParameterType::STRING],
+        );
+    }
+
+    private function isDumpRequested(string $packageName): bool
+    {
+        return (bool) $this->getEM()->getConnection()->fetchOne('SELECT dumpRequestedAt >= dumpedAtV2 FROM package WHERE name = ?', [$packageName]);
+    }
+
     /**
      * @param list<string> $withdrawnIds GHSA ids the repository lists as withdrawn
      *
@@ -750,7 +806,7 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
             $doctrine,
             [],
             new SecurityAdvisoryResolver(),
-            new SecurityAdvisoryUpdateListener($doctrine, $this->createStub(Client::class)),
+            static::getContainer()->get(SecurityAdvisoryUpdateListener::class),
             $repositorySource,
             $this->createStub(PackageManager::class),
         );
@@ -778,7 +834,7 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
             $doctrine,
             [$sourceName => $source],
             new SecurityAdvisoryResolver(),
-            new SecurityAdvisoryUpdateListener($doctrine, $this->createStub(Client::class)),
+            static::getContainer()->get(SecurityAdvisoryUpdateListener::class),
             $this->createStub(GitHubRepositorySecurityAdvisoriesSource::class),
             $packageManager ?? $this->createStub(PackageManager::class),
         );

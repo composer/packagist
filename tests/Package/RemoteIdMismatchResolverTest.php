@@ -39,7 +39,7 @@ class RemoteIdMismatchResolverTest extends TestCase
 
     public function testSameRemoteIdMatchesWithoutAskingGitHub(): void
     {
-        $verdict = $this->createResolver([])->resolve($this->createGitHubPackage(), 'github.com/1', 10)->verdict;
+        $verdict = $this->createResolver([])->resolve($this->createGitHubPackage(), 'github.com/1', '10')->verdict;
 
         self::assertSame(RemoteIdMismatchVerdict::Matches, $verdict);
         self::assertSame([], $this->requestedUrls);
@@ -48,7 +48,7 @@ class RemoteIdMismatchResolverTest extends TestCase
     public function testKnownRepositoryOwnedBySameAccountIsAdopted(): void
     {
         $mismatch = $this->createResolver([new MockResponse(json_encode(['id' => 1, 'full_name' => 'acme/old', 'owner' => ['id' => 10]]))])
-            ->resolve($this->createGitHubPackage(), 'github.com/2', 10);
+            ->resolve($this->createGitHubPackage(), 'github.com/2', '10');
 
         self::assertSame(RemoteIdMismatchVerdict::SameOwner, $mismatch->verdict);
         self::assertTrue($mismatch->verdict->adoptsNewId());
@@ -60,7 +60,7 @@ class RemoteIdMismatchResolverTest extends TestCase
     public function testKnownRepositoryUnderAnotherOwnerFreezesEvenDuringTheGracePeriod(string $now): void
     {
         $mismatch = $this->createResolver([new MockResponse(json_encode(['id' => 1, 'full_name' => 'acme-renamed/old', 'owner' => ['id' => 10]]))], $now)
-            ->resolve($this->createGitHubPackage(), 'github.com/2', 20);
+            ->resolve($this->createGitHubPackage(), 'github.com/2', '20');
 
         self::assertSame(RemoteIdMismatchVerdict::OtherOwner, $mismatch->verdict);
         self::assertTrue($mismatch->verdict->freezes());
@@ -81,7 +81,7 @@ class RemoteIdMismatchResolverTest extends TestCase
     public function testDeletedRepositoryIsAdoptedDuringTheGracePeriodWhateverTheDownloads(?int $downloads, bool $notifyAdmins): void
     {
         $mismatch = $this->createResolver([new MockResponse('', ['http_code' => 404])], self::BEFORE_GRACE_END, downloads: $downloads)
-            ->resolve($this->createGitHubPackage(), 'github.com/2', 20);
+            ->resolve($this->createGitHubPackage(), 'github.com/2', '20');
 
         self::assertSame(RemoteIdMismatchVerdict::GracePeriod, $mismatch->verdict);
         self::assertTrue($mismatch->verdict->adoptsNewId());
@@ -93,15 +93,57 @@ class RemoteIdMismatchResolverTest extends TestCase
     public function testDeletedRepositoryAfterTheGracePeriodDependsOnDownloads(int $downloads, RemoteIdMismatchVerdict $expected): void
     {
         $mismatch = $this->createResolver([new MockResponse('', ['http_code' => 404])], self::AFTER_GRACE_END, downloads: $downloads)
-            ->resolve($this->createGitHubPackage(), 'github.com/2', 20);
+            ->resolve($this->createGitHubPackage(), 'github.com/2', '20');
 
         self::assertSame($expected, $mismatch->verdict);
+    }
+
+    #[TestWith([self::BEFORE_GRACE_END])]
+    #[TestWith([self::AFTER_GRACE_END])]
+    public function testDeletedRepositoryIsAdoptedWhenTheKnownOwnerRecreatedIt(string $now): void
+    {
+        $mismatch = $this->createResolver([new MockResponse('', ['http_code' => 404])], $now, downloads: 1000)
+            ->resolve($this->createGitHubPackage('10'), 'github.com/2', '10');
+
+        self::assertSame(RemoteIdMismatchVerdict::SameOwner, $mismatch->verdict);
+        self::assertTrue($mismatch->verdict->adoptsNewId());
+    }
+
+    #[TestWith([self::BEFORE_GRACE_END])]
+    #[TestWith([self::AFTER_GRACE_END])]
+    public function testDeletedRepositoryRecreatedByAnotherAccountFreezesWhateverTheDownloads(string $now): void
+    {
+        // a deleted account's name re-registered by someone else gets a new account id
+        $mismatch = $this->createResolver([new MockResponse('', ['http_code' => 404])], $now, downloads: 0)
+            ->resolve($this->createGitHubPackage('10'), 'github.com/2', '20');
+
+        self::assertSame(RemoteIdMismatchVerdict::OwnerChanged, $mismatch->verdict);
+        self::assertTrue($mismatch->verdict->freezes());
+        self::assertSame('Repository github.com/1 was replaced by github.com/2 from another account', $mismatch->describe('github.com/1', 'github.com/2'));
+    }
+
+    public function testDeletedRepositoryWithAnUnknownNewOwnerFallsBackToDownloads(): void
+    {
+        $mismatch = $this->createResolver([new MockResponse('', ['http_code' => 404])], self::AFTER_GRACE_END, downloads: 1000)
+            ->resolve($this->createGitHubPackage('10'), 'github.com/2', null);
+
+        self::assertSame(RemoteIdMismatchVerdict::Popular, $mismatch->verdict);
+    }
+
+    public function testRepositoryMarkedGoneIsNeverReplacedBlindly(): void
+    {
+        $mismatch = $this->createResolver([], self::BEFORE_GRACE_END, downloads: 0)
+            ->resolve($this->createGitHubPackage(Package::REMOTE_OWNER_GONE), 'github.com/2', '10');
+
+        self::assertSame(RemoteIdMismatchVerdict::OwnerChanged, $mismatch->verdict);
+        self::assertSame([], $this->requestedUrls);
+        self::assertSame('The repository was deleted, the package URL now points to github.com/2', $mismatch->describe('', 'github.com/2'));
     }
 
     public function testUnreadableDownloadsAfterTheGracePeriodDecideNothing(): void
     {
         $mismatch = $this->createResolver([new MockResponse('', ['http_code' => 404])], self::AFTER_GRACE_END, downloads: null)
-            ->resolve($this->createGitHubPackage(), 'github.com/2', 20);
+            ->resolve($this->createGitHubPackage(), 'github.com/2', '20');
 
         self::assertSame(RemoteIdMismatchVerdict::Unknown, $mismatch->verdict);
         self::assertSame('Could not check whether github.com/1 may be replaced by github.com/2', $mismatch->describe('github.com/1', 'github.com/2'));
@@ -110,7 +152,7 @@ class RemoteIdMismatchResolverTest extends TestCase
     public function testFailedLookupDecidesNothing(): void
     {
         $mismatch = $this->createResolver([new MockResponse('', ['http_code' => 502])])
-            ->resolve($this->createGitHubPackage(), 'github.com/2', 20);
+            ->resolve($this->createGitHubPackage(), 'github.com/2', '20');
 
         self::assertSame(RemoteIdMismatchVerdict::Unknown, $mismatch->verdict);
         self::assertFalse($mismatch->verdict->adoptsNewId());
@@ -128,6 +170,42 @@ class RemoteIdMismatchResolverTest extends TestCase
         self::assertSame([], $this->requestedUrls);
     }
 
+    #[TestWith(['https://gitlab.com/acme/pkg', 'gitlab.com/1', 'gitlab.com/2'])]
+    #[TestWith(['https://bitbucket.org/acme/pkg', 'bitbucket.org/aaaa', 'bitbucket.org/bbbb'])]
+    #[TestWith(['https://codeberg.org/acme/pkg', 'codeberg.org/1', 'codeberg.org/2'])]
+    public function testOtherHostsAdoptOnlyFromTheKnownOwner(string $url, string $knownRemoteId, string $newRemoteId): void
+    {
+        $package = self::createPackage('acme/pkg', $url, $knownRemoteId);
+        $package->setRemoteId($knownRemoteId, '10');
+        $resolver = $this->createResolver([]);
+
+        self::assertSame(RemoteIdMismatchVerdict::SameOwner, $resolver->resolve($package, $newRemoteId, '10')->verdict);
+        self::assertSame(RemoteIdMismatchVerdict::OwnerChanged, $resolver->resolve($package, $newRemoteId, '20')->verdict);
+        self::assertSame(RemoteIdMismatchVerdict::Unsupported, $resolver->resolve($package, $newRemoteId, null)->verdict);
+        self::assertSame([], $this->requestedUrls);
+    }
+
+    public function testOwnerIdsFromSelfHostedServersAreNotTrusted(): void
+    {
+        $package = self::createPackage('acme/pkg', 'https://git.example.org/acme/pkg', 'git.example.org/1');
+        $package->setRemoteId('git.example.org/1', '10');
+
+        $mismatch = $this->createResolver([])->resolve($package, 'git.example.org/2', '10');
+
+        self::assertSame(RemoteIdMismatchVerdict::Unsupported, $mismatch->verdict);
+        self::assertTrue($mismatch->verdict->freezes());
+    }
+
+    public function testOwnerIdsFromAnotherHostAreNotCompared(): void
+    {
+        $package = self::createPackage('acme/pkg', 'https://gitlab.com/acme/pkg', 'gitlab.com/1');
+        $package->setRemoteId('gitlab.com/1', '10');
+
+        $mismatch = $this->createResolver([])->resolve($package, 'codeberg.org/2', '10');
+
+        self::assertSame(RemoteIdMismatchVerdict::Unsupported, $mismatch->verdict);
+    }
+
     public function testFetchCurrentRepository(): void
     {
         $resolver = $this->createResolver([
@@ -137,15 +215,18 @@ class RemoteIdMismatchResolverTest extends TestCase
         ]);
         $package = $this->createGitHubPackage();
 
-        self::assertSame(['remoteId' => 'github.com/2', 'ownerId' => 20], $resolver->fetchCurrentRepository($package));
+        self::assertSame(['remoteId' => 'github.com/2', 'ownerId' => '20'], $resolver->fetchCurrentRepository($package));
         self::assertNull($resolver->fetchCurrentRepository($package));
         self::assertFalse($resolver->fetchCurrentRepository($package));
         self::assertSame(array_fill(0, 3, 'https://api.github.com/repos/acme/pkg'), $this->requestedUrls);
     }
 
-    private function createGitHubPackage(): Package
+    private function createGitHubPackage(?string $ownerId = null): Package
     {
-        return self::createPackage('acme/pkg', 'https://github.com/acme/pkg', 'github.com/1');
+        $package = self::createPackage('acme/pkg', 'https://github.com/acme/pkg', 'github.com/1');
+        $package->setRemoteId('github.com/1', $ownerId);
+
+        return $package;
     }
 
     /**

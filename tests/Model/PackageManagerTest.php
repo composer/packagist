@@ -324,7 +324,7 @@ class PackageManagerTest extends IntegrationTestCase
         $email = $this->getMailerMessage();
         $this->assertNotNull($email);
         $this->assertEmailHeaderSame($email, 'To', 'alice <alice@example.org>');
-        $this->assertEmailHeaderSame($email, 'Cc', 'contact@packagist.org');
+        $this->assertEmailNotHasHeader($email, 'Cc');
         $this->assertEmailHeaderSame($email, 'Subject', 'vendor/package: security advisory '.$advisory->getPackagistAdvisoryId().' blocked');
         $this->assertEmailTextBodyContains($email, AdvisoryBlockReason::AffectedVersionsIncludeFixedVersion->value);
         $this->assertEmailTextBodyContains($email, 'Affected versions: >=1.0,<1.5|>=2.0,<=2.3');

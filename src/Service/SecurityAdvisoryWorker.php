@@ -194,61 +194,64 @@ class SecurityAdvisoryWorker
      */
     private function store(array $existingAdvisories, RemoteSecurityAdvisoryCollection $remoteAdvisories, string $sourceName): void
     {
-        // Remove advisories withdrawn at the source first and flush them on their own, before
-        // resolve() mutates any remaining advisory. Doctrine commits inserts/updates before deletes
-        // within a single flush, so deleting here frees any (packageName, cve) unique key that a
-        // replacement advisory may reuse in the same run, avoiding a constraint violation.
-        [$existingAdvisories, $withdrawn] = $this->securityAdvisoryResolver->removeWithdrawn($existingAdvisories, $remoteAdvisories, $sourceName);
-        $this->removeAdvisories($withdrawn);
+        // each flush commits on its own, so packages changed by an earlier one need marking even when a later one throws
+        try {
+            // Remove advisories withdrawn at the source first and flush them on their own, before
+            // resolve() mutates any remaining advisory. Doctrine commits inserts/updates before deletes
+            // within a single flush, so deleting here frees any (packageName, cve) unique key that a
+            // replacement advisory may reuse in the same run, avoiding a constraint violation.
+            [$existingAdvisories, $withdrawn] = $this->securityAdvisoryResolver->removeWithdrawn($existingAdvisories, $remoteAdvisories, $sourceName);
+            $this->removeAdvisories($withdrawn);
 
-        // Merge advisories that share an identifier. The merged-away advisory is deleted and flushed
-        // first for the same reason, as the survivor takes over its unique keys.
-        $this->securityAdvisoryResolver->refreshImportedSources($existingAdvisories, $remoteAdvisories, $sourceName);
-        [$existingAdvisories, $merges] = $this->securityAdvisoryResolver->findLinkedAdvisories($existingAdvisories);
-        foreach ($merges as [$survivor, $loser]) {
-            $loser->mergedInto = $survivor;
-        }
-        $this->removeAdvisories(array_map(static fn (array $merge) => $merge[1], $merges));
-        foreach ($merges as [$survivor, $loser]) {
-            $survivor->absorbSources($loser);
-        }
-
-        // Flushed on its own, as the CVE holder takes over the released source in resolve()
-        [$existingAdvisories, $released] = $this->securityAdvisoryResolver->releaseContestedSources($existingAdvisories, $remoteAdvisories, $sourceName);
-        foreach ($released as $advisory) {
-            $this->doctrine->getManager()->remove($advisory);
-        }
-        $this->doctrine->getManager()->flush();
-
-        $blockedReasons = [];
-        foreach ($existingAdvisories as $advisory) {
-            $blockedReasons[spl_object_id($advisory)] = $advisory->getBlockedReason();
-        }
-
-        [$new, $removed] = $this->securityAdvisoryResolver->resolve($existingAdvisories, $remoteAdvisories, $sourceName);
-
-        // acts once per change, as the same broken data comes back on every run
-        $newlyBlocked = [];
-        foreach ([...$existingAdvisories, ...$new] as $advisory) {
-            if ($advisory->isAutomaticallyBlocked() && $advisory->getBlockedReason() !== ($blockedReasons[spl_object_id($advisory)] ?? null)) {
-                $newlyBlocked[] = $advisory;
+            // Merge advisories that share an identifier. The merged-away advisory is deleted and flushed
+            // first for the same reason, as the survivor takes over its unique keys.
+            $this->securityAdvisoryResolver->refreshImportedSources($existingAdvisories, $remoteAdvisories, $sourceName);
+            [$existingAdvisories, $merges] = $this->securityAdvisoryResolver->findLinkedAdvisories($existingAdvisories);
+            foreach ($merges as [$survivor, $loser]) {
+                $loser->mergedInto = $survivor;
             }
+            $this->removeAdvisories(array_map(static fn (array $merge) => $merge[1], $merges));
+            foreach ($merges as [$survivor, $loser]) {
+                $survivor->absorbSources($loser);
+            }
+
+            // Flushed on its own, as the CVE holder takes over the released source in resolve()
+            [$existingAdvisories, $released] = $this->securityAdvisoryResolver->releaseContestedSources($existingAdvisories, $remoteAdvisories, $sourceName);
+            foreach ($released as $advisory) {
+                $this->doctrine->getManager()->remove($advisory);
+            }
+            $this->doctrine->getManager()->flush();
+
+            $blockedReasons = [];
+            foreach ($existingAdvisories as $advisory) {
+                $blockedReasons[spl_object_id($advisory)] = $advisory->getBlockedReason();
+            }
+
+            [$new, $removed] = $this->securityAdvisoryResolver->resolve($existingAdvisories, $remoteAdvisories, $sourceName);
+
+            // acts once per change, as the same broken data comes back on every run
+            $newlyBlocked = [];
+            foreach ([...$existingAdvisories, ...$new] as $advisory) {
+                if ($advisory->isAutomaticallyBlocked() && $advisory->getBlockedReason() !== ($blockedReasons[spl_object_id($advisory)] ?? null)) {
+                    $newlyBlocked[] = $advisory;
+                }
+            }
+
+            // Doctrine inserts before it updates, so flush the updates first: a new advisory may take a CVE one of them gave up
+            $this->doctrine->getManager()->flush();
+
+            foreach ($new as $advisory) {
+                $this->doctrine->getManager()->persist($advisory);
+            }
+
+            foreach ($removed as $advisory) {
+                $this->doctrine->getManager()->remove($advisory);
+            }
+
+            $this->doctrine->getManager()->flush();
+        } finally {
+            $this->advisoryUpdateListener->flushChangesToPackages();
         }
-
-        // Doctrine inserts before it updates, so flush the updates first: a new advisory may take a CVE one of them gave up
-        $this->doctrine->getManager()->flush();
-
-        foreach ($new as $advisory) {
-            $this->doctrine->getManager()->persist($advisory);
-        }
-
-        foreach ($removed as $advisory) {
-            $this->doctrine->getManager()->remove($advisory);
-        }
-
-        $this->doctrine->getManager()->flush();
-
-        $this->advisoryUpdateListener->flushChangesToPackages();
 
         foreach ($newlyBlocked as $advisory) {
             $package = $this->doctrine->getRepository(Package::class)->findOneBy(['name' => $advisory->getPackageName()]);
