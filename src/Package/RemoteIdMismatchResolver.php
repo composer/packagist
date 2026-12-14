@@ -36,6 +36,9 @@ class RemoteIdMismatchResolver
 
     public const LOW_DOWNLOADS_THRESHOLD = 1000;
 
+    /** A self-hosted server controls both ids it reports, so only these hosts' owner ids are trusted */
+    private const array OWNER_ID_HOSTS = ['gitlab.com', 'bitbucket.org', 'codeberg.org'];
+
     public function __construct(
         #[Autowire(service: 'http_client')]
         private readonly HttpClientInterface $httpClient,
@@ -46,15 +49,26 @@ class RemoteIdMismatchResolver
     ) {
     }
 
-    public function resolve(Package $package, string $newRemoteId, ?int $newOwnerId): RemoteIdMismatch
+    public function resolve(Package $package, string $newRemoteId, ?string $newOwnerId): RemoteIdMismatch
     {
         $knownRemoteId = (string) $package->getRemoteId();
         if ($knownRemoteId === $newRemoteId) {
             return new RemoteIdMismatch(RemoteIdMismatchVerdict::Matches);
         }
 
+        if ($package->isRemoteRepositoryGone()) {
+            return new RemoteIdMismatch(RemoteIdMismatchVerdict::OwnerChanged);
+        }
+
         $knownRepositoryId = GitHubRepositorySecurityAdvisoriesSource::getRepositoryId($knownRemoteId);
         if (null === $knownRepositoryId || null === GitHubRepositorySecurityAdvisoriesSource::getRepositoryId($newRemoteId)) {
+            // other hosts are not asked whether the known repository still exists, so only a same-owner replacement is safe
+            $host = strstr($newRemoteId, '/', true);
+            $trustedHost = strstr($knownRemoteId, '/', true) === $host && \in_array($host, self::OWNER_ID_HOSTS, true);
+            if ($trustedHost && null !== $package->remoteOwnerId && null !== $newOwnerId) {
+                return new RemoteIdMismatch($package->remoteOwnerId === $newOwnerId ? RemoteIdMismatchVerdict::SameOwner : RemoteIdMismatchVerdict::OwnerChanged);
+            }
+
             return new RemoteIdMismatch(RemoteIdMismatchVerdict::Unsupported);
         }
 
@@ -64,11 +78,16 @@ class RemoteIdMismatchResolver
         }
 
         if (null !== $knownRepository) {
-            if (null !== $newOwnerId && self::getOwnerId($knownRepository) === $newOwnerId) {
+            if (null !== $newOwnerId && RemoteRepositoryIdentity::getGitHubOwnerId($knownRepository) === $newOwnerId) {
                 return new RemoteIdMismatch(RemoteIdMismatchVerdict::SameOwner);
             }
 
             return new RemoteIdMismatch(RemoteIdMismatchVerdict::OtherOwner, \is_string($knownRepository['full_name'] ?? null) ? $knownRepository['full_name'] : null);
+        }
+
+        // the account that owned the deleted repository, if known, settles it before downloads or the grace period do
+        if (null !== $package->remoteOwnerId && null !== $newOwnerId) {
+            return new RemoteIdMismatch($package->remoteOwnerId === $newOwnerId ? RemoteIdMismatchVerdict::SameOwner : RemoteIdMismatchVerdict::OwnerChanged);
         }
 
         try {
@@ -91,7 +110,7 @@ class RemoteIdMismatchResolver
     /**
      * Looks up the repository at the package URL as GitHub reports it now
      *
-     * @return array{remoteId: string, ownerId: int|null}|false|null null if it is gone, false if the lookup failed
+     * @return array{remoteId: string, ownerId: string|null}|false|null null if it is gone, false if the lookup failed
      */
     public function fetchCurrentRepository(Package $package): array|false|null
     {
@@ -108,15 +127,7 @@ class RemoteIdMismatchResolver
             return false;
         }
 
-        return ['remoteId' => 'github.com/'.$repository['id'], 'ownerId' => self::getOwnerId($repository)];
-    }
-
-    /**
-     * @param array<mixed> $repoData a GitHub repository as the API returns it
-     */
-    public static function getOwnerId(array $repoData): ?int
-    {
-        return \is_array($repoData['owner'] ?? null) && \is_int($repoData['owner']['id'] ?? null) ? $repoData['owner']['id'] : null;
+        return ['remoteId' => 'github.com/'.$repository['id'], 'ownerId' => RemoteRepositoryIdentity::getGitHubOwnerId($repository)];
     }
 
     /**

@@ -21,6 +21,7 @@ use App\Entity\PackageReadme;
 use App\Entity\RequireLink;
 use App\Entity\Version;
 use App\Log\AuditLogEventType;
+use App\Model\DownloadManager;
 use App\Model\PackageManager;
 use App\Model\ProviderManager;
 use App\Model\VersionIdCache;
@@ -54,6 +55,7 @@ use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\MockObject\Stub;
 use Psr\Log\NullLogger;
+use Symfony\Component\Clock\MockClock;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
@@ -228,13 +230,36 @@ class UpdaterTest extends IntegrationTestCase
         $package = self::createPackage('test/gh', 'https://github.com/test/gh');
         $this->store($package);
 
-        $this->bindGitHubDriver('test/gh', ['id' => 1234, 'stargazers_count' => 42]);
+        $this->bindGitHubDriver('test/gh', ['id' => 1234, 'owner' => ['id' => 99], 'stargazers_count' => 42]);
 
         $this->updater->update($this->ioMock, $this->config, $this->httpDownloader, $package, $this->repositoryMock);
 
         self::assertSame('github.com/1234', $package->getRemoteId());
+        self::assertSame('99', $package->remoteOwnerId);
         self::assertFalse($package->isFrozen());
         self::assertSame(42, $package->getGitHubStars());
+    }
+
+    public function testGitHubUpdateTracksTheOwnerOfTheKnownRepository(): void
+    {
+        $package = self::createPackage('test/gh', 'https://github.com/test/gh', 'github.com/1234');
+        $this->store($package);
+        self::assertNull($package->remoteOwnerId);
+
+        // backfilled for packages stored before owners were tracked, then following transfers
+        foreach ([99, 100] as $ownerId) {
+            $this->bindGitHubDriver('test/gh', ['id' => 1234, 'owner' => ['id' => $ownerId], 'stargazers_count' => 42]);
+            $this->updater->update($this->ioMock, $this->config, $this->httpDownloader, $package, $this->repositoryMock);
+
+            self::assertSame('github.com/1234', $package->getRemoteId());
+            self::assertSame((string) $ownerId, $package->remoteOwnerId);
+        }
+
+        $this->bindGitHubDriver('test/gh', ['id' => 1234, 'stargazers_count' => 42]);
+        $this->updater->update($this->ioMock, $this->config, $this->httpDownloader, $package, $this->repositoryMock);
+
+        self::assertSame('100', $package->remoteOwnerId, 'An owner missing from the API response keeps the known one');
+        self::assertFalse($package->isFrozen());
     }
 
     public function testGitHubUpdateWithoutRepositoryIdLogsTheSkippedAdvisoryCheck(): void
@@ -254,6 +279,54 @@ class UpdaterTest extends IntegrationTestCase
         self::assertStringContainsString('Skipped the check for repository security advisories, the GitHub repository id is not known yet', $io->getOutput());
     }
 
+    public function testGitHubUpdateFollowsARenamedOrTransferredRepository(): void
+    {
+        $package = self::createPackage('test/gh', 'https://github.com/test/gh', 'github.com/1234');
+        $package->setRemoteId('github.com/1234', '99');
+        $this->store($package);
+
+        $this->bindGitHubDriver('test/gh', ['id' => 1234, 'owner' => ['id' => 100], 'html_url' => 'https://github.com/new-owner/renamed', 'stargazers_count' => 42]);
+        $io = new BufferIO();
+        $this->updater->update($io, $this->config, $this->httpDownloader, $package, $this->repositoryMock);
+
+        self::assertSame('https://github.com/new-owner/renamed', $package->getRepository());
+        self::assertSame(['github.com/1234', '100'], [$package->getRemoteId(), $package->remoteOwnerId]);
+        self::assertFalse($package->isFrozen());
+        self::assertStringContainsString('Repository moved to https://github.com/new-owner/renamed, updating the package URL', $io->getOutput());
+        $audit = $this->getEM()->getRepository(AuditRecord::class)->findOneBy(['type' => AuditLogEventType::CanonicalUrlChanged, 'packageId' => $package->getId()]);
+        self::assertNotNull($audit);
+    }
+
+    #[TestWith(['https://github.com/test/GH'])]
+    #[TestWith(['https://gitlab.com/test/elsewhere'])]
+    #[TestWith(['https://github.com/test/gh/tree/main'])]
+    public function testGitHubUpdateKeepsTheUrlUnlessTheRepositoryMovedOnGitHub(string $htmlUrl): void
+    {
+        $package = self::createPackage('test/gh', 'https://github.com/test/gh', 'github.com/1234');
+        $this->store($package);
+
+        $this->bindGitHubDriver('test/gh', ['id' => 1234, 'owner' => ['id' => 99], 'html_url' => $htmlUrl, 'stargazers_count' => 42]);
+        $this->updater->update($this->ioMock, $this->config, $this->httpDownloader, $package, $this->repositoryMock);
+
+        self::assertSame('https://github.com/test/gh', $package->getRepository());
+    }
+
+    public function testGitHubUpdateDoesNotFollowTheUrlToAnotherRepository(): void
+    {
+        $package = self::createPackage('test/gh', 'https://github.com/test/gh', 'github.com/1234');
+        $this->store($package);
+
+        $this->bindGitHubDriver('test/gh', ['id' => 5678, 'owner' => ['id' => 99], 'html_url' => 'https://github.com/test/other', 'stargazers_count' => 42]);
+        $resolver = $this->createStub(RemoteIdMismatchResolver::class);
+        $resolver->method('resolve')->willReturn(new RemoteIdMismatch(RemoteIdMismatchVerdict::OtherOwner, 'test/moved'));
+        $this->rebuildUpdater($this->createStub(PackageManager::class), remoteIdMismatchResolver: $resolver);
+
+        $this->updater->update($this->ioMock, $this->config, $this->httpDownloader, $package, $this->repositoryMock);
+
+        self::assertSame('https://github.com/test/gh', $package->getRepository());
+        self::assertTrue($package->isFrozen());
+    }
+
     public function testGitHubUpdateFreezesWhenTheMismatchCannotBeTrusted(): void
     {
         $package = self::createPackage('test/gh', 'https://github.com/test/gh', 'github.com/1234');
@@ -261,7 +334,7 @@ class UpdaterTest extends IntegrationTestCase
 
         $this->bindGitHubDriver('test/gh', ['id' => 5678, 'owner' => ['id' => 99], 'stargazers_count' => 42]);
         $resolver = $this->createMock(RemoteIdMismatchResolver::class);
-        $resolver->expects($this->once())->method('resolve')->with($package, 'github.com/5678', 99)->willReturn(new RemoteIdMismatch(RemoteIdMismatchVerdict::OtherOwner, 'test/moved'));
+        $resolver->expects($this->once())->method('resolve')->with($package, 'github.com/5678', '99')->willReturn(new RemoteIdMismatch(RemoteIdMismatchVerdict::OtherOwner, 'test/moved'));
         $this->rebuildUpdater($this->createStub(PackageManager::class), remoteIdMismatchResolver: $resolver);
 
         $io = new BufferIO();
@@ -292,8 +365,43 @@ class UpdaterTest extends IntegrationTestCase
         $this->updater->update($this->ioMock, $this->config, $this->httpDownloader, $package, $this->repositoryMock);
 
         self::assertSame('github.com/5678', $package->getRemoteId());
+        self::assertSame('99', $package->remoteOwnerId);
         self::assertFalse($package->isFrozen());
         self::assertSame(42, $package->getGitHubStars());
+    }
+
+    public function testGitHubUpdateRecoversTheOwnerOfARepositoryMarkedGoneThatCameBack(): void
+    {
+        $package = self::createPackage('test/gh', 'https://github.com/test/gh', 'github.com/1234');
+        $package->setRemoteId('github.com/1234', Package::REMOTE_OWNER_GONE);
+        $this->store($package);
+
+        $this->bindGitHubDriver('test/gh', ['id' => 1234, 'owner' => ['id' => 99], 'stargazers_count' => 42]);
+        $this->updater->update($this->ioMock, $this->config, $this->httpDownloader, $package, $this->repositoryMock);
+
+        self::assertSame('github.com/1234', $package->getRemoteId());
+        self::assertSame('99', $package->remoteOwnerId);
+        self::assertFalse($package->isFrozen());
+    }
+
+    public function testGitHubUpdateFreezesARepositoryMarkedGoneBeforeItsIdWasKnown(): void
+    {
+        $package = self::createPackage('test/gh', 'https://github.com/test/gh');
+        $this->store($package);
+        $this->getEM()->getConnection()->executeStatement('UPDATE package SET remoteOwnerId = :gone WHERE id = :id', ['gone' => Package::REMOTE_OWNER_GONE, 'id' => $package->getId()]);
+        $this->getEM()->refresh($package);
+
+        $this->bindGitHubDriver('test/gh', ['id' => 5678, 'owner' => ['id' => 99], 'stargazers_count' => 42]);
+        $resolver = new RemoteIdMismatchResolver(new MockHttpClient(), $this->createStub(FallbackGitHubAuthProvider::class), $this->createStub(DownloadManager::class), new MockClock(), new NullLogger());
+        $this->rebuildUpdater($this->createStub(PackageManager::class), remoteIdMismatchResolver: $resolver);
+
+        $this->updater->update($this->ioMock, $this->config, $this->httpDownloader, $package, $this->repositoryMock);
+
+        self::assertNull($package->getRemoteId());
+        self::assertSame(PackageFreezeReason::RemoteIdMismatch, $package->getFreezeReason());
+        $audit = $this->getEM()->getRepository(AuditRecord::class)->findOneBy(['type' => AuditLogEventType::PackageFrozen, 'packageId' => $package->getId()]);
+        self::assertNotNull($audit);
+        self::assertSame('The repository was deleted, the package URL now points to github.com/5678', $audit->attributes['internalReason']);
     }
 
     public function testGitHubUpdateIsSkippedWithoutFreezingWhenTheMismatchCannotBeChecked(): void

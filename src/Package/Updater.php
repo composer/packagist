@@ -213,24 +213,12 @@ class Updater
             return $package;
         }
 
-        $remoteId = null;
-        $remoteOwnerId = null;
-        if ($driver instanceof GitHubDriver) {
-            $repoData = $driver->getRepoData();
-            if (isset($repoData['id'])) {
-                $remoteId = 'github.com/'.$repoData['id'];
-                $remoteOwnerId = RemoteIdMismatchResolver::getOwnerId($repoData);
-            }
-        } elseif ($driver instanceof GitLabDriver) {
-            $repoData = $driver->getRepoData();
-            if (isset($repoData['id'])) {
-                $remoteId = 'gitlab.com/'.$repoData['id'];
-            }
-        }
-
+        $identity = RemoteRepositoryIdentity::fromDriver($driver);
+        $remoteId = $identity?->remoteId;
+        $remoteOwnerId = $identity?->ownerId;
         if ($remoteId !== null) {
-            if (!$package->getRemoteId()) {
-                $package->setRemoteId($remoteId);
+            if ((!$package->getRemoteId() && !$package->isRemoteRepositoryGone()) || ($package->getRemoteId() === $remoteId && null !== $remoteOwnerId)) {
+                $package->setRemoteId($remoteId, $remoteOwnerId);
             }
             if ($package->getRemoteId() !== $remoteId) {
                 $knownRemoteId = (string) $package->getRemoteId();
@@ -238,7 +226,7 @@ class Updater
                 $description = $mismatch->describe($knownRemoteId, $remoteId);
 
                 if ($mismatch->verdict->adoptsNewId()) {
-                    $package->setRemoteId($remoteId);
+                    $package->setRemoteId($remoteId, $remoteOwnerId);
                     $io->writeError('<warning>'.$description.'</warning>');
                     $this->logger->warning('Adopted a new remote id for a package.', ['package' => $package->getName(), 'previous' => $knownRemoteId, 'new' => $remoteId, 'verdict' => $mismatch->verdict->value]);
                 } elseif (!$mismatch->verdict->freezes()) {
@@ -255,6 +243,13 @@ class Updater
                     return $package;
                 }
             }
+        }
+
+        // GitHub and others redirect a renamed or transferred repository, follow it as long as it is the same one
+        if (null !== $identity && $package->getRemoteId() === $identity->remoteId && null !== $movedTo = $identity->getMovedTo($package->getRepository())) {
+            $io->writeError('Repository moved to '.$movedTo.', updating the package URL');
+            $package->moveRepositoryTo($movedTo);
+            $flags |= self::UPDATE_SOURCE_DIST_URL;
         }
 
         $rootIdentifier = $driver->getRootIdentifier();

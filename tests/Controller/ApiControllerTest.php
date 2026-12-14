@@ -196,6 +196,28 @@ class ApiControllerTest extends IntegrationTestCase
         $this->assertSame('github.com/12347', $this->reloadPackage($githubSignedPackage)->getRemoteId());
     }
 
+    public function testGitHubSignedHooksDoNotSetTheRemoteIdOfADeletedRepository(): void
+    {
+        $user = self::createUser();
+        $package = self::createPackage('acme/gone', 'https://github.com/acme/gone', maintainers: [$user]);
+        $this->store($user, $package);
+        self::getEM()->getConnection()->executeStatement('UPDATE package SET remoteOwnerId = :gone WHERE id = :id', ['gone' => Package::REMOTE_OWNER_GONE, 'id' => $package->getId()]);
+        self::getEM()->refresh($package);
+
+        $scheduler = $this->createStub(Scheduler::class);
+        $scheduler->method('scheduleUpdate')->willReturn(new Job('job', 'package:updates', []));
+        static::$kernel->getContainer()->set('doctrine.orm.entity_manager', self::getEM());
+        static::$kernel->getContainer()->set(Scheduler::class, $scheduler);
+
+        $payload = json_encode(['repository' => ['url' => 'https://github.com/acme/gone', 'id' => 12348]], \JSON_THROW_ON_ERROR);
+        $this->client->request('POST', '/api/github', [], [], ['HTTP_X-GitHub-Event' => 'push', 'HTTP_X-Hub-Signature-256' => 'sha256='.hash_hmac('sha256', $payload, self::githubWebhookSecret()), 'CONTENT_TYPE' => 'application/json'], $payload);
+        $this->assertEquals(Response::HTTP_ACCEPTED, $this->client->getResponse()->getStatusCode(), $this->client->getResponse()->getContent());
+
+        $package = $this->reloadPackage($package);
+        $this->assertNull($package->getRemoteId());
+        $this->assertTrue($package->isRemoteRepositoryGone());
+    }
+
     public function testGitHubRepositoryAdvisoryHookSchedulesAFetch(): void
     {
         $package = self::createPackage('acme/widget', 'https://github.com/acme/widget', 'github.com/4242');

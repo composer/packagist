@@ -24,6 +24,8 @@ enum RemoteIdMismatchVerdict: string
     case LowDownloads = 'low_downloads';
     /** The known repository still exists under another owner, the URL now points somewhere else */
     case OtherOwner = 'other_owner';
+    /** The repository at the package URL belongs to another account than the known one did, and that one is gone or cannot be looked up */
+    case OwnerChanged = 'owner_changed';
     /** The known repository was deleted, and the package is popular enough to need a human look */
     case Popular = 'popular';
     /** Only GitHub repositories can be looked up */
@@ -38,6 +40,6 @@ enum RemoteIdMismatchVerdict: string
 
     public function freezes(): bool
     {
-        return \in_array($this, [self::OtherOwner, self::Popular, self::Unsupported], true);
+        return \in_array($this, [self::OtherOwner, self::OwnerChanged, self::Popular, self::Unsupported], true);
     }
 }
