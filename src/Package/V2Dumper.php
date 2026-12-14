@@ -369,7 +369,7 @@ class V2Dumper
             return;
         }
 
-        $filemtime = $this->writeCdn('packages.json', $json);
+        $filemtime = (int) ceil($this->writeCdn('packages.json', $json) / 10000);
 
         $this->writeFileAtomic($file, $json, $filemtime);
         $encoded = gzencode($json, 8);
