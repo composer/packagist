@@ -29,6 +29,7 @@ use App\Entity\Tag;
 use App\Entity\Version;
 use App\Entity\VersionRepository;
 use App\Event\PackageAbandonedEvent;
+use App\HtmlSanitizer\ReadmeClassSanitizer;
 use App\HtmlSanitizer\ReadmeImageSanitizer;
 use App\HtmlSanitizer\ReadmeLinkSanitizer;
 use App\Model\PackageManager;
@@ -1308,6 +1309,7 @@ class Updater
             ->allowElement('details', ['open'])
             ->allowAttribute('align', ['th', 'td', 'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'])
             ->allowAttribute('class', '*')
+            ->withAttributeSanitizer(new ReadmeClassSanitizer())
             ->allowLinkSchemes(['https', 'http', 'mailto'])
             ->forceAttribute('a', 'rel', 'nofollow noindex noopener external ugc')
             ->withAttributeSanitizer(new ReadmeLinkSanitizer($host, $owner.'/'.$repo, $basePath))
