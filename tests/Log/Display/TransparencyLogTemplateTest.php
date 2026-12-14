@@ -18,6 +18,7 @@ use App\Log\AuditLogEventType;
 use App\Log\Display\ActorDisplay;
 use App\Log\Display\Event\CanonicalUrlChangedDisplay;
 use App\Log\Display\Event\RemoteIdChangedDisplay;
+use App\Log\Display\Event\VersionReferenceChangeBlockedDisplay;
 use App\Log\Display\TransparencyLogDisplayFactory;
 use App\Log\TransparencyLogEventType;
 use App\Log\TransparencyLogScrubber;
@@ -57,6 +58,15 @@ class TransparencyLogTemplateTest extends IntegrationTestCase
 
             self::assertStringContainsString('<code>&lt;none&gt;</code> → <code>11</code>', $html, $display->getTemplateName());
         }
+    }
+
+    public function testMissingReferenceIsShownAsNone(): void
+    {
+        $display = new VersionReferenceChangeBlockedDisplay(TransparencyLogEventType::VersionReferenceChangeBlocked, new \DateTimeImmutable(), 'acme/widget', '1.0.0', null, 'abc123', new ActorDisplay(null, 'automation'));
+
+        $html = self::getService(Environment::class)->render($display->getTemplateName(), ['display' => $display]);
+
+        self::assertStringContainsString('From: <code>&lt;none&gt;</code>', $html);
     }
 
     #[DataProvider('projectedRecords')]
