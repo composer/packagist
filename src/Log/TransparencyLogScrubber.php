@@ -128,6 +128,8 @@ class TransparencyLogScrubber
                 'name' => Attribute::Scalar,
                 'repository_from' => Attribute::Scalar,
                 'repository_to' => Attribute::Scalar,
+                'remote_owner_id_from' => Attribute::Scalar,
+                'remote_owner_id_to' => Attribute::Scalar,
                 'actor' => Attribute::User,
             ],
             TransparencyLogEventType::RemoteIdChanged => [
@@ -135,6 +137,8 @@ class TransparencyLogScrubber
                 'repository' => Attribute::Scalar,
                 'remote_id_from' => Attribute::Scalar,
                 'remote_id_to' => Attribute::Scalar,
+                'remote_owner_id_from' => Attribute::Scalar,
+                'remote_owner_id_to' => Attribute::Scalar,
                 'reason' => Attribute::Scalar,
                 'actor' => Attribute::User,
             ],

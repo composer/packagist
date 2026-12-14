@@ -26,6 +26,8 @@ readonly class CanonicalUrlChangedDisplay extends AbstractLogDisplay
         public ?string $repositoryTo,
         ActorDisplay $actor,
         ?string $ip = null,
+        public ?string $remoteOwnerIdFrom = null,
+        public ?string $remoteOwnerIdTo = null,
     ) {
         parent::__construct($datetime, $actor, $ip);
     }

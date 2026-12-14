@@ -12,21 +12,25 @@
 
 namespace App\Tests\Log\Display;
 
+use App\Entity\AuditRecord;
+use App\Entity\User;
+use App\FilterList\FilterLists;
+use App\FilterList\FilterSources;
 use App\Log\AuditLogEventType;
 use App\Log\Display\AuditLogDisplayFactory;
 use App\Log\Display\Event\CanonicalUrlChangedDisplay;
 use App\Log\Display\Event\FilterListEntryAddedDisplay;
 use App\Log\Display\Event\FilterListEntryDeletedDisplay;
 use App\Log\Display\Event\FilterListEntryDisabledDisplay;
-use App\Log\Display\Event\FilterListEntryEnabledDisplay;
 use App\Log\Display\Event\FilterListEntryEditedDisplay;
+use App\Log\Display\Event\FilterListEntryEnabledDisplay;
 use App\Log\Display\Event\GenericUserDisplay;
 use App\Log\Display\Event\GitHubLinkedWithUserDisplay;
 use App\Log\Display\Event\OrganizationInvitationDisplay;
 use App\Log\Display\Event\PackageAbandonedDisplay;
 use App\Log\Display\Event\PackageDeletedDisplay;
-use App\Log\Display\Event\PackageWithRepositoryDisplay;
 use App\Log\Display\Event\PackageFrozenDisplay;
+use App\Log\Display\Event\PackageWithRepositoryDisplay;
 use App\Log\Display\Event\RemoteIdChangedDisplay;
 use App\Log\Display\Event\SecurityAdvisoryCreatedDisplay;
 use App\Log\Display\Event\SecurityAdvisoryEditedDisplay;
@@ -39,10 +43,6 @@ use App\Log\Display\Event\VersionDeletedDisplay;
 use App\Log\Display\Event\WebAuthnCredentialDisplay;
 use App\Security\WebAuthn\CredentialType;
 use App\SecurityAdvisory\GitHubRepositorySecurityAdvisoriesSource;
-use App\Entity\AuditRecord;
-use App\Entity\User;
-use App\FilterList\FilterLists;
-use App\FilterList\FilterSources;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\MockObject\Stub;
 use PHPUnit\Framework\TestCase;
@@ -192,6 +192,8 @@ class AuditLogDisplayFactoryTest extends TestCase
                 'name' => 'vendor/package',
                 'repository_from' => 'https://github.com/vendor/old-package',
                 'repository_to' => 'https://github.com/vendor/new-package',
+                'remote_owner_id_from' => '10',
+                'remote_owner_id_to' => '11',
                 'actor' => ['id' => 789, 'username' => 'maintainer'],
             ]
         );
@@ -202,6 +204,7 @@ class AuditLogDisplayFactoryTest extends TestCase
         self::assertSame('vendor/package', $display->packageName);
         self::assertSame('https://github.com/vendor/old-package', $display->repositoryFrom);
         self::assertSame('https://github.com/vendor/new-package', $display->repositoryTo);
+        self::assertSame(['10', '11'], [$display->remoteOwnerIdFrom, $display->remoteOwnerIdTo]);
         self::assertSame(789, $display->actor->id);
         self::assertSame('maintainer', $display->actor->username);
         self::assertSame(AuditLogEventType::CanonicalUrlChanged, $display->getType());
@@ -217,6 +220,8 @@ class AuditLogDisplayFactoryTest extends TestCase
                 'repository' => 'https://github.com/vendor/package',
                 'remote_id_from' => 'github.com/1',
                 'remote_id_to' => 'github.com/2',
+                'remote_owner_id_from' => '20',
+                'remote_owner_id_to' => '20',
                 'reason' => 'same_owner',
                 'actor' => 'automation',
             ]
@@ -229,6 +234,7 @@ class AuditLogDisplayFactoryTest extends TestCase
         self::assertSame('https://github.com/vendor/package', $display->repository);
         self::assertSame('github.com/1', $display->remoteIdFrom);
         self::assertSame('github.com/2', $display->remoteIdTo);
+        self::assertSame(['20', '20'], [$display->remoteOwnerIdFrom, $display->remoteOwnerIdTo]);
         self::assertSame('log.remote_id_change_reason.same_owner', $display->getReasonTranslationKey());
         self::assertSame(AuditLogEventType::RemoteIdChanged, $display->getType());
         self::assertSame('log/display/remote_id_changed.html.twig', $display->getTemplateName());

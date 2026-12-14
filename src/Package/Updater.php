@@ -226,8 +226,9 @@ class Updater
                 $description = $mismatch->describe($knownRemoteId, $remoteId);
 
                 if ($mismatch->verdict->adoptsNewId()) {
+                    $knownRemoteOwnerId = $package->remoteOwnerId;
                     $package->setRemoteId($remoteId, $remoteOwnerId);
-                    $em->persist(AuditRecord::remoteIdChanged($package, $knownRemoteId, $mismatch->verdict));
+                    $em->persist(AuditRecord::remoteIdChanged($package, $knownRemoteId, $knownRemoteOwnerId, $mismatch->verdict));
                     $io->writeError('<warning>'.$description.'</warning>');
                 } elseif (!$mismatch->verdict->freezes()) {
                     $io->writeError('<error>Skipping update: '.$description.', will retry on the next update.</error>');

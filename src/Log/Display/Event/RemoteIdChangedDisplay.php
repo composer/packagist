@@ -29,6 +29,8 @@ readonly class RemoteIdChangedDisplay extends AbstractLogDisplay
         public ?string $reason,
         ActorDisplay $actor,
         ?string $ip = null,
+        public ?string $remoteOwnerIdFrom = null,
+        public ?string $remoteOwnerIdTo = null,
     ) {
         parent::__construct($datetime, $actor, $ip);
     }

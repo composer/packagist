@@ -67,7 +67,7 @@ class PackageAuditRecordTest extends KernelTestCase
         $logs = $container->get(Connection::class)->fetchAllAssociative('SELECT * FROM audit_log ORDER BY id DESC');
         self::assertCount(2, $logs);
         self::assertSame(AuditLogEventType::CanonicalUrlChanged->value, $logs[0]['type']);
-        self::assertSame('{"name": "composer/composer", "actor": "unknown", "repository_to": "https://github.com/composer/packagist", "repository_from": "https://github.com/composer/composer"}', $logs[0]['attributes']);
+        self::assertSame('{"name": "composer/composer", "actor": "unknown", "repository_to": "https://github.com/composer/packagist", "repository_from": "https://github.com/composer/composer", "remote_owner_id_to": null, "remote_owner_id_from": null}', $logs[0]['attributes']);
 
         $em->remove($package);
         $em->flush();

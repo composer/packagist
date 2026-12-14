@@ -280,22 +280,26 @@ class UpdaterTest extends IntegrationTestCase
         self::assertStringContainsString('Skipped the check for repository security advisories, the GitHub repository id is not known yet', $io->getOutput());
     }
 
-    public function testGitHubUpdateFollowsARenamedOrTransferredRepository(): void
+    #[TestWith([100, 'https://github.com/new-owner/renamed'])]
+    #[TestWith([99, 'https://github.com/test/renamed'])]
+    public function testGitHubUpdateFollowsARenamedOrTransferredRepository(int $ownerId, string $newUrl): void
     {
         $package = self::createPackage('test/gh', 'https://github.com/test/gh', 'github.com/1234');
         $package->setRemoteId('github.com/1234', '99');
         $this->store($package);
 
-        $this->bindGitHubDriver('test/gh', ['id' => 1234, 'owner' => ['id' => 100], 'html_url' => 'https://github.com/new-owner/renamed', 'stargazers_count' => 42]);
+        $this->bindGitHubDriver('test/gh', ['id' => 1234, 'owner' => ['id' => $ownerId], 'html_url' => $newUrl, 'stargazers_count' => 42]);
         $io = new BufferIO();
         $this->updater->update($io, $this->config, $this->httpDownloader, $package, $this->repositoryMock);
 
-        self::assertSame('https://github.com/new-owner/renamed', $package->getRepository());
-        self::assertSame(['github.com/1234', '100'], [$package->getRemoteId(), $package->remoteOwnerId]);
+        self::assertSame($newUrl, $package->getRepository());
+        self::assertSame(['github.com/1234', (string) $ownerId], [$package->getRemoteId(), $package->remoteOwnerId]);
         self::assertFalse($package->isFrozen());
-        self::assertStringContainsString('Repository moved to https://github.com/new-owner/renamed, updating the package URL', $io->getOutput());
+        self::assertStringContainsString('Repository moved to '.$newUrl.', updating the package URL', $io->getOutput());
         $audit = $this->getEM()->getRepository(AuditRecord::class)->findOneBy(['type' => AuditLogEventType::CanonicalUrlChanged, 'packageId' => $package->getId()]);
         self::assertNotNull($audit);
+        self::assertSame(['https://github.com/test/gh', $newUrl], [$audit->attributes['repository_from'], $audit->attributes['repository_to']]);
+        self::assertSame(['99', (string) $ownerId], [$audit->attributes['remote_owner_id_from'], $audit->attributes['remote_owner_id_to']], 'A transfer changes the owner in the same flush as the URL');
     }
 
     #[TestWith(['https://github.com/test/GH'])]
@@ -355,6 +359,7 @@ class UpdaterTest extends IntegrationTestCase
     public function testGitHubUpdateAdoptsATrustedNewRepositoryId(): void
     {
         $package = self::createPackage('test/gh', 'https://github.com/test/gh', 'github.com/1234');
+        $package->setRemoteId('github.com/1234', '98');
         $this->store($package);
 
         $this->bindGitHubDriver('test/gh', ['id' => 5678, 'owner' => ['id' => 99], 'stargazers_count' => 42]);
@@ -376,6 +381,7 @@ class UpdaterTest extends IntegrationTestCase
         self::assertSame('github.com/1234', $audit->attributes['remote_id_from']);
         self::assertSame('github.com/5678', $audit->attributes['remote_id_to']);
         self::assertSame('grace_period', $audit->attributes['reason']);
+        self::assertSame(['98', '99'], [$audit->attributes['remote_owner_id_from'], $audit->attributes['remote_owner_id_to']]);
         self::assertSame('automation', $audit->attributes['actor']);
     }
 

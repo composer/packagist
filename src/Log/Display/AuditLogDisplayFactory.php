@@ -96,6 +96,8 @@ class AuditLogDisplayFactory extends AbstractLogDisplayFactory
                 $record->attributes['repository_to'],
                 $this->buildActor($record->attributes['actor']),
                 $record->ip,
+                $record->attributes['remote_owner_id_from'] ?? null,
+                $record->attributes['remote_owner_id_to'] ?? null,
             ),
             AuditLogEventType::RemoteIdChanged => new Event\RemoteIdChangedDisplay(
                 $record->type,
@@ -107,6 +109,8 @@ class AuditLogDisplayFactory extends AbstractLogDisplayFactory
                 $record->attributes['reason'] ?? null,
                 $this->buildActor($record->attributes['actor']),
                 $record->ip,
+                $record->attributes['remote_owner_id_from'] ?? null,
+                $record->attributes['remote_owner_id_to'] ?? null,
             ),
             AuditLogEventType::VersionCreated => new Event\VersionCreatedDisplay(
                 $record->type,

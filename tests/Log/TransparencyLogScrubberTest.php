@@ -385,27 +385,34 @@ class TransparencyLogScrubberTest extends TestCase
             ['name' => self::PACKAGE_NAME, 'repository' => self::REPOSITORY, 'actor' => self::ADMIN, 'user' => self::MAINTAINER],
         ];
 
+        // a transfer to another account
+        $transferredPackage = self::package();
+        $transferredPackage->setRemoteId('github.com/1', '11');
         yield 'canonical_url_changed' => [
             AuditLogEventType::CanonicalUrlChanged,
-            AuditRecord::canonicalUrlChange($package, $maintainer, 'https://github.com/acme/old-widget'),
+            AuditRecord::canonicalUrlChange($transferredPackage, $maintainer, 'https://github.com/acme/old-widget', '10'),
             [
                 'name' => self::PACKAGE_NAME,
                 'repository_from' => 'https://github.com/acme/old-widget',
                 'repository_to' => self::REPOSITORY,
+                'remote_owner_id_from' => '10',
+                'remote_owner_id_to' => '11',
                 'actor' => self::MAINTAINER,
             ],
         ];
 
         $movedPackage = self::package();
-        $movedPackage->setRemoteId('github.com/2');
+        $movedPackage->setRemoteId('github.com/2', '20');
         yield 'remote_id_changed' => [
             AuditLogEventType::RemoteIdChanged,
-            AuditRecord::remoteIdChanged($movedPackage, 'github.com/1', RemoteIdMismatchVerdict::SameOwner),
+            AuditRecord::remoteIdChanged($movedPackage, 'github.com/1', '20', RemoteIdMismatchVerdict::SameOwner),
             [
                 'name' => self::PACKAGE_NAME,
                 'repository' => self::REPOSITORY,
                 'remote_id_from' => 'github.com/1',
                 'remote_id_to' => 'github.com/2',
+                'remote_owner_id_from' => '20',
+                'remote_owner_id_to' => '20',
                 'reason' => 'same_owner',
                 'actor' => 'automation',
             ],
