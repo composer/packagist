@@ -36,6 +36,9 @@ class RemoteIdMismatchResolver
 
     public const LOW_DOWNLOADS_THRESHOLD = 1000;
 
+    /** A self-hosted server controls both ids it reports, so only these hosts' owner ids are trusted */
+    private const array OWNER_ID_HOSTS = ['gitlab.com', 'bitbucket.org', 'codeberg.org'];
+
     public function __construct(
         #[Autowire(service: 'http_client')]
         private readonly HttpClientInterface $httpClient,
@@ -60,8 +63,9 @@ class RemoteIdMismatchResolver
         $knownRepositoryId = GitHubRepositorySecurityAdvisoriesSource::getRepositoryId($knownRemoteId);
         if (null === $knownRepositoryId || null === GitHubRepositorySecurityAdvisoriesSource::getRepositoryId($newRemoteId)) {
             // other hosts are not asked whether the known repository still exists, so only a same-owner replacement is safe
-            $sameHost = strstr($knownRemoteId, '/', true) === strstr($newRemoteId, '/', true);
-            if ($sameHost && null !== $package->remoteOwnerId && null !== $newOwnerId) {
+            $host = strstr($newRemoteId, '/', true);
+            $trustedHost = strstr($knownRemoteId, '/', true) === $host && \in_array($host, self::OWNER_ID_HOSTS, true);
+            if ($trustedHost && null !== $package->remoteOwnerId && null !== $newOwnerId) {
                 return new RemoteIdMismatch($package->remoteOwnerId === $newOwnerId ? RemoteIdMismatchVerdict::SameOwner : RemoteIdMismatchVerdict::OwnerChanged);
             }
 

@@ -185,6 +185,17 @@ class RemoteIdMismatchResolverTest extends TestCase
         self::assertSame([], $this->requestedUrls);
     }
 
+    public function testOwnerIdsFromSelfHostedServersAreNotTrusted(): void
+    {
+        $package = self::createPackage('acme/pkg', 'https://git.example.org/acme/pkg', 'git.example.org/1');
+        $package->setRemoteId('git.example.org/1', '10');
+
+        $mismatch = $this->createResolver([])->resolve($package, 'git.example.org/2', '10');
+
+        self::assertSame(RemoteIdMismatchVerdict::Unsupported, $mismatch->verdict);
+        self::assertTrue($mismatch->verdict->freezes());
+    }
+
     public function testOwnerIdsFromAnotherHostAreNotCompared(): void
     {
         $package = self::createPackage('acme/pkg', 'https://gitlab.com/acme/pkg', 'gitlab.com/1');
