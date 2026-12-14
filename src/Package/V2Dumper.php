@@ -107,8 +107,8 @@ class V2Dumper
             'api-url' => $this->router->generate('api_security_advisories', [], UrlGeneratorInterface::ABSOLUTE_URL),
         ];
         $rootFileContents['providers-api'] = str_replace('VND/PKG', '%package%', $this->router->generate('view_providers', ['name' => 'VND/PKG', '_format' => 'json'], UrlGeneratorInterface::ABSOLUTE_URL));
-        $rootFileContents['warning'] = 'Support for Composer 1 has been shutdown on September 1st 2025. You should upgrade to Composer 2. See https://blog.packagist.com/shutting-down-packagist-org-support-for-composer-1-x/';
-        $rootFileContents['warning-versions'] = '<1.999';
+        $rootFileContents['warning'] = 'You are using an outdated version of Composer, which is missing security fixes. Upgrade to the latest Composer 2.x (or the latest 2.2 LTS if you are stuck on PHP 5.3-7.1) by running `composer self-update`. See https://getcomposer.org/download/';
+        $rootFileContents['warning-versions'] = '<2.2.30 || >=2.3 <2.10';
         $rootFileContents['providers'] = [];
         $rootFileContents['filter'] = [
             'metadata' => true,
