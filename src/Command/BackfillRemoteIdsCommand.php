@@ -38,6 +38,8 @@ class BackfillRemoteIdsCommand extends Command
 
     private const int BATCH_SIZE = 500;
     private const int MAX_RATE_LIMIT_WAIT = 3600;
+    /** Seconds between lookups, keeping GitHub under 3600 of the token's 5000 requests an hour for everything else */
+    private const int LOOKUP_INTERVAL = 1;
     private const array OUTCOMES = ['stored', 'owner added', 'gone', 'mismatch', 'unsupported', 'failed'];
 
     public function __construct(
@@ -105,6 +107,9 @@ class BackfillRemoteIdsCommand extends Command
 
                 try {
                     $result = $this->lookUp((string) $row['repository'], $progress, $errorOutput);
+                    if (RemoteRepositoryLookupOutcome::Unsupported !== $result) {
+                        $this->clock->sleep(self::LOOKUP_INTERVAL);
+                    }
                 } catch (RemoteRepositoryRateLimitedException $e) {
                     $progress->clear();
                     $errorOutput->writeln('<error>'.$e->getMessage().', resume with --from-id='.$id.'</error>');

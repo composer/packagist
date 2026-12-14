@@ -180,7 +180,7 @@ class BackfillRemoteIdsCommandTest extends IntegrationTestCase
 
         self::assertSame(Command::SUCCESS, $tester->getStatusCode());
         self::assertSame(['github.com/1', '10'], $this->getIds($package));
-        self::assertSame('2026-12-13 12:01:01', $this->clock->now()->format('Y-m-d H:i:s'));
+        self::assertSame('2026-12-13 12:01:02', $this->clock->now()->format('Y-m-d H:i:s'), 'The rate limit wait, then the pause after the lookup');
         self::assertStringContainsString('Rate limited by github.com, waiting 61s', $tester->getDisplay());
     }
 
@@ -199,7 +199,20 @@ class BackfillRemoteIdsCommandTest extends IntegrationTestCase
         self::assertSame(['github.com/1', '10'], $this->getIds($done));
         self::assertSame([null, null], $this->getIds($limited));
         self::assertStringContainsString('resume with --from-id='.$limited->getId(), $tester->getDisplay());
-        self::assertSame('2026-12-13 12:00:00', $this->clock->now()->format('Y-m-d H:i:s'));
+        self::assertSame('2026-12-13 12:00:01', $this->clock->now()->format('Y-m-d H:i:s'), 'Only the pause after the first lookup');
+    }
+
+    public function testPausesBetweenLookups(): void
+    {
+        $this->storePackage('test/one', 'https://github.com/test/one');
+        $this->storePackage('test/self-hosted', 'https://git.example.org/test/self-hosted.git');
+        $this->storePackage('test/two', 'https://github.com/test/two');
+        $this->respond('https://api.github.com/repos/test/one', ['id' => 1, 'owner' => ['id' => 10]]);
+        $this->respond('https://api.github.com/repos/test/two', 404);
+
+        $this->runBackfill([]);
+
+        self::assertSame('2026-12-13 12:00:02', $this->clock->now()->format('Y-m-d H:i:s'), 'One second after each request, none for URLs that are not looked up');
     }
 
     public function testRejectsAnInvalidFromId(): void
