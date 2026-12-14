@@ -279,6 +279,54 @@ class UpdaterTest extends IntegrationTestCase
         self::assertStringContainsString('Skipped the check for repository security advisories, the GitHub repository id is not known yet', $io->getOutput());
     }
 
+    public function testGitHubUpdateFollowsARenamedOrTransferredRepository(): void
+    {
+        $package = self::createPackage('test/gh', 'https://github.com/test/gh', 'github.com/1234');
+        $package->setRemoteId('github.com/1234', '99');
+        $this->store($package);
+
+        $this->bindGitHubDriver('test/gh', ['id' => 1234, 'owner' => ['id' => 100], 'html_url' => 'https://github.com/new-owner/renamed', 'stargazers_count' => 42]);
+        $io = new BufferIO();
+        $this->updater->update($io, $this->config, $this->httpDownloader, $package, $this->repositoryMock);
+
+        self::assertSame('https://github.com/new-owner/renamed', $package->getRepository());
+        self::assertSame(['github.com/1234', '100'], [$package->getRemoteId(), $package->remoteOwnerId]);
+        self::assertFalse($package->isFrozen());
+        self::assertStringContainsString('Repository moved to https://github.com/new-owner/renamed, updating the package URL', $io->getOutput());
+        $audit = $this->getEM()->getRepository(AuditRecord::class)->findOneBy(['type' => AuditLogEventType::CanonicalUrlChanged, 'packageId' => $package->getId()]);
+        self::assertNotNull($audit);
+    }
+
+    #[TestWith(['https://github.com/test/GH'])]
+    #[TestWith(['https://gitlab.com/test/elsewhere'])]
+    #[TestWith(['https://github.com/test/gh/tree/main'])]
+    public function testGitHubUpdateKeepsTheUrlUnlessTheRepositoryMovedOnGitHub(string $htmlUrl): void
+    {
+        $package = self::createPackage('test/gh', 'https://github.com/test/gh', 'github.com/1234');
+        $this->store($package);
+
+        $this->bindGitHubDriver('test/gh', ['id' => 1234, 'owner' => ['id' => 99], 'html_url' => $htmlUrl, 'stargazers_count' => 42]);
+        $this->updater->update($this->ioMock, $this->config, $this->httpDownloader, $package, $this->repositoryMock);
+
+        self::assertSame('https://github.com/test/gh', $package->getRepository());
+    }
+
+    public function testGitHubUpdateDoesNotFollowTheUrlToAnotherRepository(): void
+    {
+        $package = self::createPackage('test/gh', 'https://github.com/test/gh', 'github.com/1234');
+        $this->store($package);
+
+        $this->bindGitHubDriver('test/gh', ['id' => 5678, 'owner' => ['id' => 99], 'html_url' => 'https://github.com/test/other', 'stargazers_count' => 42]);
+        $resolver = $this->createStub(RemoteIdMismatchResolver::class);
+        $resolver->method('resolve')->willReturn(new RemoteIdMismatch(RemoteIdMismatchVerdict::OtherOwner, 'test/moved'));
+        $this->rebuildUpdater($this->createStub(PackageManager::class), remoteIdMismatchResolver: $resolver);
+
+        $this->updater->update($this->ioMock, $this->config, $this->httpDownloader, $package, $this->repositoryMock);
+
+        self::assertSame('https://github.com/test/gh', $package->getRepository());
+        self::assertTrue($package->isFrozen());
+    }
+
     public function testGitHubUpdateFreezesWhenTheMismatchCannotBeTrusted(): void
     {
         $package = self::createPackage('test/gh', 'https://github.com/test/gh', 'github.com/1234');
@@ -286,7 +334,7 @@ class UpdaterTest extends IntegrationTestCase
 
         $this->bindGitHubDriver('test/gh', ['id' => 5678, 'owner' => ['id' => 99], 'stargazers_count' => 42]);
         $resolver = $this->createMock(RemoteIdMismatchResolver::class);
-        $resolver->expects($this->once())->method('resolve')->with($package, 'github.com/5678', 99)->willReturn(new RemoteIdMismatch(RemoteIdMismatchVerdict::OtherOwner, 'test/moved'));
+        $resolver->expects($this->once())->method('resolve')->with($package, 'github.com/5678', '99')->willReturn(new RemoteIdMismatch(RemoteIdMismatchVerdict::OtherOwner, 'test/moved'));
         $this->rebuildUpdater($this->createStub(PackageManager::class), remoteIdMismatchResolver: $resolver);
 
         $io = new BufferIO();

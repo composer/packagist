@@ -12,7 +12,6 @@
 
 namespace App\Tests\Package;
 
-use App\Package\FoundRemoteRepository;
 use App\Package\RemoteRepositoryIdentity;
 use App\Package\RemoteRepositoryLookup;
 use App\Package\RemoteRepositoryLookupOutcome;
@@ -38,7 +37,7 @@ class RemoteRepositoryLookupTest extends TestCase
     {
         $result = $this->createLookup([new MockResponse(json_encode($response))])->lookup($url);
 
-        self::assertEquals(new FoundRemoteRepository(new RemoteRepositoryIdentity($remoteId, $ownerId)), $result);
+        self::assertEquals(new RemoteRepositoryIdentity($remoteId, $ownerId), $result);
         self::assertSame([$apiUrl], $this->requestedUrls);
     }
 
@@ -62,8 +61,8 @@ class RemoteRepositoryLookupTest extends TestCase
 
         $result = $this->createLookup([new MockResponse(json_encode($ids + $urlData))])->lookup($url);
 
-        self::assertInstanceOf(FoundRemoteRepository::class, $result);
-        self::assertSame($movedTo, $result->movedTo);
+        self::assertInstanceOf(RemoteRepositoryIdentity::class, $result);
+        self::assertSame($movedTo, $result->getMovedTo($url));
     }
 
     #[TestWith(['https://example.org/acme/pkg.git'])]

@@ -14,7 +14,7 @@ namespace App\Command;
 
 use App\Entity\Package;
 use App\Entity\PackageFreezeReason;
-use App\Package\FoundRemoteRepository;
+use App\Package\RemoteRepositoryIdentity;
 use App\Package\RemoteRepositoryLookup;
 use App\Package\RemoteRepositoryLookupOutcome;
 use App\Package\RemoteRepositoryRateLimitedException;
@@ -31,14 +31,14 @@ use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\ConsoleOutputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
 
-#[AsCommand(name: 'packagist:backfill-remote-ids', description: 'Looks up the repository and owner ids of packages, follows renamed repositories, and freezes packages whose repository is gone')]
+#[AsCommand(name: 'packagist:backfill-remote-ids', description: 'Looks up the repository and owner ids of packages that miss them, follows renamed repositories, and freezes packages whose repository is gone')]
 class BackfillRemoteIdsCommand extends Command
 {
     use DoctrineTrait;
 
     private const int BATCH_SIZE = 500;
     private const int MAX_RATE_LIMIT_WAIT = 3600;
-    private const array OUTCOMES = ['stored', 'owner added', 'owner updated', 'up to date', 'gone', 'mismatch', 'unsupported', 'failed'];
+    private const array OUTCOMES = ['stored', 'owner added', 'gone', 'mismatch', 'unsupported', 'failed'];
 
     public function __construct(
         private readonly Connection $connection,
@@ -55,7 +55,6 @@ class BackfillRemoteIdsCommand extends Command
         $this
             ->setDefinition([
                 new InputOption('from-id', null, InputOption::VALUE_REQUIRED, 'Start at this package id, to resume an interrupted run', '0'),
-                new InputOption('all', null, InputOption::VALUE_NONE, 'Also check packages whose ids are known, for renamed repositories and transferred owners'),
                 new InputOption('dry-run', null, InputOption::VALUE_NONE, 'Look the repositories up without changing anything'),
             ])
         ;
@@ -74,9 +73,8 @@ class BackfillRemoteIdsCommand extends Command
         $errorOutput = $output instanceof ConsoleOutputInterface ? $output->getErrorOutput() : $output;
 
         // a remote id mismatch is resolved by admins, the stored ids are what they compare against
-        $where = 'id >= :fromId AND (frozen IS NULL OR frozen != :mismatch) AND '
-            .($input->getOption('all') ? '(remoteOwnerId IS NULL OR remoteOwnerId != :gone)' : 'remoteOwnerId IS NULL');
-        $params = ['fromId' => $fromId, 'mismatch' => PackageFreezeReason::RemoteIdMismatch->value, 'gone' => Package::REMOTE_OWNER_GONE];
+        $where = 'remoteOwnerId IS NULL AND id >= :fromId AND (frozen IS NULL OR frozen != :mismatch)';
+        $params = ['fromId' => $fromId, 'mismatch' => PackageFreezeReason::RemoteIdMismatch->value];
         $total = (int) $this->connection->fetchOne('SELECT COUNT(*) FROM package WHERE '.$where, $params);
         if (0 === $total) {
             $errorOutput->writeln('Nothing to do');
@@ -94,7 +92,7 @@ class BackfillRemoteIdsCommand extends Command
         $mismatches = [];
         while (true) {
             $rows = $this->connection->fetchAllAssociative(
-                'SELECT id, name, repository, remoteId, remoteOwnerId, frozen FROM package WHERE '.$where.' ORDER BY id LIMIT '.self::BATCH_SIZE,
+                'SELECT id, name, repository, remoteId, frozen FROM package WHERE '.$where.' ORDER BY id LIMIT '.self::BATCH_SIZE,
                 $params,
             );
             if ([] === $rows) {
@@ -116,11 +114,11 @@ class BackfillRemoteIdsCommand extends Command
 
                 $outcome = $this->describe($row, $result);
                 ++$counts[$outcome];
-                if ('mismatch' === $outcome && $result instanceof FoundRemoteRepository) {
-                    $mismatches[] = $row['name'].': known '.$row['remoteId'].', found '.$result->identity->remoteId;
+                if ('mismatch' === $outcome && $result instanceof RemoteRepositoryIdentity) {
+                    $mismatches[] = $row['name'].': known '.$row['remoteId'].', found '.$result->remoteId;
                 }
 
-                $moveTo = $result instanceof FoundRemoteRepository && \in_array($outcome, ['stored', 'owner added', 'owner updated', 'up to date'], true) ? $result->movedTo : null;
+                $moveTo = $result instanceof RemoteRepositoryIdentity && \in_array($outcome, ['stored', 'owner added'], true) ? $result->getMovedTo((string) $row['repository']) : null;
                 $freeze = RemoteRepositoryLookupOutcome::Gone === $result && null === $row['frozen'];
                 $counts['url updated'] += (int) (null !== $moveTo);
                 $counts['frozen as gone'] += (int) $freeze;
@@ -156,7 +154,7 @@ class BackfillRemoteIdsCommand extends Command
     /**
      * @throws RemoteRepositoryRateLimitedException when the wait would be too long or of unknown length
      */
-    private function lookUp(string $repositoryUrl, ProgressBar $progress, OutputInterface $errorOutput): FoundRemoteRepository|RemoteRepositoryLookupOutcome
+    private function lookUp(string $repositoryUrl, ProgressBar $progress, OutputInterface $errorOutput): RemoteRepositoryIdentity|RemoteRepositoryLookupOutcome
     {
         while (true) {
             try {
@@ -180,7 +178,7 @@ class BackfillRemoteIdsCommand extends Command
      *
      * @return value-of<self::OUTCOMES>
      */
-    private function describe(array $row, FoundRemoteRepository|RemoteRepositoryLookupOutcome $result): string
+    private function describe(array $row, RemoteRepositoryIdentity|RemoteRepositoryLookupOutcome $result): string
     {
         if ($result instanceof RemoteRepositoryLookupOutcome) {
             return match ($result) {
@@ -190,22 +188,16 @@ class BackfillRemoteIdsCommand extends Command
             };
         }
 
-        $identity = $result->identity;
         if (null === $row['remoteId']) {
             // the crawler saw the repository deleted, so whatever is at the URL now was re-created and must not become the baseline
             return PackageFreezeReason::Gone->value === $row['frozen'] ? 'gone' : 'stored';
         }
-        if ($row['remoteId'] !== $identity->remoteId) {
+        if ($row['remoteId'] !== $result->remoteId) {
             return 'mismatch';
         }
-        if (null === $identity->ownerId) {
-            return null === $row['remoteOwnerId'] ? 'failed' : 'up to date';
-        }
-        if (null === $row['remoteOwnerId']) {
-            return 'owner added';
-        }
 
-        return $row['remoteOwnerId'] === $identity->ownerId ? 'up to date' : 'owner updated';
+        // the host did not name an owner, nothing to add
+        return null !== $result->ownerId ? 'owner added' : 'failed';
     }
 
     /**
@@ -213,17 +205,17 @@ class BackfillRemoteIdsCommand extends Command
      *
      * @param array<string, mixed> $row
      */
-    private function storeIds(array $row, FoundRemoteRepository|RemoteRepositoryLookupOutcome $result, string $outcome): void
+    private function storeIds(array $row, RemoteRepositoryIdentity|RemoteRepositoryLookupOutcome $result, string $outcome): void
     {
-        $identity = $result instanceof FoundRemoteRepository ? $result->identity : null;
+        $identity = $result instanceof RemoteRepositoryIdentity ? $result : null;
         match ($outcome) {
             'stored' => $this->connection->executeStatement(
                 'UPDATE package SET remoteId = :remoteId, remoteOwnerId = :ownerId WHERE id = :id AND remoteId IS NULL AND remoteOwnerId IS NULL',
                 ['id' => $row['id'], 'remoteId' => $identity?->remoteId, 'ownerId' => $identity?->ownerId],
             ),
-            'owner added', 'owner updated' => $this->connection->executeStatement(
-                'UPDATE package SET remoteOwnerId = :ownerId WHERE id = :id AND remoteId = :remoteId AND remoteOwnerId <=> :knownOwnerId',
-                ['id' => $row['id'], 'remoteId' => $identity?->remoteId, 'ownerId' => $identity?->ownerId, 'knownOwnerId' => $row['remoteOwnerId']],
+            'owner added' => $this->connection->executeStatement(
+                'UPDATE package SET remoteOwnerId = :ownerId WHERE id = :id AND remoteId = :remoteId AND remoteOwnerId IS NULL',
+                ['id' => $row['id'], 'remoteId' => $identity?->remoteId, 'ownerId' => $identity?->ownerId],
             ),
             'gone' => $this->connection->executeStatement(
                 'UPDATE package SET remoteOwnerId = :gone WHERE id = :id AND remoteOwnerId IS NULL',

@@ -62,7 +62,7 @@ class RemoteRepositoryIdentityTest extends TestCase
             ],
         ]);
 
-        self::assertEquals(new RemoteRepositoryIdentity('bitbucket.org/aaaa-1111', 'bbbb-2222'), RemoteRepositoryIdentity::fromDriver($driver));
+        self::assertEquals(new RemoteRepositoryIdentity('bitbucket.org/aaaa-1111', 'bbbb-2222', 'https://bitbucket.org/acme/pkg'), RemoteRepositoryIdentity::fromDriver($driver));
     }
 
     public function testForgejo(): void

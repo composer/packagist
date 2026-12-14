@@ -132,10 +132,10 @@ class BackfillRemoteIdsCommandTest extends IntegrationTestCase
     public function testFollowsRenamedRepositories(): void
     {
         $renamed = $this->storePackage('test/renamed', 'https://github.com/test/old-name');
-        $frozen = $this->storePackage('test/frozen', 'https://github.com/test/frozen-old', 'github.com/2', '20', PackageFreezeReason::Spam);
+        $frozen = $this->storePackage('test/frozen', 'https://github.com/test/frozen-old', 'github.com/2', freeze: PackageFreezeReason::Spam);
         $mismatch = $this->storePackage('test/mismatch', 'https://github.com/test/mismatch-old', 'github.com/3');
         // a transfer keeps the repository id on GitHub
-        $transferred = $this->storePackage('test/transferred', 'https://github.com/old-owner/transferred', 'github.com/5', '50');
+        $transferred = $this->storePackage('test/transferred', 'https://github.com/old-owner/transferred.git', 'github.com/5');
         $this->respond('https://api.github.com/repos/test/old-name', ['id' => 1, 'owner' => ['id' => 10], 'html_url' => 'https://github.com/test/new-name']);
         $this->respond('https://api.github.com/repos/test/frozen-old', ['id' => 2, 'owner' => ['id' => 20], 'html_url' => 'https://github.com/test/frozen-new']);
         $this->respond('https://api.github.com/repos/test/mismatch-old', ['id' => 4, 'owner' => ['id' => 40], 'html_url' => 'https://github.com/test/mismatch-new']);
@@ -143,39 +143,18 @@ class BackfillRemoteIdsCommandTest extends IntegrationTestCase
 
         $scheduler = $this->createMock(Scheduler::class);
         $scheduler->expects($this->exactly(2))->method('scheduleUpdate')->with($this->callback(static fn (Package $package) => \in_array($package->getId(), [$renamed->getId(), $transferred->getId()], true)), 'backfill remote ids', true, false, null, true);
-        $tester = $this->runBackfill(['--all' => true], $scheduler);
+        $tester = $this->runBackfill([], $scheduler);
 
         self::assertSame('https://github.com/test/new-name', $this->reload($renamed)->getRepository());
         self::assertSame(['github.com/1', '10'], $this->getIds($renamed), 'Moving keeps the remote id');
         self::assertSame('https://github.com/test/frozen-new', $this->reload($frozen)->getRepository(), 'Frozen packages follow too, without an update');
         self::assertSame('https://github.com/test/mismatch-old', $this->reload($mismatch)->getRepository(), 'Another repository is not followed');
-        self::assertSame('https://github.com/new-owner/transferred', $this->reload($transferred)->getRepository());
-        self::assertSame(['github.com/5', '51'], $this->getIds($transferred), 'A transfer updates the owner along with the URL');
+        self::assertSame('https://github.com/new-owner/transferred', $this->reload($transferred)->getRepository(), 'Normalized like any package URL');
+        self::assertSame(['github.com/5', '51'], $this->getIds($transferred), 'A transfer records the new owner along with the URL');
         self::assertStringContainsString('url updated: 3', $tester->getDisplay());
 
         $audit = $this->getEM()->getRepository(AuditRecord::class)->findOneBy(['type' => AuditLogEventType::CanonicalUrlChanged, 'packageId' => $renamed->getId()]);
         self::assertNotNull($audit);
-    }
-
-    public function testAllAlsoRefreshesPackagesWithKnownIds(): void
-    {
-        $transferred = $this->storePackage('test/transferred', 'https://github.com/test/transferred', 'github.com/1', '10');
-        $current = $this->storePackage('test/current', 'https://github.com/test/current', 'github.com/2', '20');
-        $markedGone = $this->storePackage('test/marked-gone', 'https://github.com/test/marked-gone', 'github.com/3', Package::REMOTE_OWNER_GONE);
-        $this->respond('https://api.github.com/repos/test/transferred', ['id' => 1, 'owner' => ['id' => 11]]);
-        $this->respond('https://api.github.com/repos/test/current', ['id' => 2, 'owner' => ['id' => 20]]);
-
-        $this->runBackfill([]);
-        self::assertSame([], $this->requestedUrls, 'Without --all only missing ids are looked up');
-
-        $tester = $this->runBackfill(['--all' => true]);
-
-        self::assertSame(['github.com/1', '11'], $this->getIds($transferred));
-        self::assertSame(['github.com/2', '20'], $this->getIds($current));
-        self::assertSame(['github.com/3', Package::REMOTE_OWNER_GONE], $this->getIds($markedGone));
-        self::assertNotContains('https://api.github.com/repos/test/marked-gone', $this->requestedUrls);
-        self::assertStringContainsString('owner updated: 1', $tester->getDisplay());
-        self::assertStringContainsString('up to date: 1', $tester->getDisplay());
     }
 
     public function testResumesFromTheGivenId(): void

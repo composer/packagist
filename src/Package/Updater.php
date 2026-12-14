@@ -245,6 +245,13 @@ class Updater
             }
         }
 
+        // GitHub and others redirect a renamed or transferred repository, follow it as long as it is the same one
+        if (null !== $identity && $package->getRemoteId() === $identity->remoteId && null !== $movedTo = $identity->getMovedTo($package->getRepository())) {
+            $io->writeError('Repository moved to '.$movedTo.', updating the package URL');
+            $package->moveRepositoryTo($movedTo);
+            $flags |= self::UPDATE_SOURCE_DIST_URL;
+        }
+
         $rootIdentifier = $driver->getRootIdentifier();
 
         // always update the master branch / root identifier, as in case a package gets archived
