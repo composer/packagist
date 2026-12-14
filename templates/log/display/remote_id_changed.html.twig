@@ -2,9 +2,9 @@
 
 <strong>{{ log.packageLink(display.packageName) }}</strong><br>
 {% if display.repository %}Repository: {{ display.repository }}<br>{% endif %}
-Repository ID: <code>{{ display.remoteIdFrom ?: '<none>' }}</code> → <code>{{ display.remoteIdTo ?: '<none>' }}</code><br>
+Repository ID: <code>{{ (display.remoteIdFrom ?: '<none>')|e }}</code> → <code>{{ (display.remoteIdTo ?: '<none>')|e }}</code><br>
 {% if display.remoteOwnerIdFrom == display.remoteOwnerIdTo %}{% if display.remoteOwnerIdTo %}Owner ID: <code>{{ display.remoteOwnerIdTo }}</code><br>{% endif %}
-{% else %}Owner ID: <code>{{ display.remoteOwnerIdFrom ?: '<none>' }}</code> → <code>{{ display.remoteOwnerIdTo ?: '<none>' }}</code><br>
+{% else %}Owner ID: <code>{{ (display.remoteOwnerIdFrom ?: '<none>')|e }}</code> → <code>{{ (display.remoteOwnerIdTo ?: '<none>')|e }}</code><br>
 {% endif %}
 {# raw value when it has no label #}
 {% if display.reasonTranslationKey %}Reason: {{ display.reasonTranslationKey|trans }}<br>

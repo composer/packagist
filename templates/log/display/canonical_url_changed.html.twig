@@ -3,6 +3,6 @@
 <strong>{{ log.packageLink(display.packageName) }}</strong><br>
 Repository: {{ display.repositoryFrom }} → {{ display.repositoryTo }}<br>
 {% if display.remoteOwnerIdFrom == display.remoteOwnerIdTo %}{% if display.remoteOwnerIdTo %}Owner ID: <code>{{ display.remoteOwnerIdTo }}</code><br>{% endif %}
-{% else %}Owner ID: <code>{{ display.remoteOwnerIdFrom ?: '<none>' }}</code> → <code>{{ display.remoteOwnerIdTo ?: '<none>' }}</code><br>
+{% else %}Owner ID: <code>{{ (display.remoteOwnerIdFrom ?: '<none>')|e }}</code> → <code>{{ (display.remoteOwnerIdTo ?: '<none>')|e }}</code><br>
 {% endif %}
 Changed by: {{ log.user(display.actor) }}
