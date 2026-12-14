@@ -12,6 +12,7 @@
 
 namespace App\Tests\Package;
 
+use App\Package\FoundRemoteRepository;
 use App\Package\RemoteRepositoryIdentity;
 use App\Package\RemoteRepositoryLookup;
 use App\Package\RemoteRepositoryLookupOutcome;
@@ -31,14 +32,38 @@ class RemoteRepositoryLookupTest extends TestCase
     #[TestWith(['https://github.com/acme/pkg', 'https://api.github.com/repos/acme/pkg', ['id' => 1, 'owner' => ['id' => 10]], 'github.com/1', '10'])]
     #[TestWith(['https://github.com/acme/pkg.git', 'https://api.github.com/repos/acme/pkg', ['id' => 1, 'owner' => ['id' => 10]], 'github.com/1', '10'])]
     #[TestWith(['https://gitlab.com/acme/sub/pkg', 'https://gitlab.com/api/v4/projects/acme%2Fsub%2Fpkg', ['id' => 1, 'namespace' => ['id' => 10]], 'gitlab.com/1', '10'])]
-    #[TestWith(['https://bitbucket.org/acme/pkg.git', 'https://api.bitbucket.org/2.0/repositories/acme/pkg?fields=uuid,workspace.uuid', ['uuid' => '{aaaa}', 'workspace' => ['uuid' => '{bbbb}']], 'bitbucket.org/aaaa', 'bbbb'])]
+    #[TestWith(['https://bitbucket.org/acme/pkg.git', 'https://api.bitbucket.org/2.0/repositories/acme/pkg?fields=uuid,workspace.uuid,links.html.href', ['uuid' => '{aaaa}', 'workspace' => ['uuid' => '{bbbb}']], 'bitbucket.org/aaaa', 'bbbb'])]
     #[TestWith(['https://codeberg.org/acme/pkg', 'https://codeberg.org/api/v1/repos/acme/pkg', ['id' => 1, 'owner' => ['id' => 10]], 'codeberg.org/1', '10'])]
     public function testLooksUpEachHost(string $url, string $apiUrl, array $response, string $remoteId, string $ownerId): void
     {
         $result = $this->createLookup([new MockResponse(json_encode($response))])->lookup($url);
 
-        self::assertEquals(new RemoteRepositoryIdentity($remoteId, $ownerId), $result);
+        self::assertEquals(new FoundRemoteRepository(new RemoteRepositoryIdentity($remoteId, $ownerId)), $result);
         self::assertSame([$apiUrl], $this->requestedUrls);
+    }
+
+    #[TestWith(['https://github.com/acme/pkg', ['html_url' => 'https://github.com/acme/renamed'], 'https://github.com/acme/renamed'])]
+    #[TestWith(['https://github.com/acme/pkg.git', ['html_url' => 'https://github.com/new-owner/pkg'], 'https://github.com/new-owner/pkg.git'])]
+    #[TestWith(['https://github.com/acme/pkg', ['html_url' => 'https://github.com/Acme/Pkg'], null])]
+    #[TestWith(['https://github.com/acme/pkg.git', ['html_url' => 'https://github.com/acme/pkg'], null])]
+    #[TestWith(['https://github.com/acme/pkg', ['html_url' => 'https://gitlab.com/acme/other'], null])]
+    #[TestWith(['https://github.com/acme/pkg', ['html_url' => 'https://github.com/acme/other/tree/main'], null])]
+    #[TestWith(['https://github.com/acme/pkg', [], null])]
+    #[TestWith(['https://gitlab.com/acme/pkg', ['web_url' => 'https://gitlab.com/acme/sub/renamed'], 'https://gitlab.com/acme/sub/renamed'])]
+    #[TestWith(['https://bitbucket.org/acme/pkg.git', ['links' => ['html' => ['href' => 'https://bitbucket.org/acme/renamed']]], 'https://bitbucket.org/acme/renamed.git'])]
+    public function testReportsMovedRepositoriesOnTheSameHost(string $url, array $urlData, ?string $movedTo): void
+    {
+        $host = parse_url($url, \PHP_URL_HOST);
+        $ids = match ($host) {
+            'bitbucket.org' => ['uuid' => '{aaaa}', 'workspace' => ['uuid' => '{bbbb}']],
+            'gitlab.com' => ['id' => 1, 'namespace' => ['id' => 10]],
+            default => ['id' => 1, 'owner' => ['id' => 10]],
+        };
+
+        $result = $this->createLookup([new MockResponse(json_encode($ids + $urlData))])->lookup($url);
+
+        self::assertInstanceOf(FoundRemoteRepository::class, $result);
+        self::assertSame($movedTo, $result->movedTo);
     }
 
     #[TestWith(['https://example.org/acme/pkg.git'])]

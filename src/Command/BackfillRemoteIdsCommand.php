@@ -14,11 +14,14 @@ namespace App\Command;
 
 use App\Entity\Package;
 use App\Entity\PackageFreezeReason;
-use App\Package\RemoteRepositoryIdentity;
+use App\Package\FoundRemoteRepository;
 use App\Package\RemoteRepositoryLookup;
 use App\Package\RemoteRepositoryLookupOutcome;
 use App\Package\RemoteRepositoryRateLimitedException;
+use App\Service\Scheduler;
+use App\Util\DoctrineTrait;
 use Doctrine\DBAL\Connection;
+use Doctrine\Persistence\ManagerRegistry;
 use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
@@ -28,15 +31,20 @@ use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\ConsoleOutputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
 
-#[AsCommand(name: 'packagist:backfill-remote-ids', description: 'Looks up the repository and owner ids of packages that miss them, and marks deleted repositories so they cannot be re-created unnoticed')]
+#[AsCommand(name: 'packagist:backfill-remote-ids', description: 'Looks up the repository and owner ids of packages, follows renamed repositories, and freezes packages whose repository is gone')]
 class BackfillRemoteIdsCommand extends Command
 {
+    use DoctrineTrait;
+
     private const int BATCH_SIZE = 500;
     private const int MAX_RATE_LIMIT_WAIT = 3600;
+    private const array OUTCOMES = ['stored', 'owner added', 'owner updated', 'up to date', 'gone', 'mismatch', 'unsupported', 'failed'];
 
     public function __construct(
         private readonly Connection $connection,
+        private readonly ManagerRegistry $doctrine,
         private readonly RemoteRepositoryLookup $lookup,
+        private readonly Scheduler $scheduler,
         private readonly ClockInterface $clock,
     ) {
         parent::__construct();
@@ -47,7 +55,8 @@ class BackfillRemoteIdsCommand extends Command
         $this
             ->setDefinition([
                 new InputOption('from-id', null, InputOption::VALUE_REQUIRED, 'Start at this package id, to resume an interrupted run', '0'),
-                new InputOption('dry-run', null, InputOption::VALUE_NONE, 'Look the repositories up without storing anything'),
+                new InputOption('all', null, InputOption::VALUE_NONE, 'Also check packages whose ids are known, for renamed repositories and transferred owners'),
+                new InputOption('dry-run', null, InputOption::VALUE_NONE, 'Look the repositories up without changing anything'),
             ])
         ;
     }
@@ -65,21 +74,27 @@ class BackfillRemoteIdsCommand extends Command
         $errorOutput = $output instanceof ConsoleOutputInterface ? $output->getErrorOutput() : $output;
 
         // a remote id mismatch is resolved by admins, the stored ids are what they compare against
-        $where = 'remoteOwnerId IS NULL AND id >= :fromId AND (frozen IS NULL OR frozen != :mismatch)';
-        $params = ['fromId' => $fromId, 'mismatch' => PackageFreezeReason::RemoteIdMismatch->value];
+        $where = 'id >= :fromId AND (frozen IS NULL OR frozen != :mismatch) AND '
+            .($input->getOption('all') ? '(remoteOwnerId IS NULL OR remoteOwnerId != :gone)' : 'remoteOwnerId IS NULL');
+        $params = ['fromId' => $fromId, 'mismatch' => PackageFreezeReason::RemoteIdMismatch->value, 'gone' => Package::REMOTE_OWNER_GONE];
         $total = (int) $this->connection->fetchOne('SELECT COUNT(*) FROM package WHERE '.$where, $params);
+        if (0 === $total) {
+            $errorOutput->writeln('Nothing to do');
+
+            return Command::SUCCESS;
+        }
 
         $progress = new ProgressBar($errorOutput, $total);
         $progress->setFormat('%current%/%max% [%bar%] %percent:3s%% %elapsed:6s%/%estimated:-6s% %message%');
         $progress->setMessage('starting');
         $progress->start();
 
-        $counts = array_fill_keys(['stored', 'owner added', 'marked gone', 'mismatch', 'unsupported', 'failed'], 0);
+        $counts = array_fill_keys([...self::OUTCOMES, 'url updated', 'frozen as gone'], 0);
         $lastId = null;
         $mismatches = [];
         while (true) {
             $rows = $this->connection->fetchAllAssociative(
-                'SELECT id, name, repository, remoteId, frozen FROM package WHERE '.$where.' ORDER BY id LIMIT '.self::BATCH_SIZE,
+                'SELECT id, name, repository, remoteId, remoteOwnerId, frozen FROM package WHERE '.$where.' ORDER BY id LIMIT '.self::BATCH_SIZE,
                 $params,
             );
             if ([] === $rows) {
@@ -99,10 +114,22 @@ class BackfillRemoteIdsCommand extends Command
                     return Command::FAILURE;
                 }
 
-                $outcome = $dryRun ? $this->describe($row, $result) : $this->store($row, $result);
+                $outcome = $this->describe($row, $result);
                 ++$counts[$outcome];
-                if ('mismatch' === $outcome && $result instanceof RemoteRepositoryIdentity) {
-                    $mismatches[] = $row['name'].': known '.$row['remoteId'].', found '.$result->remoteId;
+                if ('mismatch' === $outcome && $result instanceof FoundRemoteRepository) {
+                    $mismatches[] = $row['name'].': known '.$row['remoteId'].', found '.$result->identity->remoteId;
+                }
+
+                $moveTo = $result instanceof FoundRemoteRepository && \in_array($outcome, ['stored', 'owner added', 'owner updated', 'up to date'], true) ? $result->movedTo : null;
+                $freeze = RemoteRepositoryLookupOutcome::Gone === $result && null === $row['frozen'];
+                $counts['url updated'] += (int) (null !== $moveTo);
+                $counts['frozen as gone'] += (int) $freeze;
+
+                if (!$dryRun) {
+                    $this->storeIds($row, $result, $outcome);
+                    if (null !== $moveTo || $freeze) {
+                        $this->updatePackage($id, $moveTo, $freeze);
+                    }
                 }
 
                 $lastId = $id;
@@ -114,7 +141,7 @@ class BackfillRemoteIdsCommand extends Command
 
         $progress->finish();
         $errorOutput->writeln('');
-        $errorOutput->writeln(null !== $lastId ? 'Done, the last package id was '.$lastId : 'Nothing to do');
+        $errorOutput->writeln('Done, the last package id was '.$lastId);
 
         foreach ($mismatches as $mismatch) {
             $output->writeln('Remote id mismatch, left for the next update to resolve: '.$mismatch);
@@ -129,7 +156,7 @@ class BackfillRemoteIdsCommand extends Command
     /**
      * @throws RemoteRepositoryRateLimitedException when the wait would be too long or of unknown length
      */
-    private function lookUp(string $repositoryUrl, ProgressBar $progress, OutputInterface $errorOutput): RemoteRepositoryIdentity|RemoteRepositoryLookupOutcome
+    private function lookUp(string $repositoryUrl, ProgressBar $progress, OutputInterface $errorOutput): FoundRemoteRepository|RemoteRepositoryLookupOutcome
     {
         while (true) {
             try {
@@ -150,54 +177,85 @@ class BackfillRemoteIdsCommand extends Command
 
     /**
      * @param array<string, mixed> $row
-     */
-    private function store(array $row, RemoteRepositoryIdentity|RemoteRepositoryLookupOutcome $result): string
-    {
-        $outcome = $this->describe($row, $result);
-        // the conditions keep a concurrent update's ids, and never resurrect a repository marked gone
-        match ($outcome) {
-            'stored' => $this->connection->executeStatement(
-                'UPDATE package SET remoteId = :remoteId, remoteOwnerId = :ownerId WHERE id = :id AND remoteId IS NULL AND remoteOwnerId IS NULL',
-                ['id' => $row['id'], 'remoteId' => $result->remoteId ?? null, 'ownerId' => $result->ownerId ?? null],
-            ),
-            'owner added' => $this->connection->executeStatement(
-                'UPDATE package SET remoteOwnerId = :ownerId WHERE id = :id AND remoteId = :remoteId AND remoteOwnerId IS NULL',
-                ['id' => $row['id'], 'remoteId' => $result->remoteId ?? null, 'ownerId' => $result->ownerId ?? null],
-            ),
-            'marked gone' => $this->connection->executeStatement(
-                'UPDATE package SET remoteOwnerId = :gone WHERE id = :id AND remoteOwnerId IS NULL',
-                ['id' => $row['id'], 'gone' => Package::REMOTE_OWNER_GONE],
-            ),
-            default => null,
-        };
-
-        return $outcome;
-    }
-
-    /**
-     * @param array<string, mixed> $row
      *
-     * @return 'stored'|'owner added'|'marked gone'|'mismatch'|'unsupported'|'failed'
+     * @return value-of<self::OUTCOMES>
      */
-    private function describe(array $row, RemoteRepositoryIdentity|RemoteRepositoryLookupOutcome $result): string
+    private function describe(array $row, FoundRemoteRepository|RemoteRepositoryLookupOutcome $result): string
     {
         if ($result instanceof RemoteRepositoryLookupOutcome) {
             return match ($result) {
-                RemoteRepositoryLookupOutcome::Gone => 'marked gone',
+                RemoteRepositoryLookupOutcome::Gone => 'gone',
                 RemoteRepositoryLookupOutcome::Unsupported => 'unsupported',
                 RemoteRepositoryLookupOutcome::Failed => 'failed',
             };
         }
 
+        $identity = $result->identity;
         if (null === $row['remoteId']) {
             // the crawler saw the repository deleted, so whatever is at the URL now was re-created and must not become the baseline
-            return PackageFreezeReason::Gone->value === $row['frozen'] ? 'marked gone' : 'stored';
+            return PackageFreezeReason::Gone->value === $row['frozen'] ? 'gone' : 'stored';
         }
-        if ($row['remoteId'] !== $result->remoteId) {
+        if ($row['remoteId'] !== $identity->remoteId) {
             return 'mismatch';
         }
+        if (null === $identity->ownerId) {
+            return null === $row['remoteOwnerId'] ? 'failed' : 'up to date';
+        }
+        if (null === $row['remoteOwnerId']) {
+            return 'owner added';
+        }
 
-        // the host did not name an owner, nothing to add
-        return null !== $result->ownerId ? 'owner added' : 'failed';
+        return $row['remoteOwnerId'] === $identity->ownerId ? 'up to date' : 'owner updated';
+    }
+
+    /**
+     * The conditions keep what a concurrent update stored, and never resurrect a repository marked gone
+     *
+     * @param array<string, mixed> $row
+     */
+    private function storeIds(array $row, FoundRemoteRepository|RemoteRepositoryLookupOutcome $result, string $outcome): void
+    {
+        $identity = $result instanceof FoundRemoteRepository ? $result->identity : null;
+        match ($outcome) {
+            'stored' => $this->connection->executeStatement(
+                'UPDATE package SET remoteId = :remoteId, remoteOwnerId = :ownerId WHERE id = :id AND remoteId IS NULL AND remoteOwnerId IS NULL',
+                ['id' => $row['id'], 'remoteId' => $identity?->remoteId, 'ownerId' => $identity?->ownerId],
+            ),
+            'owner added', 'owner updated' => $this->connection->executeStatement(
+                'UPDATE package SET remoteOwnerId = :ownerId WHERE id = :id AND remoteId = :remoteId AND remoteOwnerId <=> :knownOwnerId',
+                ['id' => $row['id'], 'remoteId' => $identity?->remoteId, 'ownerId' => $identity?->ownerId, 'knownOwnerId' => $row['remoteOwnerId']],
+            ),
+            'gone' => $this->connection->executeStatement(
+                'UPDATE package SET remoteOwnerId = :gone WHERE id = :id AND remoteOwnerId IS NULL',
+                ['id' => $row['id'], 'gone' => Package::REMOTE_OWNER_GONE],
+            ),
+            default => null,
+        };
+    }
+
+    /**
+     * Goes through the entity so the URL change and the freeze are audited like any other
+     */
+    private function updatePackage(int $id, ?string $moveTo, bool $freeze): void
+    {
+        $em = $this->getEM();
+        $package = $em->find(Package::class, $id);
+        if (null === $package) {
+            return;
+        }
+
+        if (null !== $moveTo) {
+            $package->moveRepositoryTo($moveTo);
+        }
+        if ($freeze && !$package->isFrozen()) {
+            $package->freeze(PackageFreezeReason::Gone, 'The repository host reported it missing while backfilling remote ids');
+        }
+        $em->flush();
+
+        if (null !== $moveTo && !$package->isFrozen()) {
+            // rewrites the source and dist URLs of every version
+            $this->scheduler->scheduleUpdate($package, 'backfill remote ids', updateSourceDistUrl: true, forceDump: true);
+        }
+        $em->clear();
     }
 }

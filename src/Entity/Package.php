@@ -688,6 +688,15 @@ class Package
     }
 
     /**
+     * Follows the same repository to the URL its host now serves it at, unlike {@see setRepository()} keeping its remote id
+     */
+    public function moveRepositoryTo(string $url): void
+    {
+        $this->vcsDriver = null;
+        $this->repository = self::normalizeRepositoryUrl($url);
+    }
+
+    /**
      * Get repository
      *
      * @return string $repository

@@ -13,12 +13,16 @@
 namespace App\Tests\Command;
 
 use App\Command\BackfillRemoteIdsCommand;
+use App\Entity\AuditRecord;
 use App\Entity\Package;
 use App\Entity\PackageFreezeReason;
+use App\Log\AuditLogEventType;
 use App\Package\RemoteRepositoryLookup;
 use App\Service\FallbackGitHubAuthProvider;
+use App\Service\Scheduler;
 use App\Tests\IntegrationTestCase;
 use Doctrine\DBAL\Connection;
+use Doctrine\Persistence\ManagerRegistry;
 use PHPUnit\Framework\Attributes\TestWith;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\Console\Command\Command;
@@ -59,7 +63,7 @@ class BackfillRemoteIdsCommandTest extends IntegrationTestCase
         $this->respond('https://api.github.com/repos/test/new', ['id' => 1, 'owner' => ['id' => 10]]);
         $this->respond('https://gitlab.com/api/v4/projects/test%2Fknown', ['id' => 2, 'namespace' => ['id' => 20]]);
         $this->respond('https://api.github.com/repos/test/gone', 404);
-        $this->respond('https://api.bitbucket.org/2.0/repositories/test/gone-unknown?fields=uuid,workspace.uuid', 404);
+        $this->respond('https://api.bitbucket.org/2.0/repositories/test/gone-unknown?fields=uuid,workspace.uuid,links.html.href', 404);
         $this->respond('https://api.github.com/repos/test/moved', ['id' => 5, 'owner' => ['id' => 50]]);
         $this->respond('https://codeberg.org/api/v1/repos/test/failing', 500);
         $this->respond('https://api.github.com/repos/test/gone-frozen', 404);
@@ -84,7 +88,16 @@ class BackfillRemoteIdsCommandTest extends IntegrationTestCase
 
         $output = $tester->getDisplay();
         self::assertStringContainsString('Remote id mismatch, left for the next update to resolve: test/moved: known github.com/4, found github.com/5', $output);
-        foreach (['stored: 1', 'owner added: 2', 'marked gone: 4', 'mismatch: 1', 'unsupported: 1', 'failed: 1'] as $count) {
+        self::assertSame(PackageFreezeReason::Gone, $this->reload($gone)->getFreezeReason());
+        self::assertSame(PackageFreezeReason::Gone, $this->reload($goneUnknown)->getFreezeReason());
+        self::assertSame(PackageFreezeReason::RemoteIdMismatch, $this->reload($mismatchFrozen)->getFreezeReason());
+        self::assertFalse($this->reload($new)->isFrozen());
+        self::assertFalse($this->reload($failing)->isFrozen());
+        $audit = $this->getEM()->getRepository(AuditRecord::class)->findOneBy(['type' => AuditLogEventType::PackageFrozen, 'packageId' => $gone->getId()]);
+        self::assertNotNull($audit);
+        self::assertSame('The repository host reported it missing while backfilling remote ids', $audit->attributes['internalReason']);
+
+        foreach (['stored: 1', 'owner added: 2', 'gone: 4', 'mismatch: 1', 'unsupported: 1', 'failed: 1', 'frozen as gone: 2', 'url updated: 0'] as $count) {
             self::assertStringContainsString($count, $output);
         }
         self::assertStringContainsString('Done, the last package id was '.$cameBack->getId(), $output);
@@ -111,7 +124,58 @@ class BackfillRemoteIdsCommandTest extends IntegrationTestCase
         self::assertSame([null, null], $this->getIds($new));
         self::assertSame(['github.com/3', null], $this->getIds($gone));
         self::assertStringContainsString('[dry-run] stored: 1', $tester->getDisplay());
-        self::assertStringContainsString('[dry-run] marked gone: 1', $tester->getDisplay());
+        self::assertStringContainsString('[dry-run] gone: 1', $tester->getDisplay());
+        self::assertStringContainsString('[dry-run] frozen as gone: 1', $tester->getDisplay());
+        self::assertFalse($this->reload($gone)->isFrozen());
+    }
+
+    public function testFollowsRenamedRepositories(): void
+    {
+        $renamed = $this->storePackage('test/renamed', 'https://github.com/test/old-name');
+        $frozen = $this->storePackage('test/frozen', 'https://github.com/test/frozen-old', 'github.com/2', '20', PackageFreezeReason::Spam);
+        $mismatch = $this->storePackage('test/mismatch', 'https://github.com/test/mismatch-old', 'github.com/3');
+        // a transfer keeps the repository id on GitHub
+        $transferred = $this->storePackage('test/transferred', 'https://github.com/old-owner/transferred', 'github.com/5', '50');
+        $this->respond('https://api.github.com/repos/test/old-name', ['id' => 1, 'owner' => ['id' => 10], 'html_url' => 'https://github.com/test/new-name']);
+        $this->respond('https://api.github.com/repos/test/frozen-old', ['id' => 2, 'owner' => ['id' => 20], 'html_url' => 'https://github.com/test/frozen-new']);
+        $this->respond('https://api.github.com/repos/test/mismatch-old', ['id' => 4, 'owner' => ['id' => 40], 'html_url' => 'https://github.com/test/mismatch-new']);
+        $this->respond('https://api.github.com/repos/old-owner/transferred', ['id' => 5, 'owner' => ['id' => 51], 'html_url' => 'https://github.com/new-owner/transferred']);
+
+        $scheduler = $this->createMock(Scheduler::class);
+        $scheduler->expects($this->exactly(2))->method('scheduleUpdate')->with($this->callback(static fn (Package $package) => \in_array($package->getId(), [$renamed->getId(), $transferred->getId()], true)), 'backfill remote ids', true, false, null, true);
+        $tester = $this->runBackfill(['--all' => true], $scheduler);
+
+        self::assertSame('https://github.com/test/new-name', $this->reload($renamed)->getRepository());
+        self::assertSame(['github.com/1', '10'], $this->getIds($renamed), 'Moving keeps the remote id');
+        self::assertSame('https://github.com/test/frozen-new', $this->reload($frozen)->getRepository(), 'Frozen packages follow too, without an update');
+        self::assertSame('https://github.com/test/mismatch-old', $this->reload($mismatch)->getRepository(), 'Another repository is not followed');
+        self::assertSame('https://github.com/new-owner/transferred', $this->reload($transferred)->getRepository());
+        self::assertSame(['github.com/5', '51'], $this->getIds($transferred), 'A transfer updates the owner along with the URL');
+        self::assertStringContainsString('url updated: 3', $tester->getDisplay());
+
+        $audit = $this->getEM()->getRepository(AuditRecord::class)->findOneBy(['type' => AuditLogEventType::CanonicalUrlChanged, 'packageId' => $renamed->getId()]);
+        self::assertNotNull($audit);
+    }
+
+    public function testAllAlsoRefreshesPackagesWithKnownIds(): void
+    {
+        $transferred = $this->storePackage('test/transferred', 'https://github.com/test/transferred', 'github.com/1', '10');
+        $current = $this->storePackage('test/current', 'https://github.com/test/current', 'github.com/2', '20');
+        $markedGone = $this->storePackage('test/marked-gone', 'https://github.com/test/marked-gone', 'github.com/3', Package::REMOTE_OWNER_GONE);
+        $this->respond('https://api.github.com/repos/test/transferred', ['id' => 1, 'owner' => ['id' => 11]]);
+        $this->respond('https://api.github.com/repos/test/current', ['id' => 2, 'owner' => ['id' => 20]]);
+
+        $this->runBackfill([]);
+        self::assertSame([], $this->requestedUrls, 'Without --all only missing ids are looked up');
+
+        $tester = $this->runBackfill(['--all' => true]);
+
+        self::assertSame(['github.com/1', '11'], $this->getIds($transferred));
+        self::assertSame(['github.com/2', '20'], $this->getIds($current));
+        self::assertSame(['github.com/3', Package::REMOTE_OWNER_GONE], $this->getIds($markedGone));
+        self::assertNotContains('https://api.github.com/repos/test/marked-gone', $this->requestedUrls);
+        self::assertStringContainsString('owner updated: 1', $tester->getDisplay());
+        self::assertStringContainsString('up to date: 1', $tester->getDisplay());
     }
 
     public function testResumesFromTheGivenId(): void
@@ -191,7 +255,7 @@ class BackfillRemoteIdsCommandTest extends IntegrationTestCase
     /**
      * @param array<string, string|bool> $options
      */
-    private function runBackfill(array $options): CommandTester
+    private function runBackfill(array $options, ?Scheduler $scheduler = null): CommandTester
     {
         $httpClient = new MockHttpClient(function (string $method, string $url): MockResponse {
             $this->requestedUrls[] = $url;
@@ -203,10 +267,25 @@ class BackfillRemoteIdsCommandTest extends IntegrationTestCase
         });
         $lookup = new RemoteRepositoryLookup($httpClient, $this->createStub(FallbackGitHubAuthProvider::class), $this->clock);
 
-        $tester = new CommandTester(new BackfillRemoteIdsCommand(self::getContainer()->get(Connection::class), $lookup, $this->clock));
+        $tester = new CommandTester(new BackfillRemoteIdsCommand(
+            self::getContainer()->get(Connection::class),
+            self::getContainer()->get(ManagerRegistry::class),
+            $lookup,
+            $scheduler ?? $this->createStub(Scheduler::class),
+            $this->clock,
+        ));
         $tester->execute($options, ['capture_stderr_separately' => false]);
 
         return $tester;
+    }
+
+    private function reload(Package $package): Package
+    {
+        $reloaded = $this->getEM()->getRepository(Package::class)->find($package->getId());
+        self::assertNotNull($reloaded);
+        $this->getEM()->refresh($reloaded);
+
+        return $reloaded;
     }
 
     /**

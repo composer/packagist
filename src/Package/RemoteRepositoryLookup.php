@@ -36,25 +36,21 @@ class RemoteRepositoryLookup
     /**
      * @throws RemoteRepositoryRateLimitedException
      */
-    public function lookup(string $repositoryUrl): RemoteRepositoryIdentity|RemoteRepositoryLookupOutcome
+    public function lookup(string $repositoryUrl): FoundRemoteRepository|RemoteRepositoryLookupOutcome
     {
-        if (!Preg::isMatchStrictGroups('{^https://(github\.com|gitlab\.com|bitbucket\.org|codeberg\.org)/([^/?#]+(?:/[^/?#]+)+)/?$}i', $repositoryUrl, $match)) {
+        $parsed = self::parseUrl($repositoryUrl);
+        if (null === $parsed) {
             return RemoteRepositoryLookupOutcome::Unsupported;
         }
-        $host = strtolower($match[1]);
-        $fullPath = Preg::replace('{\.git$}i', '', $match[2]);
+        [$host, $fullPath] = $parsed;
         $segments = explode('/', $fullPath);
-        // only GitLab nests groups
-        if ('gitlab.com' !== $host && 2 !== \count($segments)) {
-            return RemoteRepositoryLookupOutcome::Unsupported;
-        }
         $path = implode('/', array_map(rawurlencode(...), $segments));
 
         $headers = [];
         $url = match ($host) {
             'github.com' => 'https://api.github.com/repos/'.$path,
             'gitlab.com' => 'https://gitlab.com/api/v4/projects/'.rawurlencode($fullPath),
-            'bitbucket.org' => 'https://api.bitbucket.org/2.0/repositories/'.$path.'?fields=uuid,workspace.uuid',
+            'bitbucket.org' => 'https://api.bitbucket.org/2.0/repositories/'.$path.'?fields=uuid,workspace.uuid,links.html.href',
             default => 'https://'.$host.'/api/v1/repos/'.$path,
         };
         if ('github.com' === $host) {
@@ -78,10 +74,53 @@ class RemoteRepositoryLookup
                 return RemoteRepositoryLookupOutcome::Failed;
             }
 
-            return RemoteRepositoryIdentity::fromApiResponse($host, $response->toArray()) ?? RemoteRepositoryLookupOutcome::Failed;
+            $data = $response->toArray();
+            $identity = RemoteRepositoryIdentity::fromApiResponse($host, $data);
+            if (null === $identity) {
+                return RemoteRepositoryLookupOutcome::Failed;
+            }
+
+            return new FoundRemoteRepository($identity, self::getMovedTo($repositoryUrl, $host, $fullPath, $data));
         } catch (ExceptionInterface) {
             return RemoteRepositoryLookupOutcome::Failed;
         }
+    }
+
+    /**
+     * @return array{string, string}|null the lowercased host and the repository path without .git
+     */
+    private static function parseUrl(string $url): ?array
+    {
+        if (!Preg::isMatchStrictGroups('{^https://(github\.com|gitlab\.com|bitbucket\.org|codeberg\.org)/([^/?#]+(?:/[^/?#]+)+)/?$}i', $url, $match)) {
+            return null;
+        }
+        $host = strtolower($match[1]);
+        $path = Preg::replace('{\.git$}i', '', $match[2]);
+        // only GitLab nests groups
+        if ('gitlab.com' !== $host && 2 !== substr_count($path, '/') + 1) {
+            return null;
+        }
+
+        return [$host, $path];
+    }
+
+    /**
+     * @param array<mixed> $data
+     */
+    private static function getMovedTo(string $requestedUrl, string $host, string $requestedPath, array $data): ?string
+    {
+        $url = match ($host) {
+            'gitlab.com' => $data['web_url'] ?? null,
+            'bitbucket.org' => $data['links']['html']['href'] ?? null,
+            default => $data['html_url'] ?? null,
+        };
+        // only a move within the same host is followed, whatever else the server claims
+        $parsed = \is_string($url) ? self::parseUrl(rtrim($url, '/')) : null;
+        if (null === $parsed || $parsed[0] !== $host || 0 === strcasecmp($parsed[1], $requestedPath)) {
+            return null;
+        }
+
+        return 'https://'.$host.'/'.$parsed[1].(str_ends_with(strtolower(rtrim($requestedUrl, '/')), '.git') ? '.git' : '');
     }
 
     private function getRetryAt(ResponseInterface $response): ?\DateTimeImmutable
