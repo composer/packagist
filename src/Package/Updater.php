@@ -227,9 +227,10 @@ class Updater
                 $description = $mismatch->describe($knownRemoteId, $remoteId);
 
                 if ($mismatch->verdict->adoptsNewId()) {
+                    $knownRemoteOwnerId = $package->remoteOwnerId;
                     $package->setRemoteId($remoteId, $remoteOwnerId);
+                    $em->persist(AuditRecord::remoteIdChanged($package, $knownRemoteId, $knownRemoteOwnerId, $mismatch->verdict));
                     $io->writeError('<warning>'.$description.'</warning>');
-                    $this->logger->warning('Adopted a new remote id for a package.', ['package' => $package->getName(), 'previous' => $knownRemoteId, 'new' => $remoteId, 'verdict' => $mismatch->verdict->value]);
                 } elseif (!$mismatch->verdict->freezes()) {
                     $io->writeError('<error>Skipping update: '.$description.', will retry on the next update.</error>');
 

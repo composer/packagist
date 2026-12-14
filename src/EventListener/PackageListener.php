@@ -100,7 +100,9 @@ class PackageListener
     {
         if ($event->hasChangedField('repository')) {
             // buffering things to be inserted in postUpdate once we can confirm it is done
-            $this->buffered[] = AuditRecord::canonicalUrlChange($package, $this->getUser(), $event->getOldValue('repository'));
+            // the owner changes in the same flush as the URL, after a transfer or an edit
+            $oldRemoteOwnerId = $event->hasChangedField('remoteOwnerId') ? $event->getOldValue('remoteOwnerId') : $package->remoteOwnerId;
+            $this->buffered[] = AuditRecord::canonicalUrlChange($package, $this->getUser(), $event->getOldValue('repository'), $oldRemoteOwnerId);
         }
 
         if ($event->hasChangedField('frozen')) {

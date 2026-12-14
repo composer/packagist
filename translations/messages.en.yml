@@ -226,6 +226,10 @@ log:
         maintainer: Deleted by maintainer
         admin: Removed by admin
         hidden: Hidden by admin
+    remote_id_change_reason:
+        same_owner: Previous repository has the same owner
+        low_downloads: Previous repository deleted
+        grace_period: Previous repository deleted
 
     type:
         maintainer_added: Maintainer added
@@ -233,6 +237,7 @@ log:
         package_transferred: Package transferred
         package_created: Package created
         canonical_url_changed: Canonical URL changed
+        remote_id_changed: Repository id changed
         package_abandoned: Package abandoned
         package_unabandoned: Package unabandoned
         package_frozen: Package frozen
