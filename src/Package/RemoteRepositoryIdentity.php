@@ -87,7 +87,7 @@ final readonly class RemoteRepositoryIdentity
     /**
      * @param array<mixed>|null $data the repository as the host's API returns it, any host not named is taken for Forgejo
      */
-    public static function fromApiResponse(string $host, ?array $data): ?self
+    private static function fromApiResponse(string $host, ?array $data): ?self
     {
         return match ($host) {
             'github.com' => self::create($host, $data['id'] ?? null, $data['owner']['id'] ?? null, $data['html_url'] ?? null),
