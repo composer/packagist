@@ -129,7 +129,7 @@ class GitHubSecurityAdvisoriesSourceTest extends TestCase
     {
         $client = new MockHttpClient(new MockResponse(json_encode(['data' => ['securityVulnerabilities' => [
             'nodes' => [
-                $this->graphQlPackageNode('GHSA-aaaa-aaaa-aaaa', 'vendor/package', '<= 2.4.0', 'CVE-2026-0001', 'Broken', '2026-12-01T10:00:00Z', patchedVersion: '2.4.0'),
+                $this->graphQlPackageNode('GHSA-aaaa-aaaa-aaaa', ' Vendor/Package ', '<= 2.4.0', 'CVE-2026-0001', 'Broken', '2026-12-01T10:00:00Z', patchedVersion: '2.4.0'),
                 $this->graphQlPackageNode('GHSA-aaaa-aaaa-aaaa', 'vendor/package', '>= 3.0, < 3.1', 'CVE-2026-0001', 'Broken', '2026-12-01T10:00:00Z'),
                 $this->graphQlPackageNode('GHSA-aaaa-aaaa-aaaa', 'vendor/package', '>= 4.0, < 4.1', 'CVE-2026-0001', 'Broken', '2026-12-01T10:00:00Z', patchedVersion: ' '),
                 $this->graphQlPackageNode('GHSA-aaaa-aaaa-aaaa', 'vendor/package', '>= 5.0', 'CVE-2026-0001', 'Broken', '2026-12-01T10:00:00Z', patchedVersion: '5.1.0'),
