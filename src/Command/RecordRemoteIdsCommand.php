@@ -59,11 +59,7 @@ class RecordRemoteIdsCommand extends Command
         }
         $errorOutput = $output instanceof ConsoleOutputInterface ? $output->getErrorOutput() : $output;
 
-        // packages created since their creation event has the ids, and later fills are recorded as they happen
-        $recorded = array_flip(array_map(intval(...), $this->connection->fetchFirstColumn(
-            'SELECT DISTINCT packageId FROM audit_log WHERE packageId IS NOT NULL AND (type = :recorded OR (type = :created AND JSON_CONTAINS_PATH(attributes, \'one\', \'$.remote_id\')))',
-            ['recorded' => AuditLogEventType::RemoteIdsRecorded->value, 'created' => AuditLogEventType::PackageCreated->value],
-        )));
+        $loggedIds = $this->getLatestLoggedIds();
 
         $where = '(remoteId IS NOT NULL OR remoteOwnerId IS NOT NULL) AND id > :lastId';
         $total = (int) $this->connection->fetchOne('SELECT COUNT(*) FROM package WHERE '.$where, ['lastId' => (int) $fromId - 1]);
@@ -94,7 +90,7 @@ class RecordRemoteIdsCommand extends Command
             $packages = $em->getRepository(Package::class)->findBy(['id' => $ids], ['id' => 'ASC']);
             foreach ($packages as $package) {
                 $progress->setMessage('id '.$package->getId().' '.$package->getName());
-                if (isset($recorded[$package->getId()])) {
+                if (($loggedIds[$package->getId()] ?? null) === [$package->getRemoteId(), $package->remoteOwnerId]) {
                     ++$counts['already recorded'];
                 } else {
                     $auditRecords->insert(AuditRecord::remoteIdsRecorded($package));
@@ -115,5 +111,43 @@ class RecordRemoteIdsCommand extends Command
         }
 
         return Command::SUCCESS;
+    }
+
+    /**
+     * The ids each package was last logged with. Ids filled in with SQL (the remote id backfill) are not logged,
+     * so they show up as a difference with the package's current ids.
+     *
+     * @return array<int, array{string|null, string|null}>
+     */
+    private function getLatestLoggedIds(): array
+    {
+        $rows = $this->connection->executeQuery(
+            'SELECT packageId, type, JSON_EXTRACT(attributes, \'$.remote_id\') AS remoteId, JSON_EXTRACT(attributes, \'$.remote_owner_id\') AS ownerId,
+                JSON_EXTRACT(attributes, \'$.remote_id_to\') AS remoteIdTo, JSON_EXTRACT(attributes, \'$.remote_owner_id_to\') AS ownerIdTo
+            FROM audit_log
+            WHERE packageId IS NOT NULL AND (type IN (:recorded, :changed) OR (type = :created AND JSON_CONTAINS_PATH(attributes, \'one\', \'$.remote_id\')))
+            ORDER BY id',
+            [
+                'recorded' => AuditLogEventType::RemoteIdsRecorded->value,
+                'changed' => AuditLogEventType::RemoteIdChanged->value,
+                'created' => AuditLogEventType::PackageCreated->value,
+            ],
+        );
+
+        $decode = static function (mixed $json): ?string {
+            $value = null === $json ? null : json_decode((string) $json, flags: \JSON_THROW_ON_ERROR);
+
+            return \is_scalar($value) ? (string) $value : null;
+        };
+        $logged = [];
+        foreach ($rows->iterateAssociative() as $row) {
+            $changed = AuditLogEventType::RemoteIdChanged->value === $row['type'];
+            $logged[(int) $row['packageId']] = [
+                $decode($changed ? $row['remoteIdTo'] : $row['remoteId']),
+                $decode($changed ? $row['ownerIdTo'] : $row['ownerId']),
+            ];
+        }
+
+        return $logged;
     }
 }

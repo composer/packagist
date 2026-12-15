@@ -13,8 +13,11 @@
 namespace App\Tests\Command;
 
 use App\Command\RecordRemoteIdsCommand;
+use App\Entity\AuditRecord;
+use App\Entity\AuditRecordRepository;
 use App\Entity\Package;
 use App\Log\AuditLogEventType;
+use App\Package\RemoteIdMismatchVerdict;
 use App\Tests\IntegrationTestCase;
 use Doctrine\DBAL\Connection;
 use Doctrine\Persistence\ManagerRegistry;
@@ -56,6 +59,32 @@ class RecordRemoteIdsCommandTest extends IntegrationTestCase
         self::assertSame(Command::SUCCESS, $tester->getStatusCode());
         self::assertCount(1, $this->getRecordedIds($package));
         self::assertStringContainsString('recorded: 0', $tester->getDisplay());
+    }
+
+    public function testRecordsIdsFilledInWithoutBeingLogged(): void
+    {
+        $ownerFilledLater = $this->storePackage('test/owner-filled-later', 'github.com/2', null);
+        $changed = $this->storePackage('test/changed', 'github.com/3', '30');
+        $this->forgetCreationIds();
+        // its creation event logs that it had no ids
+        $createdWithoutIds = $this->storePackage('test/created-without-ids', null, null);
+        $this->runRecord([]);
+
+        // the remote id backfill writes with SQL, which logs nothing
+        $connection = self::getContainer()->get(Connection::class);
+        $connection->executeStatement('UPDATE package SET remoteId = :remoteId, remoteOwnerId = :ownerId WHERE id = :id', ['remoteId' => 'github.com/1', 'ownerId' => '10', 'id' => $createdWithoutIds->getId()]);
+        $connection->executeStatement('UPDATE package SET remoteOwnerId = :ownerId WHERE id = :id', ['ownerId' => '20', 'id' => $ownerFilledLater->getId()]);
+        // an id change logged by the Updater
+        $connection->executeStatement('UPDATE package SET remoteId = :remoteId, remoteOwnerId = :ownerId WHERE id = :id', ['remoteId' => 'github.com/4', 'ownerId' => '30', 'id' => $changed->getId()]);
+        $changed->setRemoteId('github.com/4', '30');
+        self::getContainer()->get(AuditRecordRepository::class)->insert(AuditRecord::remoteIdChanged($changed, 'github.com/3', '30', RemoteIdMismatchVerdict::SameOwner));
+
+        $tester = $this->runRecord([]);
+
+        self::assertSame([['github.com/1', '10']], $this->getRecordedIds($createdWithoutIds));
+        self::assertSame([['github.com/2', null], ['github.com/2', '20']], $this->getRecordedIds($ownerFilledLater));
+        self::assertSame([['github.com/3', '30']], $this->getRecordedIds($changed), 'The id change already logs the current ids');
+        self::assertStringContainsString('recorded: 2', $tester->getDisplay());
     }
 
     public function testResumesFromTheGivenId(): void
