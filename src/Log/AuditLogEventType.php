@@ -22,6 +22,8 @@ enum AuditLogEventType: string implements LogEventType
     // package management
     case PackageCreated = 'package_created';
     case CanonicalUrlChanged = 'canonical_url_changed';
+    case RemoteIdChanged = 'remote_id_changed';
+    case RemoteIdsRecorded = 'remote_ids_recorded';
     case PackageAbandoned = 'package_abandoned';
     case PackageUnabandoned = 'package_unabandoned';
     case PackageFrozen = 'package_frozen';
@@ -114,7 +116,7 @@ enum AuditLogEventType: string implements LogEventType
     {
         return match ($this) {
             self::MaintainerAdded, self::MaintainerRemoved, self::PackageTransferred => 'ownership',
-            self::PackageCreated, self::PackageDeleted, self::CanonicalUrlChanged,
+            self::PackageCreated, self::PackageDeleted, self::CanonicalUrlChanged, self::RemoteIdChanged, self::RemoteIdsRecorded,
             self::PackageAbandoned, self::PackageUnabandoned, self::PackageFrozen, self::PackageUnfrozen => 'package',
             self::VersionCreated, self::VersionDeleted,
             self::VersionReferenceChangeBlocked, self::VersionSoftDeleted, self::VersionRecovered => 'version',

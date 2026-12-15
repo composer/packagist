@@ -65,7 +65,7 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
 
             return $this->jsonResponse([
                 $this->advisory('GHSA-aaaa-aaaa-aaaa', 'CVE-2026-0001', [
-                    ['composer', 'acme/forms', '>= 4.0.0, < 4.17.1'],
+                    ['composer', ' Acme/Forms ', '>= 4.0.0, < 4.17.1'],
                     ['composer', 'acme/forms', '>= 5.0.0, < 5.12.1'],
                     ['composer', 'acme/actions', '< 5.12.1'],
                     ['composer', 'acme/tables', '>= 3.0.0-RC1', '3.7.0'],
@@ -200,7 +200,7 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
             $this->advisory('GHSA-aaaa-aaaa-aaaa', null, [
                 ['composer', 'acme/forms', '< 1.0'],
                 ['composer', 'victim/framework', '< 99.0'],
-                ['composer', 'split/forms', '< 1.0'],
+                ['composer', ' Split/Forms ', '< 1.0'],
                 ['composer', 'split/other', '< 1.0'],
                 ['npm', 'acme/forms', '< 2.0'],
                 ['composer', 'acme/unknown-range', null],
@@ -307,7 +307,7 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
         $this->assertNotNull($result);
         $this->assertSame(['GHSA-pppp-pppp-pppp'], array_map(static fn ($advisory) => $advisory->id, $result['advisories']->getAdvisoriesForPackageName('acme/forms')));
         // the same key the updater computes, so a withdrawal is noticed and the draft is not
-        $this->assertSame('v5:GHSA-wwww-wwww-wwww@2026-12-02T00:00:00Z', $result['changeKey']);
+        $this->assertSame('v6:GHSA-wwww-wwww-wwww@2026-12-02T00:00:00Z', $result['changeKey']);
         $this->assertSame($result['changeKey'], GitHubRepositorySecurityAdvisoriesSource::getChangeKey([$draft, $withdrawn, $published]));
         // every listed id is covered by the result, so the withdrawn one is removed and the draft has nothing to remove
         $this->assertSame(['GHSA-dddd-dddd-dddd', 'GHSA-wwww-wwww-wwww', 'GHSA-pppp-pppp-pppp'], $result['listedIds']);

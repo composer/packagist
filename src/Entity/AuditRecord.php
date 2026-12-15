@@ -19,6 +19,7 @@ use App\Audit\VersionDeletionReason;
 use App\Log\ActorLabel;
 use App\Log\AuditLogEventType;
 use App\Log\Display\OrganizationDisplay;
+use App\Package\RemoteIdMismatchVerdict;
 use Composer\Pcre\Preg;
 use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\Mapping as ORM;
@@ -152,7 +153,7 @@ class AuditRecord
 
     public static function packageCreated(Package $package, ?User $actor, ?User $maintainer = null): self
     {
-        $attributes = ['name' => $package->getName(), 'repository' => $package->getRepository(), 'actor' => self::getUserData($actor)];
+        $attributes = ['name' => $package->getName(), 'repository' => $package->getRepository(), 'remote_id' => $package->getRemoteId(), 'remote_owner_id' => $package->remoteOwnerId, 'actor' => self::getUserData($actor)];
         // only set when a moderator created the package for someone else, so the record shape stays
         // unchanged for ordinary submissions
         if ($maintainer !== null) {
@@ -405,14 +406,37 @@ class AuditRecord
         );
     }
 
-    public static function canonicalUrlChange(Package $package, ?User $actor, string $oldRepository): self
+    public static function canonicalUrlChange(Package $package, ?User $actor, string $oldRepository, ?string $oldRemoteOwnerId = null): self
     {
         return new self(
             AuditLogEventType::CanonicalUrlChanged,
-            ['name' => $package->getName(), 'repository_from' => $oldRepository, 'repository_to' => $package->getRepository(), 'actor' => self::getUserData($actor)],
+            ['name' => $package->getName(), 'repository_from' => $oldRepository, 'repository_to' => $package->getRepository(), 'remote_owner_id_from' => $oldRemoteOwnerId, 'remote_owner_id_to' => $package->remoteOwnerId, 'actor' => self::getUserData($actor)],
             $actor?->getId(),
             $package->getVendor(),
             $package->getId()
+        );
+    }
+
+    public static function remoteIdChanged(Package $package, string $oldRemoteId, ?string $oldRemoteOwnerId, RemoteIdMismatchVerdict $verdict): self
+    {
+        return new self(
+            AuditLogEventType::RemoteIdChanged,
+            ['name' => $package->getName(), 'repository' => $package->getRepository(), 'remote_id_from' => $oldRemoteId, 'remote_id_to' => $package->getRemoteId(), 'remote_owner_id_from' => $oldRemoteOwnerId, 'remote_owner_id_to' => $package->remoteOwnerId, 'reason' => $verdict->value, 'actor' => self::getUserData(null, ActorLabel::Automation)],
+            vendor: $package->getVendor(),
+            packageId: $package->getId()
+        );
+    }
+
+    /**
+     * Ids that became known without replacing a known id, or the ids a package had when they were first logged.
+     */
+    public static function remoteIdsRecorded(Package $package): self
+    {
+        return new self(
+            AuditLogEventType::RemoteIdsRecorded,
+            ['name' => $package->getName(), 'repository' => $package->getRepository(), 'remote_id' => $package->getRemoteId(), 'remote_owner_id' => $package->remoteOwnerId, 'actor' => self::getUserData(null, ActorLabel::Automation)],
+            vendor: $package->getVendor(),
+            packageId: $package->getId()
         );
     }
 

@@ -278,7 +278,7 @@ class GitHubSecurityAdvisoriesSource implements SecurityAdvisorySourceInterface
                     continue;
                 }
 
-                $packageName = strtolower($node['package']['name']);
+                $packageName = strtolower(trim($node['package']['name']));
 
                 // Record advisories withdrawn at the source so existing DB entries can be removed.
                 // These are kept out of $advisoryMap and $foundPackageCves so a live advisory for

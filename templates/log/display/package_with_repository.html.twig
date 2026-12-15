@@ -2,5 +2,7 @@
 
 <strong>{{ log.packageLink(display.packageName) }}</strong><br>
 {% if display.repository %}Repository: {{ display.repository }}<br>{% endif %}
+{% if display.remoteId %}Repository ID: <code>{{ display.remoteId }}</code><br>{% endif %}
+{% if display.remoteOwnerId %}Owner ID: <code>{{ display.remoteOwnerId }}</code><br>{% endif %}
 {% if display.maintainer %}Maintainer: {{ log.user(display.maintainer) }}<br>{% endif %}
 By: {{ log.user(display.actor) }}

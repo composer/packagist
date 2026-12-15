@@ -17,7 +17,7 @@ use App\Log\Display\ActorDisplay;
 use App\Log\LogEventType;
 
 /**
- * Package events whose only detail is the repository URL: created / unabandoned / unfrozen.
+ * Package events whose only details are the repository and its ids: created / repository ids recorded / unabandoned / unfrozen.
  */
 readonly class PackageWithRepositoryDisplay extends AbstractLogDisplay
 {
@@ -30,6 +30,8 @@ readonly class PackageWithRepositoryDisplay extends AbstractLogDisplay
         public ?ActorDisplay $maintainer,
         ActorDisplay $actor,
         ?string $ip = null,
+        public ?string $remoteId = null,
+        public ?string $remoteOwnerId = null,
     ) {
         parent::__construct($datetime, $actor, $ip);
     }

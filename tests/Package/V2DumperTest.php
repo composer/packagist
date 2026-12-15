@@ -100,6 +100,11 @@ class V2DumperTest extends IntegrationTestCase
         $data = json_decode((string) file_get_contents($packagesJson), true);
         $this->assertTrue($data['filter']['metadata']);
         $this->assertSame(['enabled' => true], $data['filter']['lists']['malware']);
+
+        // the CDN reports times in 1/10000 s, the file mtime must be in seconds
+        clearstatcache();
+        $this->assertSame(1606210610, filemtime($packagesJson));
+        $this->assertSame(1606210610, filemtime($packagesJson.'.gz'));
     }
 
     public function testDumpPackageMetadata(): void

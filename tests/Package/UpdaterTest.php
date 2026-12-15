@@ -239,6 +239,7 @@ class UpdaterTest extends IntegrationTestCase
         self::assertSame('99', $package->remoteOwnerId);
         self::assertFalse($package->isFrozen());
         self::assertSame(42, $package->getGitHubStars());
+        self::assertSame([], $this->getEM()->getRepository(AuditRecord::class)->findBy(['type' => AuditLogEventType::RemoteIdChanged]));
     }
 
     public function testGitHubUpdateTracksTheOwnerOfTheKnownRepository(): void
@@ -280,22 +281,26 @@ class UpdaterTest extends IntegrationTestCase
         self::assertStringContainsString('Skipped the check for repository security advisories, the GitHub repository id is not known yet', $io->getOutput());
     }
 
-    public function testGitHubUpdateFollowsARenamedOrTransferredRepository(): void
+    #[TestWith([100, 'https://github.com/new-owner/renamed'])]
+    #[TestWith([99, 'https://github.com/test/renamed'])]
+    public function testGitHubUpdateFollowsARenamedOrTransferredRepository(int $ownerId, string $newUrl): void
     {
         $package = self::createPackage('test/gh', 'https://github.com/test/gh', 'github.com/1234');
         $package->setRemoteId('github.com/1234', '99');
         $this->store($package);
 
-        $this->bindGitHubDriver('test/gh', ['id' => 1234, 'owner' => ['id' => 100], 'html_url' => 'https://github.com/new-owner/renamed', 'stargazers_count' => 42]);
+        $this->bindGitHubDriver('test/gh', ['id' => 1234, 'owner' => ['id' => $ownerId], 'html_url' => $newUrl, 'stargazers_count' => 42]);
         $io = new BufferIO();
         $this->updater->update($io, $this->config, $this->httpDownloader, $package, $this->repositoryMock);
 
-        self::assertSame('https://github.com/new-owner/renamed', $package->getRepository());
-        self::assertSame(['github.com/1234', '100'], [$package->getRemoteId(), $package->remoteOwnerId]);
+        self::assertSame($newUrl, $package->getRepository());
+        self::assertSame(['github.com/1234', (string) $ownerId], [$package->getRemoteId(), $package->remoteOwnerId]);
         self::assertFalse($package->isFrozen());
-        self::assertStringContainsString('Repository moved to https://github.com/new-owner/renamed, updating the package URL', $io->getOutput());
+        self::assertStringContainsString('Repository moved to '.$newUrl.', updating the package URL', $io->getOutput());
         $audit = $this->getEM()->getRepository(AuditRecord::class)->findOneBy(['type' => AuditLogEventType::CanonicalUrlChanged, 'packageId' => $package->getId()]);
         self::assertNotNull($audit);
+        self::assertSame(['https://github.com/test/gh', $newUrl], [$audit->attributes['repository_from'], $audit->attributes['repository_to']]);
+        self::assertSame(['99', (string) $ownerId], [$audit->attributes['remote_owner_id_from'], $audit->attributes['remote_owner_id_to']], 'A transfer changes the owner in the same flush as the URL');
     }
 
     #[TestWith(['https://github.com/test/GH'])]
@@ -349,11 +354,13 @@ class UpdaterTest extends IntegrationTestCase
         $audit = $this->getEM()->getRepository(AuditRecord::class)->findOneBy(['type' => AuditLogEventType::PackageFrozen, 'packageId' => $package->getId()]);
         self::assertNotNull($audit);
         self::assertSame('Repository github.com/1234 now lives at test/moved, the package URL points to github.com/5678 from another owner', $audit->attributes['internalReason']);
+        self::assertSame([], $this->getEM()->getRepository(AuditRecord::class)->findBy(['type' => AuditLogEventType::RemoteIdChanged]));
     }
 
     public function testGitHubUpdateAdoptsATrustedNewRepositoryId(): void
     {
         $package = self::createPackage('test/gh', 'https://github.com/test/gh', 'github.com/1234');
+        $package->setRemoteId('github.com/1234', '98');
         $this->store($package);
 
         $this->bindGitHubDriver('test/gh', ['id' => 5678, 'owner' => ['id' => 99], 'stargazers_count' => 42]);
@@ -369,6 +376,14 @@ class UpdaterTest extends IntegrationTestCase
         self::assertSame('99', $package->remoteOwnerId);
         self::assertFalse($package->isFrozen());
         self::assertSame(42, $package->getGitHubStars());
+
+        $audit = $this->getEM()->getRepository(AuditRecord::class)->findOneBy(['type' => AuditLogEventType::RemoteIdChanged, 'packageId' => $package->getId()]);
+        self::assertNotNull($audit);
+        self::assertSame('github.com/1234', $audit->attributes['remote_id_from']);
+        self::assertSame('github.com/5678', $audit->attributes['remote_id_to']);
+        self::assertSame('grace_period', $audit->attributes['reason']);
+        self::assertSame(['98', '99'], [$audit->attributes['remote_owner_id_from'], $audit->attributes['remote_owner_id_to']]);
+        self::assertSame('automation', $audit->attributes['actor']);
     }
 
     public function testGitHubUpdateRecoversTheOwnerOfARepositoryMarkedGoneThatCameBack(): void
@@ -420,6 +435,7 @@ class UpdaterTest extends IntegrationTestCase
         self::assertSame('github.com/1234', $package->getRemoteId());
         self::assertFalse($package->isFrozen());
         self::assertNull($package->getGitHubStars());
+        self::assertSame([], $this->getEM()->getRepository(AuditRecord::class)->findBy(['type' => AuditLogEventType::RemoteIdChanged]));
     }
 
     /**
@@ -441,13 +457,13 @@ class UpdaterTest extends IntegrationTestCase
      * @param list<array<string, mixed>>|null $advisories null for a failed request
      */
     #[TestWith([null, [['ghsa_id' => 'GHSA-new', 'state' => 'published', 'updated_at' => '2026-12-01T00:00:00Z']], true, null, 'Repository security advisories changed, scheduled a fetch'])]
-    #[TestWith(['v5:GHSA-old@2026-11-01T00:00:00Z', [['ghsa_id' => 'GHSA-old', 'state' => 'withdrawn', 'updated_at' => '2026-12-01T00:00:00Z']], true, 'v5:GHSA-old@2026-11-01T00:00:00Z', 'Repository security advisories changed, scheduled a fetch'])]
-    #[TestWith(['v5:GHSA-old@2026-11-01T00:00:00Z', [['ghsa_id' => 'GHSA-draft', 'state' => 'draft', 'updated_at' => '2026-12-01T00:00:00Z'], ['ghsa_id' => 'GHSA-old', 'state' => 'published', 'updated_at' => '2026-11-01T00:00:00Z']], false, 'v5:GHSA-old@2026-11-01T00:00:00Z', 'Repository security advisories unchanged since the last fetch'])]
+    #[TestWith(['v6:GHSA-old@2026-11-01T00:00:00Z', [['ghsa_id' => 'GHSA-old', 'state' => 'withdrawn', 'updated_at' => '2026-12-01T00:00:00Z']], true, 'v6:GHSA-old@2026-11-01T00:00:00Z', 'Repository security advisories changed, scheduled a fetch'])]
+    #[TestWith(['v6:GHSA-old@2026-11-01T00:00:00Z', [['ghsa_id' => 'GHSA-draft', 'state' => 'draft', 'updated_at' => '2026-12-01T00:00:00Z'], ['ghsa_id' => 'GHSA-old', 'state' => 'published', 'updated_at' => '2026-11-01T00:00:00Z']], false, 'v6:GHSA-old@2026-11-01T00:00:00Z', 'Repository security advisories unchanged since the last fetch'])]
     // a key stored by an older parser version fetches again, so stored advisories get the current parsing
     #[TestWith(['v3:GHSA-old@2026-11-01T00:00:00Z', [['ghsa_id' => 'GHSA-old', 'state' => 'published', 'updated_at' => '2026-11-01T00:00:00Z']], true, 'v3:GHSA-old@2026-11-01T00:00:00Z', 'Repository security advisories changed, scheduled a fetch'])]
     #[TestWith([null, [], false, '', 'Repository has no published security advisories'])]
-    #[TestWith(['v5:GHSA-old@2026-11-01T00:00:00Z', [], true, 'v5:GHSA-old@2026-11-01T00:00:00Z', 'Repository security advisories changed, scheduled a fetch'])]
-    #[TestWith(['v5:GHSA-old@2026-11-01T00:00:00Z', null, false, 'v5:GHSA-old@2026-11-01T00:00:00Z', 'Could not check the repository security advisories for changes'])]
+    #[TestWith(['v6:GHSA-old@2026-11-01T00:00:00Z', [], true, 'v6:GHSA-old@2026-11-01T00:00:00Z', 'Repository security advisories changed, scheduled a fetch'])]
+    #[TestWith(['v6:GHSA-old@2026-11-01T00:00:00Z', null, false, 'v6:GHSA-old@2026-11-01T00:00:00Z', 'Could not check the repository security advisories for changes'])]
     public function testUpdatesCheckWhetherTheRepositoryAdvisoriesChanged(?string $storedKey, ?array $advisories, bool $expectFetch, ?string $expectedKey, string $expectedLog): void
     {
         $package = self::createPackage('test/gh', 'https://github.com/test/gh', 'github.com/1');
@@ -843,6 +859,39 @@ class UpdaterTest extends IntegrationTestCase
         self::assertSame($readmeHtml, $readme->contents);
     }
 
+    public function testDropsClassAttributesFromMarkdownReadme(): void
+    {
+        $readme = <<<'EOR'
+            Intro
+
+            <a class="foo" href="https://example.org/">link</a>
+
+            <p class="foo bar">Some <span class="pl-k fixed-top">text</span></p>
+
+            <ul class="contains-task-list"><li class="task-list-item">done</li></ul>
+
+            EOR;
+        $readmeHtml = <<<'EOR'
+            <p>Intro</p>
+            <p><a href="https://example.org/" rel="nofollow noindex noopener external ugc">link</a></p>
+            <p>Some <span class="pl-k">text</span></p>
+            <ul class="contains-task-list"><li class="task-list-item">done</li></ul>
+
+            EOR;
+
+        $this->bindReadmeDriver();
+        $this->driverMock->method('getRootIdentifier')->willReturn('master');
+        $this->driverMock->method('getComposerInformation')
+                         ->willReturn(['readme' => 'README.md']);
+        $this->driverMock->expects($this->once())->method('getFileContent')->with('README.md', 'master')
+                         ->willReturn($readme);
+
+        $this->updater->update($this->ioMock, $this->config, $this->httpDownloader, $this->package, $this->repositoryMock);
+
+        $readme = $this->getEM()->find(PackageReadme::class, $this->package->getId());
+        self::assertSame($readmeHtml, $readme->contents);
+    }
+
     /**
      * When <h1> or <h2> titles are not the first element of the README contents,
      * they should not be removed.
@@ -978,7 +1027,7 @@ class UpdaterTest extends IntegrationTestCase
             <a href="http://codecov.io/github/forkcms/forkcms?branch&#61;master" rel="nofollow noindex noopener external ugc"><img src="https://camo.githubusercontent.com/c23678264bfbf2c33e3e3ec01cd98cd14f555dd089cd9179f9711bd9e0e922fc/68747470733a2f2f636f6465636f762e696f2f67682f666f726b636d732f666f726b636d732f6272616e63682f6d61737465722f67726170682f62616467652e7376673f746f6b656e3d61686a373068564f3239" alt="Code Coverage" /></a>
             <a href="http://docs.fork-cms.com/" rel="nofollow noindex noopener external ugc"><img src="https://camo.githubusercontent.com/c3eb421d08c0bd1532c0202cb4f553ff980a137542649c5efb8070675aa7d8ae/68747470733a2f2f696d672e736869656c64732e696f2f62616467652f646f63732d6c61746573742d627269676874677265656e2e737667" alt="Documentation Status" /></a>
             <a href="https://huntr.dev" rel="nofollow noindex noopener external ugc"><img src="https://camo.githubusercontent.com/e4d94c2f9b165cf77f52242133dc5cec8ff52b03ca22794e2098d2a44665c6ff/68747470733a2f2f63646e2e68756e74722e6465762f68756e74725f73656375726974795f62616467652e737667" alt="huntr.dev | the place to protect open source" /></a></p>
-            <h2 class="heading-element">Installation</h2><a id="user-content-installation" class="anchor" href="#user-content-installation" rel="nofollow noindex noopener external ugc"></a>
+            <h2>Installation</h2><a id="user-content-installation" class="anchor" href="#user-content-installation" rel="nofollow noindex noopener external ugc"></a>
             <ol>
             <li>⚠️ Test Emoji Make sure you have <a href="https://getcomposer.org/" rel="nofollow noindex noopener external ugc">composer</a> installed.</li>
             <li>Run <code>composer create-project forkcms/forkcms .</code> in your document root.</li>
@@ -986,41 +1035,41 @@ class UpdaterTest extends IntegrationTestCase
             <li>Follow the steps on-screen</li>
             <li>Have fun!</li><a href="https://example.org?query&#61;foo&#43;bar&#43;baz" rel="nofollow noindex noopener external ugc"></a>
             </ol>
-            <h3 class="heading-element">Dependencies</h3><a id="user-content-dependencies" class="anchor" href="#user-content-dependencies" rel="nofollow noindex noopener external ugc"></a>
+            <h3>Dependencies</h3><a id="user-content-dependencies" class="anchor" href="#user-content-dependencies" rel="nofollow noindex noopener external ugc"></a>
             <p><strong>Remark</strong>: If you are using GIT instead of composer create-project or the zip-file from <a href="http://www.fork-cms.com" rel="nofollow noindex noopener external ugc">http://www.fork-cms.com</a>, you
             should install our dependencies. The dependencies are handled by <a href="http://getcomposer.org/" rel="nofollow noindex noopener external ugc">composer</a></p>
             <p>To install the dependencies, you can run the command below in the document-root:</p>
-            <pre class="notranslate"><code>composer install -o
+            <pre><code>composer install -o
             </code></pre>
-            <h2 class="heading-element">Security</h2><a id="user-content-security" class="anchor" href="#user-content-security" rel="nofollow noindex noopener external ugc"></a>
+            <h2>Security</h2><a id="user-content-security" class="anchor" href="#user-content-security" rel="nofollow noindex noopener external ugc"></a>
             <p>If you discover any security-related issues, please email <a href="mailto:core&#64;fork-cms.com" rel="nofollow noindex noopener external ugc">core&#64;fork-cms.com</a> instead of using the issue tracker.
             HTML is allowed in translations because you sometimes need it. Any reports regarding this will not be accepted as a security issue. Owners of a website can narrow down who can add/edit translation strings using the group permissions.</p>
-            <h2 class="heading-element">Bugs</h2><a id="user-content-bugs" class="anchor" href="#user-content-bugs" rel="nofollow noindex noopener external ugc"></a>
+            <h2>Bugs</h2><a id="user-content-bugs" class="anchor" href="#user-content-bugs" rel="nofollow noindex noopener external ugc"></a>
             <p>If you encounter any bugs, please create an issue on <a href="https://github.com/forkcms/forkcms/issues" rel="nofollow noindex noopener external ugc">Github</a>.
             If you&#039;re stuck or would like to discuss Fork CMS: <a href="https://fork-cms.herokuapp.com" rel="nofollow noindex noopener external ugc"><img src="https://camo.githubusercontent.com/f21b09fbe2280a6ee4a1badd19dd95404a233c132c021239d80d07a5e44bc8ec/68747470733a2f2f696d6775722e636f6d2f7a5875765264772e706e67" alt="Join our Slack channel" /> Join our Slack Channel!</a></p>
-            <h2 class="heading-element">Running the tests</h2><a id="user-content-running-the-tests" class="anchor" href="#user-content-running-the-tests" rel="nofollow noindex noopener external ugc"></a>
+            <h2>Running the tests</h2><a id="user-content-running-the-tests" class="anchor" href="#user-content-running-the-tests" rel="nofollow noindex noopener external ugc"></a>
             <p>We use phpunit as a test framework. It&#039;s installed when using composer install.
             To be able to run them, make sure you have a database with the same credentials as
             your normal database and with the name suffixed with _test.</p>
             <p>Because we support multiple php versions it gave some issues. Therefore we use the bridge from symfony.</p>
             <p>Running the tests:</p>
-            <pre class="notranslate"><code>composer test
+            <pre><code>composer test
             </code></pre>
             <p>Running only the unit, functional, or the installer tests</p>
-            <pre class="notranslate"><code> composer test -- --testsuite&#61;functional
+            <pre><code> composer test -- --testsuite&#61;functional
              composer test -- --testsuite&#61;unit
              composer test -- --testsuite&#61;installer
             </code></pre>
             <p>If you want to run all the tests except the ones from the installer use</p>
-            <pre class="notranslate"><code>composer test -- --exclude-group&#61;installer
+            <pre><code>composer test -- --exclude-group&#61;installer
             </code></pre>
-            <h2 class="heading-element">Styling the backend</h2><a id="user-content-styling-the-backend" class="anchor" href="#user-content-styling-the-backend" rel="nofollow noindex noopener external ugc"></a>
+            <h2>Styling the backend</h2><a id="user-content-styling-the-backend" class="anchor" href="#user-content-styling-the-backend" rel="nofollow noindex noopener external ugc"></a>
             <p>The backend uses <a href="http://www.getbootstrap.com" rel="nofollow noindex noopener external ugc">Bootstrap</a> in combination with Sass. To make changes, you should make
             the changes into the scss-files, and regenerate the real css with <code>gulp build</code>.</p>
-            <h2 class="heading-element">Yarn</h2><a id="user-content-yarn" class="anchor" href="#user-content-yarn" rel="nofollow noindex noopener external ugc"></a>
+            <h2>Yarn</h2><a id="user-content-yarn" class="anchor" href="#user-content-yarn" rel="nofollow noindex noopener external ugc"></a>
             <p>We use <a href="https://yarnpkg.com/" rel="nofollow noindex noopener external ugc">yarn</a> to install our dependencies. For now we have a <code>gulp</code>-script that moves everything to
             the correct directories. So if you change the dependencies, make sure you run <code>gulp build</code>.</p>
-            <h2 class="heading-element">Community</h2><a id="user-content-community" class="anchor" href="#user-content-community" rel="nofollow noindex noopener external ugc"></a>
+            <h2>Community</h2><a id="user-content-community" class="anchor" href="#user-content-community" rel="nofollow noindex noopener external ugc"></a>
             <p><a href="https://fork-cms.herokuapp.com" rel="nofollow noindex noopener external ugc"><img src="https://camo.githubusercontent.com/f21b09fbe2280a6ee4a1badd19dd95404a233c132c021239d80d07a5e44bc8ec/68747470733a2f2f696d6775722e636f6d2f7a5875765264772e706e67" alt="Join our Slack channel" /> Join our Slack Channel!</a></p>
             <p><em>The Fork CMS team</em></p>
             <img src="https://private-user-images.githubusercontent.com/abcdef" />
@@ -1580,6 +1629,64 @@ class UpdaterTest extends IntegrationTestCase
 
         $this->getEM()->refresh($this->package);
         self::assertTrue($this->package->isDumpRequested(), 'a committed version change must stay marked when the rest of the crawl fails');
+    }
+
+    public function testMarksForDumpWhenTheCrawlFailsWhileWritingVersions(): void
+    {
+        $this->markPackageAsDumped();
+
+        // the first version is committed, then the crawl dies with the EntityManager closed, as after a failed flush
+        $em = $this->getEM();
+        $versionIdCache = $this->createStub(VersionIdCache::class);
+        $versionIdCache->method('insertVersion')->willReturnCallback(static function () use ($em): void {
+            $em->close();
+
+            throw new \RuntimeException('Lock wait timeout exceeded');
+        });
+        $this->rebuildUpdater($this->createStub(PackageManager::class), versionIdCache: $versionIdCache);
+
+        $this->repositoryMock = $this->createStub(VcsRepository::class);
+        $this->repositoryMock->method('getPackages')->willReturn([
+            $this->buildCompletePackage('test/pkg', '1.0.0', '1.0.0.0', 'abcdef1234567890'),
+            $this->buildCompletePackage('test/pkg', '1.1.0', '1.1.0.0', 'abcdef1234567891'),
+        ]);
+        $this->repositoryMock->method('getDriver')->willReturn($this->stableDriver());
+
+        try {
+            $this->updater->update($this->ioMock, $this->config, $this->httpDownloader, $this->package, $this->repositoryMock);
+            self::fail('the crawl was expected to fail while writing versions');
+        } catch (\RuntimeException $e) {
+            self::assertSame('Lock wait timeout exceeded', $e->getMessage());
+        }
+
+        $conn = $em->getConnection();
+        self::assertSame(['1.0.0.0'], $conn->fetchFirstColumn('SELECT normalizedVersion FROM package_version WHERE package_id = :id', ['id' => $this->package->getId()]), 'the first version must have been committed before the failure, or this test proves nothing');
+        $row = $conn->fetchAssociative('SELECT dumpRequestedAt, dumpedAtV2 FROM package WHERE id = :id', ['id' => $this->package->getId()]);
+        self::assertIsArray($row);
+        self::assertNotNull($row['dumpRequestedAt'], 'a crawl failing after committing a version must still mark the package for dump');
+        self::assertGreaterThanOrEqual($row['dumpedAtV2'], $row['dumpRequestedAt']);
+    }
+
+    public function testDoesNotMarkForDumpWhenTheCrawlFailsBeforeWritingAnything(): void
+    {
+        $this->markPackageAsDumped();
+
+        // fails inside the version loop, on the first version, before any row is written
+        $this->repositoryMock = $this->createStub(VcsRepository::class);
+        $this->repositoryMock->method('getPackages')->willReturn([
+            new \Composer\Package\Package('test/pkg', '1.0.0.0', '1.0.0'),
+        ]);
+        $this->repositoryMock->method('getDriver')->willReturn($this->stableDriver());
+
+        try {
+            $this->updater->update($this->ioMock, $this->config, $this->httpDownloader, $this->package, $this->repositoryMock);
+            self::fail('the crawl was expected to fail');
+        } catch (\LogicException $e) {
+            self::assertStringContainsString('expected a CompletePackageInterface instance', $e->getMessage());
+        }
+
+        $this->getEM()->refresh($this->package);
+        self::assertNull($this->package->getDumpRequestedAt(), 'a crawl that wrote nothing has nothing to dump');
     }
 
     public function testDoesNotMarkForDumpOnUnchangedStableRecrawl(): void

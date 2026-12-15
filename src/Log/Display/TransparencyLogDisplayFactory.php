@@ -59,7 +59,7 @@ class TransparencyLogDisplayFactory extends AbstractLogDisplayFactory
                 $attributes['current_maintainers'] ?? [],
                 $this->buildActor($attributes['actor'] ?? null),
             ),
-            TransparencyLogEventType::PackageCreated, TransparencyLogEventType::PackageUnabandoned, TransparencyLogEventType::PackageUnfrozen => new Event\PackageWithRepositoryDisplay(
+            TransparencyLogEventType::PackageCreated, TransparencyLogEventType::RemoteIdsRecorded, TransparencyLogEventType::PackageUnabandoned, TransparencyLogEventType::PackageUnfrozen => new Event\PackageWithRepositoryDisplay(
                 $entry->type,
                 $entry->datetime,
                 $attributes['name'],
@@ -67,6 +67,8 @@ class TransparencyLogDisplayFactory extends AbstractLogDisplayFactory
                 // only on moderator submissions
                 isset($attributes['user']) ? $this->buildActor($attributes['user']) : null,
                 $this->buildActor($attributes['actor'] ?? null),
+                remoteId: $attributes['remote_id'] ?? null,
+                remoteOwnerId: $attributes['remote_owner_id'] ?? null,
             ),
             TransparencyLogEventType::CanonicalUrlChanged => new Event\CanonicalUrlChangedDisplay(
                 $entry->type,
@@ -75,6 +77,20 @@ class TransparencyLogDisplayFactory extends AbstractLogDisplayFactory
                 $attributes['repository_from'] ?? null,
                 $attributes['repository_to'] ?? null,
                 $this->buildActor($attributes['actor'] ?? null),
+                remoteOwnerIdFrom: $attributes['remote_owner_id_from'] ?? null,
+                remoteOwnerIdTo: $attributes['remote_owner_id_to'] ?? null,
+            ),
+            TransparencyLogEventType::RemoteIdChanged => new Event\RemoteIdChangedDisplay(
+                $entry->type,
+                $entry->datetime,
+                $attributes['name'],
+                $attributes['repository'] ?? null,
+                $attributes['remote_id_from'] ?? null,
+                $attributes['remote_id_to'] ?? null,
+                $attributes['reason'] ?? null,
+                $this->buildActor($attributes['actor'] ?? null),
+                remoteOwnerIdFrom: $attributes['remote_owner_id_from'] ?? null,
+                remoteOwnerIdTo: $attributes['remote_owner_id_to'] ?? null,
             ),
             TransparencyLogEventType::PackageAbandoned => new Event\PackageAbandonedDisplay(
                 $entry->type,

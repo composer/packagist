@@ -155,6 +155,17 @@ class TransparencyLogDisplayFactoryTest extends TestCase
         self::assertSame('maintainer', $display->maintainer?->username);
     }
 
+    public function testPackageCreatedExposesTheRemoteIds(): void
+    {
+        $attributes = [...self::ATTRIBUTES, 'remote_id' => 'github.com/1', 'remote_owner_id' => '10'];
+
+        $display = new TransparencyLogDisplayFactory()->buildSingle($this->entry(TransparencyLogEventType::PackageCreated, attributes: $attributes));
+
+        self::assertInstanceOf(PackageWithRepositoryDisplay::class, $display);
+        self::assertSame('github.com/1', $display->remoteId);
+        self::assertSame('10', $display->remoteOwnerId);
+    }
+
     public function testPackageCreatedWithoutAMaintainerStillBuilds(): void
     {
         $attributes = self::ATTRIBUTES;
