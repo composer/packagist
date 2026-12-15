@@ -298,6 +298,8 @@ class Updater
 
         $versionRepository = $this->doctrine->getRepository(Version::class);
 
+        // set once something is committed, which the catch below must not leave unmarked
+        $committedWrites = false;
         try {
             if ($flags & self::DELETE_BEFORE) {
                 // Stable, published versions are immutable historical records and must never be
@@ -314,6 +316,7 @@ class Updater
                     ->setParameter('package', $package)
                     ->getQuery()->getResult();
                 foreach ($devVersions as $version) {
+                    $committedWrites = true;
                     $versionRepository->remove($version);
                 }
 
@@ -383,6 +386,7 @@ class Updater
                     }
 
                     $em->flush();
+                    $committedWrites = true;
 
                     // detach version once flushed to avoid gathering lots of data in memory
                     $em->detach($result->entity);
@@ -437,6 +441,7 @@ class Updater
             if ($recovered > 0) {
                 // a soft-deleted version reappeared upstream and is back in the dump => dumpable change
                 $dumpableChanged = true;
+                $committedWrites = true;
             }
 
             // remove or soft-mark versions that disappeared from upstream
@@ -467,6 +472,7 @@ class Updater
                 ) {
                     $versionEntity = $versionRepository->find($version['id']);
                     if (null !== $versionEntity) {
+                        $committedWrites = true;
                         $versionRepository->remove($versionEntity);
                     }
                     continue;
@@ -482,6 +488,7 @@ class Updater
                     );
                     // a version disappeared upstream and is now excluded from the dump => dumpable change
                     $dumpableChanged = true;
+                    $committedWrites = true;
                 }
             }
 
@@ -505,6 +512,9 @@ class Updater
         } catch (\Throwable $e) {
             // versions are committed one by one and a failed flush loses the in-memory mark, so
             // stamp it directly or the changes already written never get dumped
+            if (!$committedWrites) {
+                throw $e;
+            }
             try {
                 $em->getConnection()->executeStatement(
                     'UPDATE package SET dumpRequestedAt = :now WHERE id = :id',

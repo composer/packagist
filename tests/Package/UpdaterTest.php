@@ -1620,15 +1620,18 @@ class UpdaterTest extends IntegrationTestCase
     {
         $this->markPackageAsDumped();
 
+        // fails inside the version loop, on the first version, before any row is written
         $this->repositoryMock = $this->createStub(VcsRepository::class);
-        $this->repositoryMock->method('getPackages')->willThrowException(new TransportException('repository unreachable', 500));
+        $this->repositoryMock->method('getPackages')->willReturn([
+            new \Composer\Package\Package('test/pkg', '1.0.0.0', '1.0.0'),
+        ]);
         $this->repositoryMock->method('getDriver')->willReturn($this->stableDriver());
 
         try {
             $this->updater->update($this->ioMock, $this->config, $this->httpDownloader, $this->package, $this->repositoryMock);
             self::fail('the crawl was expected to fail');
-        } catch (TransportException $e) {
-            self::assertSame('repository unreachable', $e->getMessage());
+        } catch (\LogicException $e) {
+            self::assertStringContainsString('expected a CompletePackageInterface instance', $e->getMessage());
         }
 
         $this->getEM()->refresh($this->package);
