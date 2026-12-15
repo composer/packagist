@@ -298,209 +298,234 @@ class Updater
 
         $versionRepository = $this->doctrine->getRepository(Version::class);
 
-        if ($flags & self::DELETE_BEFORE) {
-            // Stable, published versions are immutable historical records and must never be
-            // hard-deleted. DELETE_BEFORE wipes the dev-branch trackers and lets the normal update
-            // path reconcile stable rows via the immutability gate (matching refs are skipped,
-            // diverging refs are blocked + audited).
-            // Source the rows from the DB rather than $package->getVersions() — the in-memory
-            // collection state depends on how the caller loaded the package, and we must not
-            // silently skip removals just because the collection isn't lazy-loaded yet.
-            /** @var list<Version> $devVersions */
-            $devVersions = $versionRepository->createQueryBuilder('v')
-                ->where('v.package = :package')
-                ->andWhere('v.development = true')
-                ->setParameter('package', $package)
-                ->getQuery()->getResult();
-            foreach ($devVersions as $version) {
-                $versionRepository->remove($version);
-            }
-
-            $em->flush();
-            $em->refresh($package);
-        }
-
-        if (!$existingVersions) {
-            $existingVersions = $versionRepository->getVersionMetadataForUpdate($package);
-        }
-
-        $previousDefaultBranchSource = null;
-        foreach ($existingVersions as $existingVersion) {
-            if ($existingVersion['defaultBranch']) {
-                $previousDefaultBranchSource = [$existingVersion['source']['url'] ?? null, $existingVersion['source']['reference'] ?? null];
-                break;
-            }
-        }
-        $defaultBranchReference = null;
-
-        $processedVersions = [];
-        $idsToMarkUpdated = [];
-
-        // Track whether this crawl changed dumpable content, so the package is marked for re-dump on
-        // real changes instead of on every crawl. Version removals mark themselves in
-        // VersionRepository::remove(); this covers the create/mutate and raw-SQL recover/delete paths.
-        $dumpableChanged = false;
-
-        /** @var int|null $dependentSuggesterSource Version id to use as dependent/suggester source */
-        $dependentSuggesterSource = null;
-        foreach ($versions as $version) {
-            if ($version instanceof AliasPackage) {
-                continue;
-            }
-            if (!$version instanceof CompletePackageInterface) {
-                throw new \LogicException('Received a package instance of type '.$version::class.', expected a CompletePackageInterface instance');
-            }
-            if ($version->isDefaultBranch()) {
-                $defaultBranchReference = $version->getSourceReference();
-            }
-
-            if (isset($processedVersions[strtolower($version->getVersion())])) {
-                $io->write('Skipping version '.$version->getPrettyVersion().' (duplicate of '.$processedVersions[strtolower($version->getVersion())]->getPrettyVersion().')', true, IOInterface::VERBOSE);
-                continue;
-            }
-            $processedVersions[strtolower($version->getVersion())] = $version;
-
-            $result = $this->updateInformation($io, $versionRepository, $package, $existingVersions, $version, $flags, $rootIdentifier, $driver);
-            if ($result === null) {
-                // version was rejected outright (no usable reference and not in DB)
-                continue;
-            }
-
-            $versionId = null;
-            $versionSoftDeleted = false;
-            // A row was created or mutated. This also covers the stable source/dist URL rewrite from
-            // applyStableImmutabilityGate() under UPDATE_SOURCE_DIST_URL — that path mutates the managed
-            // entity and returns a VersionUpdatedResult so it is flushed + detached here rather than
-            // leaning on the catch-all flush at the end of update(). Such rewrites carry no events.
-            if ($result instanceof VersionUpdatedResult) {
-                // a version row was created or mutated (incl. default-branch toggle, source/dist rewrite
-                // and the abandoned-state change, which all route through this result) => dumpable change
-                $dumpableChanged = true;
-
-                foreach ($result->events as $event) {
-                    $this->eventDispatcher->dispatch($event);
+        // set once something is committed, which the catch below must not leave unmarked
+        $committedWrites = false;
+        try {
+            if ($flags & self::DELETE_BEFORE) {
+                // Stable, published versions are immutable historical records and must never be
+                // hard-deleted. DELETE_BEFORE wipes the dev-branch trackers and lets the normal update
+                // path reconcile stable rows via the immutability gate (matching refs are skipped,
+                // diverging refs are blocked + audited).
+                // Source the rows from the DB rather than $package->getVersions() — the in-memory
+                // collection state depends on how the caller loaded the package, and we must not
+                // silently skip removals just because the collection isn't lazy-loaded yet.
+                /** @var list<Version> $devVersions */
+                $devVersions = $versionRepository->createQueryBuilder('v')
+                    ->where('v.package = :package')
+                    ->andWhere('v.development = true')
+                    ->setParameter('package', $package)
+                    ->getQuery()->getResult();
+                foreach ($devVersions as $version) {
+                    $committedWrites = true;
+                    $versionRepository->remove($version);
                 }
 
                 $em->flush();
+                $em->refresh($package);
+            }
 
-                // detach version once flushed to avoid gathering lots of data in memory
-                $em->detach($result->entity);
+            if (!$existingVersions) {
+                $existingVersions = $versionRepository->getVersionMetadataForUpdate($package);
+            }
 
-                $this->versionIdCache->insertVersion($package, $result->entity);
-                $versionId = $result->entity->getId();
-            } else {
-                // idsToMarkUpdated feeds the recovery query below, which un-soft-deletes any of these ids
-                // that had been auto-soft-deleted-as-missing and have now reappeared upstream. A row taking
-                // the rewrite branch above is an active version present upstream, so for it that recovery
-                // would be a no-op — which is why not adding rewritten ids here is safe. (The lone gap: a
-                // stable row that was auto-soft-deleted and reappears under UPDATE_SOURCE_DIST_URL gets its
-                // URL rewritten but stays soft-deleted; the next normal crawl recovers it via this path.)
-                $idsToMarkUpdated[] = $result->id;
-                $versionSoftDeleted = $result->softDeleted;
-                // Skipped non-soft-deleted rows (immutable stable, ref-unchanged, ...) still need to
-                // be a valid dependent/suggester source — they ARE the canonical existing row for
-                // this version. Carrying $result->id here avoids pinning $dependentSuggesterSource
-                // to a falsy value on the very first stable iteration and silently disabling the
-                // Dependent::updateDependentSuggesters() call below.
-                if (!$versionSoftDeleted) {
-                    $versionId = $result->id;
+            $previousDefaultBranchSource = null;
+            foreach ($existingVersions as $existingVersion) {
+                if ($existingVersion['defaultBranch']) {
+                    $previousDefaultBranchSource = [$existingVersion['source']['url'] ?? null, $existingVersion['source']['reference'] ?? null];
+                    break;
                 }
             }
+            $defaultBranchReference = null;
 
-            // pick the default branch when present, otherwise the first non-soft-deleted version
-            if ($version->isDefaultBranch() && !$versionSoftDeleted) {
-                $dependentSuggesterSource = $versionId;
-            } elseif (null === $dependentSuggesterSource && !$versionSoftDeleted) {
-                $dependentSuggesterSource = $versionId;
-            }
+            $processedVersions = [];
+            $idsToMarkUpdated = [];
 
-            // mark the version processed so we can prune leftover ones
-            unset($existingVersions[$result->version]);
-        }
+            // Track whether this crawl changed dumpable content, so the package is marked for re-dump on
+            // real changes instead of on every crawl. Version removals mark themselves in
+            // VersionRepository::remove(); this covers the create/mutate and raw-SQL recover/delete paths.
+            $dumpableChanged = false;
 
-        if ($dependentSuggesterSource !== null) {
-            $this->doctrine->getRepository(Dependent::class)->updateDependentSuggesters($package->getId(), $dependentSuggesterSource);
-        }
-
-        // auto-recover versions still present upstream that had been auto-soft-deleted as missing.
-        // Admin/maintainer-pulled rows (deletionReason in (admin, maintainer)) stay soft-deleted.
-        $recovered = (int) $em->getConnection()->executeStatement(
-            'UPDATE package_version
-                SET updatedAt = :now, softDeletedAt = NULL, deletionReason = NULL, deletionReasonText = NULL, internalDeletionReasonText = NULL
-                WHERE id IN (:ids)
-                  AND softDeletedAt IS NOT NULL
-                  AND (deletionReason IS NULL OR deletionReason = :autoReason)',
-            ['now' => date('Y-m-d H:i:s'), 'autoReason' => VersionDeletionReason::AutoDeletedMissing->value, 'ids' => $idsToMarkUpdated],
-            ['ids' => ArrayParameterType::INTEGER]
-        );
-        if ($recovered > 0) {
-            // a soft-deleted version reappeared upstream and is back in the dump => dumpable change
-            $dumpableChanged = true;
-        }
-
-        // remove or soft-mark versions that disappeared from upstream
-        foreach ($existingVersions as $version) {
-            $existingReason = $version['deletionReason'] ?? null;
-            $isAutoOrEmpty = $existingReason === null || $existingReason === VersionDeletionReason::AutoDeletedMissing->value;
-            $isDev = (bool) $version['development'];
-
-            // Intentionally-pulled versions (admin/maintainer/hidden): leave them as they are.
-            if (!$isAutoOrEmpty) {
-                continue;
-            }
-
-            // Still upstream but now failing validation: stable versions are immutable, so keep them as they are.
-            if (!$isDev && $loader?->isRejected((string) $version['normalizedVersion'])) {
-                continue;
-            }
-
-            if (
-                $isDev
-                && (
-                    // Dev versions track branches and may be hard-purged after a 1-day grace period
-                    (null !== $version['softDeletedAt'] && new \DateTime($version['softDeletedAt']) < $deleteDate)
-                    // ... or immediately if they're legacy v1-normalized dev-master/trunk/default rows that
-                    // got re-created under a non-normalized name
-                    || ($version['normalizedVersion'] === '9999999-dev')
-                )
-            ) {
-                $versionEntity = $versionRepository->find($version['id']);
-                if (null !== $versionEntity) {
-                    $versionRepository->remove($versionEntity);
+            /** @var int|null $dependentSuggesterSource Version id to use as dependent/suggester source */
+            $dependentSuggesterSource = null;
+            foreach ($versions as $version) {
+                if ($version instanceof AliasPackage) {
+                    continue;
                 }
-                continue;
+                if (!$version instanceof CompletePackageInterface) {
+                    throw new \LogicException('Received a package instance of type '.$version::class.', expected a CompletePackageInterface instance');
+                }
+                if ($version->isDefaultBranch()) {
+                    $defaultBranchReference = $version->getSourceReference();
+                }
+
+                if (isset($processedVersions[strtolower($version->getVersion())])) {
+                    $io->write('Skipping version '.$version->getPrettyVersion().' (duplicate of '.$processedVersions[strtolower($version->getVersion())]->getPrettyVersion().')', true, IOInterface::VERBOSE);
+                    continue;
+                }
+                $processedVersions[strtolower($version->getVersion())] = $version;
+
+                $result = $this->updateInformation($io, $versionRepository, $package, $existingVersions, $version, $flags, $rootIdentifier, $driver);
+                if ($result === null) {
+                    // version was rejected outright (no usable reference and not in DB)
+                    continue;
+                }
+
+                $versionId = null;
+                $versionSoftDeleted = false;
+                // A row was created or mutated. This also covers the stable source/dist URL rewrite from
+                // applyStableImmutabilityGate() under UPDATE_SOURCE_DIST_URL — that path mutates the managed
+                // entity and returns a VersionUpdatedResult so it is flushed + detached here rather than
+                // leaning on the catch-all flush at the end of update(). Such rewrites carry no events.
+                if ($result instanceof VersionUpdatedResult) {
+                    // a version row was created or mutated (incl. default-branch toggle, source/dist rewrite
+                    // and the abandoned-state change, which all route through this result) => dumpable change
+                    $dumpableChanged = true;
+
+                    foreach ($result->events as $event) {
+                        $this->eventDispatcher->dispatch($event);
+                    }
+
+                    $em->flush();
+                    $committedWrites = true;
+
+                    // detach version once flushed to avoid gathering lots of data in memory
+                    $em->detach($result->entity);
+
+                    $this->versionIdCache->insertVersion($package, $result->entity);
+                    $versionId = $result->entity->getId();
+                } else {
+                    // idsToMarkUpdated feeds the recovery query below, which un-soft-deletes any of these ids
+                    // that had been auto-soft-deleted-as-missing and have now reappeared upstream. A row taking
+                    // the rewrite branch above is an active version present upstream, so for it that recovery
+                    // would be a no-op — which is why not adding rewritten ids here is safe. (The lone gap: a
+                    // stable row that was auto-soft-deleted and reappears under UPDATE_SOURCE_DIST_URL gets its
+                    // URL rewritten but stays soft-deleted; the next normal crawl recovers it via this path.)
+                    $idsToMarkUpdated[] = $result->id;
+                    $versionSoftDeleted = $result->softDeleted;
+                    // Skipped non-soft-deleted rows (immutable stable, ref-unchanged, ...) still need to
+                    // be a valid dependent/suggester source — they ARE the canonical existing row for
+                    // this version. Carrying $result->id here avoids pinning $dependentSuggesterSource
+                    // to a falsy value on the very first stable iteration and silently disabling the
+                    // Dependent::updateDependentSuggesters() call below.
+                    if (!$versionSoftDeleted) {
+                        $versionId = $result->id;
+                    }
+                }
+
+                // pick the default branch when present, otherwise the first non-soft-deleted version
+                if ($version->isDefaultBranch() && !$versionSoftDeleted) {
+                    $dependentSuggesterSource = $versionId;
+                } elseif (null === $dependentSuggesterSource && !$versionSoftDeleted) {
+                    $dependentSuggesterSource = $versionId;
+                }
+
+                // mark the version processed so we can prune leftover ones
+                unset($existingVersions[$result->version]);
             }
 
-            // First-time soft-mark only. Re-stamping softDeletedAt on every crawl would reset the
-            // 1-day grace window for dev rows and is meaningless noise for stable rows.
-            // Unflags the default branch too, as not every reader skips soft-deleted rows.
-            if (null === $version['softDeletedAt']) {
-                $em->getConnection()->executeStatement(
-                    'UPDATE package_version SET softDeletedAt = :now, deletionReason = :reason, defaultBranch = 0 WHERE id = :id',
-                    ['now' => date('Y-m-d H:i:s'), 'reason' => VersionDeletionReason::AutoDeletedMissing->value, 'id' => $version['id']]
-                );
-                // a version disappeared upstream and is now excluded from the dump => dumpable change
+            if ($dependentSuggesterSource !== null) {
+                $this->doctrine->getRepository(Dependent::class)->updateDependentSuggesters($package->getId(), $dependentSuggesterSource);
+            }
+
+            // auto-recover versions still present upstream that had been auto-soft-deleted as missing.
+            // Admin/maintainer-pulled rows (deletionReason in (admin, maintainer)) stay soft-deleted.
+            $recovered = (int) $em->getConnection()->executeStatement(
+                'UPDATE package_version
+                    SET updatedAt = :now, softDeletedAt = NULL, deletionReason = NULL, deletionReasonText = NULL, internalDeletionReasonText = NULL
+                    WHERE id IN (:ids)
+                      AND softDeletedAt IS NOT NULL
+                      AND (deletionReason IS NULL OR deletionReason = :autoReason)',
+                ['now' => date('Y-m-d H:i:s'), 'autoReason' => VersionDeletionReason::AutoDeletedMissing->value, 'ids' => $idsToMarkUpdated],
+                ['ids' => ArrayParameterType::INTEGER]
+            );
+            if ($recovered > 0) {
+                // a soft-deleted version reappeared upstream and is back in the dump => dumpable change
                 $dumpableChanged = true;
+                $committedWrites = true;
             }
-        }
 
-        // Mark the package as ready for dump, pinned between two constraints. Late enough: marking is
-        // what tells a concurrent dumper the package is ready, so marking per version instead would let
-        // it dump a half-written package and stamp dumpedAtV2 past the mark. Early enough: update() is
-        // not transactional, so a mark left until after the network-bound tail below is lost whenever
-        // that throws while the change it describes stays committed. Nothing below changes dumpable
-        // content.
-        //
-        // FORCE_DUMP (manual update button, unfreeze, repo URL rewrite) escalates to a full re-write
-        // even when nothing changed, busting the CDN cache. The flush is unconditional as it also
-        // commits the marks VersionRepository::remove() set while pruning above.
-        if ($flags & self::FORCE_DUMP) {
-            $package->forceDump();
-        } elseif ($dumpableChanged) {
-            $package->markForDump();
-        }
+            // remove or soft-mark versions that disappeared from upstream
+            foreach ($existingVersions as $version) {
+                $existingReason = $version['deletionReason'] ?? null;
+                $isAutoOrEmpty = $existingReason === null || $existingReason === VersionDeletionReason::AutoDeletedMissing->value;
+                $isDev = (bool) $version['development'];
 
-        $em->flush();
+                // Intentionally-pulled versions (admin/maintainer/hidden): leave them as they are.
+                if (!$isAutoOrEmpty) {
+                    continue;
+                }
+
+                // Still upstream but now failing validation: stable versions are immutable, so keep them as they are.
+                if (!$isDev && $loader?->isRejected((string) $version['normalizedVersion'])) {
+                    continue;
+                }
+
+                if (
+                    $isDev
+                    && (
+                        // Dev versions track branches and may be hard-purged after a 1-day grace period
+                        (null !== $version['softDeletedAt'] && new \DateTime($version['softDeletedAt']) < $deleteDate)
+                        // ... or immediately if they're legacy v1-normalized dev-master/trunk/default rows that
+                        // got re-created under a non-normalized name
+                        || ($version['normalizedVersion'] === '9999999-dev')
+                    )
+                ) {
+                    $versionEntity = $versionRepository->find($version['id']);
+                    if (null !== $versionEntity) {
+                        $committedWrites = true;
+                        $versionRepository->remove($versionEntity);
+                    }
+                    continue;
+                }
+
+                // First-time soft-mark only. Re-stamping softDeletedAt on every crawl would reset the
+                // 1-day grace window for dev rows and is meaningless noise for stable rows.
+                // Unflags the default branch too, as not every reader skips soft-deleted rows.
+                if (null === $version['softDeletedAt']) {
+                    $em->getConnection()->executeStatement(
+                        'UPDATE package_version SET softDeletedAt = :now, deletionReason = :reason, defaultBranch = 0 WHERE id = :id',
+                        ['now' => date('Y-m-d H:i:s'), 'reason' => VersionDeletionReason::AutoDeletedMissing->value, 'id' => $version['id']]
+                    );
+                    // a version disappeared upstream and is now excluded from the dump => dumpable change
+                    $dumpableChanged = true;
+                    $committedWrites = true;
+                }
+            }
+
+            // Mark the package as ready for dump, pinned between two constraints. Late enough: marking is
+            // what tells a concurrent dumper the package is ready, so marking per version instead would let
+            // it dump a half-written package and stamp dumpedAtV2 past the mark. Early enough: update() is
+            // not transactional, so a mark left until after the network-bound tail below is lost whenever
+            // that throws while the change it describes stays committed. Nothing below changes dumpable
+            // content.
+            //
+            // FORCE_DUMP (manual update button, unfreeze, repo URL rewrite) escalates to a full re-write
+            // even when nothing changed, busting the CDN cache. The flush is unconditional as it also
+            // commits the marks VersionRepository::remove() set while pruning above.
+            if ($flags & self::FORCE_DUMP) {
+                $package->forceDump();
+            } elseif ($dumpableChanged) {
+                $package->markForDump();
+            }
+
+            $em->flush();
+        } catch (\Throwable $e) {
+            // versions are committed one by one and a failed flush loses the in-memory mark, so
+            // stamp it directly or the changes already written never get dumped
+            if (!$committedWrites) {
+                throw $e;
+            }
+            try {
+                $em->getConnection()->executeStatement(
+                    'UPDATE package SET dumpRequestedAt = :now WHERE id = :id',
+                    ['now' => new \DateTimeImmutable()->format('Y-m-d H:i:s'), 'id' => $package->getId()]
+                );
+            } catch (\Throwable $markException) {
+                $this->logger->error('Could not mark '.$package->getName().' for dump after a failed update', ['exception' => $markException]);
+            }
+
+            throw $e;
+        }
 
         // re-read the readme only if the default branch moved or the repository URL its links use changed. The
         // stored URL is compared with the driver's, as cached versions keep their old URL until the branch moves

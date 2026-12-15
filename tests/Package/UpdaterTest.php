@@ -1580,6 +1580,64 @@ class UpdaterTest extends IntegrationTestCase
         self::assertTrue($this->package->isDumpRequested(), 'a committed version change must stay marked when the rest of the crawl fails');
     }
 
+    public function testMarksForDumpWhenTheCrawlFailsWhileWritingVersions(): void
+    {
+        $this->markPackageAsDumped();
+
+        // the first version is committed, then the crawl dies with the EntityManager closed, as after a failed flush
+        $em = $this->getEM();
+        $versionIdCache = $this->createStub(VersionIdCache::class);
+        $versionIdCache->method('insertVersion')->willReturnCallback(static function () use ($em): void {
+            $em->close();
+
+            throw new \RuntimeException('Lock wait timeout exceeded');
+        });
+        $this->rebuildUpdater($this->createStub(PackageManager::class), versionIdCache: $versionIdCache);
+
+        $this->repositoryMock = $this->createStub(VcsRepository::class);
+        $this->repositoryMock->method('getPackages')->willReturn([
+            $this->buildCompletePackage('test/pkg', '1.0.0', '1.0.0.0', 'abcdef1234567890'),
+            $this->buildCompletePackage('test/pkg', '1.1.0', '1.1.0.0', 'abcdef1234567891'),
+        ]);
+        $this->repositoryMock->method('getDriver')->willReturn($this->stableDriver());
+
+        try {
+            $this->updater->update($this->ioMock, $this->config, $this->httpDownloader, $this->package, $this->repositoryMock);
+            self::fail('the crawl was expected to fail while writing versions');
+        } catch (\RuntimeException $e) {
+            self::assertSame('Lock wait timeout exceeded', $e->getMessage());
+        }
+
+        $conn = $em->getConnection();
+        self::assertSame(['1.0.0.0'], $conn->fetchFirstColumn('SELECT normalizedVersion FROM package_version WHERE package_id = :id', ['id' => $this->package->getId()]), 'the first version must have been committed before the failure, or this test proves nothing');
+        $row = $conn->fetchAssociative('SELECT dumpRequestedAt, dumpedAtV2 FROM package WHERE id = :id', ['id' => $this->package->getId()]);
+        self::assertIsArray($row);
+        self::assertNotNull($row['dumpRequestedAt'], 'a crawl failing after committing a version must still mark the package for dump');
+        self::assertGreaterThanOrEqual($row['dumpedAtV2'], $row['dumpRequestedAt']);
+    }
+
+    public function testDoesNotMarkForDumpWhenTheCrawlFailsBeforeWritingAnything(): void
+    {
+        $this->markPackageAsDumped();
+
+        // fails inside the version loop, on the first version, before any row is written
+        $this->repositoryMock = $this->createStub(VcsRepository::class);
+        $this->repositoryMock->method('getPackages')->willReturn([
+            new \Composer\Package\Package('test/pkg', '1.0.0.0', '1.0.0'),
+        ]);
+        $this->repositoryMock->method('getDriver')->willReturn($this->stableDriver());
+
+        try {
+            $this->updater->update($this->ioMock, $this->config, $this->httpDownloader, $this->package, $this->repositoryMock);
+            self::fail('the crawl was expected to fail');
+        } catch (\LogicException $e) {
+            self::assertStringContainsString('expected a CompletePackageInterface instance', $e->getMessage());
+        }
+
+        $this->getEM()->refresh($this->package);
+        self::assertNull($this->package->getDumpRequestedAt(), 'a crawl that wrote nothing has nothing to dump');
+    }
+
     public function testDoesNotMarkForDumpOnUnchangedStableRecrawl(): void
     {
         // an existing stable version already present with a reference matching the upstream below
