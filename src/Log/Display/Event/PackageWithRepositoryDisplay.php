@@ -17,7 +17,7 @@ use App\Log\Display\ActorDisplay;
 use App\Log\LogEventType;
 
 /**
- * Package events whose only detail is the repository URL: created / unabandoned / unfrozen.
+ * Package events whose only details are the repository and its ids: created / repository ids recorded / unabandoned / unfrozen.
  */
 readonly class PackageWithRepositoryDisplay extends AbstractLogDisplay
 {

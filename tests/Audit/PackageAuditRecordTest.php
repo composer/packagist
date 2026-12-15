@@ -46,6 +46,54 @@ class PackageAuditRecordTest extends KernelTestCase
         parent::tearDown();
     }
 
+    public function testRepositoryIdsBecomingKnownGetRecorded(): void
+    {
+        $container = static::getContainer();
+        $em = $container->get(ManagerRegistry::class)->getManager();
+
+        $package = self::createPackage('composer/composer', 'https://github.com/composer/composer');
+        $em->persist($package);
+        $em->flush();
+        self::assertSame([], $this->getRecordedRemoteIds());
+
+        // the GitHub hook knows the repository id only
+        $package->setRemoteId('github.com/1');
+        $em->flush();
+        // the next crawl adds the owner
+        $package->setRemoteId('github.com/1', '10');
+        $em->flush();
+        // crawls finding the same ids
+        $package->setRemoteId('github.com/1', '10');
+        $em->flush();
+        self::assertSame([['github.com/1', null], ['github.com/1', '10']], $this->getRecordedRemoteIds());
+
+        // replacing a known id is a RemoteIdChanged, persisted by the Updater
+        $package->setRemoteId('github.com/2', '20');
+        $em->flush();
+        self::assertCount(2, $this->getRecordedRemoteIds());
+
+        // a URL edit clears the ids, the next crawl fills them in again
+        $package->setRemoteId(null);
+        $em->flush();
+        $package->setRemoteId('github.com/3', '30');
+        $em->flush();
+        self::assertSame([['github.com/1', null], ['github.com/1', '10'], ['github.com/3', '30']], $this->getRecordedRemoteIds());
+    }
+
+    /**
+     * @return list<array{string|null, string|null}>
+     */
+    private function getRecordedRemoteIds(): array
+    {
+        $rows = static::getContainer()->get(Connection::class)->fetchFirstColumn('SELECT attributes FROM audit_log WHERE type = ? ORDER BY id', [AuditLogEventType::RemoteIdsRecorded->value]);
+
+        return array_map(static function (mixed $json): array {
+            $attributes = json_decode((string) $json, true, flags: \JSON_THROW_ON_ERROR);
+
+            return [$attributes['remote_id'], $attributes['remote_owner_id']];
+        }, $rows);
+    }
+
     public function testPackageChangesGetRecorded(): void
     {
         $container = static::getContainer();

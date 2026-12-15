@@ -147,6 +147,28 @@ class AuditLogDisplayFactoryTest extends TestCase
         self::assertSame('10', $display->remoteOwnerId);
     }
 
+    public function testBuildRemoteIdsRecorded(): void
+    {
+        $auditRecord = $this->createAuditRecord(
+            AuditLogEventType::RemoteIdsRecorded,
+            [
+                'name' => 'vendor/package',
+                'repository' => 'https://github.com/vendor/package',
+                'remote_id' => 'github.com/1',
+                'remote_owner_id' => '10',
+                'actor' => 'automation',
+            ]
+        );
+
+        $display = $this->factory->buildSingle($auditRecord);
+
+        self::assertInstanceOf(PackageWithRepositoryDisplay::class, $display);
+        self::assertSame('github.com/1', $display->remoteId);
+        self::assertSame('10', $display->remoteOwnerId);
+        self::assertNull($display->maintainer);
+        self::assertSame('log.type.remote_ids_recorded', $display->getTypeTranslationKey());
+    }
+
     public function testBuildPackageCreatedWithSystemActor(): void
     {
         $auditRecord = $this->createAuditRecord(

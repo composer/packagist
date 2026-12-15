@@ -59,7 +59,7 @@ class TransparencyLogDisplayFactory extends AbstractLogDisplayFactory
                 $attributes['current_maintainers'] ?? [],
                 $this->buildActor($attributes['actor'] ?? null),
             ),
-            TransparencyLogEventType::PackageCreated, TransparencyLogEventType::PackageUnabandoned, TransparencyLogEventType::PackageUnfrozen => new Event\PackageWithRepositoryDisplay(
+            TransparencyLogEventType::PackageCreated, TransparencyLogEventType::RemoteIdsRecorded, TransparencyLogEventType::PackageUnabandoned, TransparencyLogEventType::PackageUnfrozen => new Event\PackageWithRepositoryDisplay(
                 $entry->type,
                 $entry->datetime,
                 $attributes['name'],

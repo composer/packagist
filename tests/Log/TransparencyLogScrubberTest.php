@@ -403,6 +403,18 @@ class TransparencyLogScrubberTest extends TestCase
             ],
         ];
 
+        yield 'remote_ids_recorded' => [
+            AuditLogEventType::RemoteIdsRecorded,
+            AuditRecord::remoteIdsRecorded($transferredPackage),
+            [
+                'name' => self::PACKAGE_NAME,
+                'repository' => self::REPOSITORY,
+                'remote_id' => 'github.com/1',
+                'remote_owner_id' => '11',
+                'actor' => 'automation',
+            ],
+        ];
+
         $movedPackage = self::package();
         $movedPackage->setRemoteId('github.com/2', '20');
         yield 'remote_id_changed' => [

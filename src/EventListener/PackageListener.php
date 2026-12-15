@@ -105,6 +105,13 @@ class PackageListener
             $this->buffered[] = AuditRecord::canonicalUrlChange($package, $this->getUser(), $event->getOldValue('repository'), $oldRemoteOwnerId);
         }
 
+        // replacing a known id is recorded by the Updater as a RemoteIdChanged
+        $remoteIdFilled = $event->hasChangedField('remoteId') && null === $event->getOldValue('remoteId') && null !== $package->getRemoteId();
+        $ownerFilled = !$event->hasChangedField('remoteId') && $event->hasChangedField('remoteOwnerId') && null === $event->getOldValue('remoteOwnerId') && null !== $package->remoteOwnerId;
+        if ($remoteIdFilled || $ownerFilled) {
+            $this->buffered[] = AuditRecord::remoteIdsRecorded($package);
+        }
+
         if ($event->hasChangedField('frozen')) {
             $oldFrozen = $event->getOldValue('frozen');
             $newFrozen = $package->getFreezeReason();

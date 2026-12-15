@@ -428,6 +428,19 @@ class AuditRecord
     }
 
     /**
+     * Ids that became known without replacing a known id, or the ids a package had when they were first logged.
+     */
+    public static function remoteIdsRecorded(Package $package): self
+    {
+        return new self(
+            AuditLogEventType::RemoteIdsRecorded,
+            ['name' => $package->getName(), 'repository' => $package->getRepository(), 'remote_id' => $package->getRemoteId(), 'remote_owner_id' => $package->remoteOwnerId, 'actor' => self::getUserData(null, ActorLabel::Automation)],
+            vendor: $package->getVendor(),
+            packageId: $package->getId()
+        );
+    }
+
+    /**
      * @param User[] $previousMaintainers
      * @param User[] $currentMaintainers
      */
