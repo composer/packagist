@@ -30,6 +30,8 @@ readonly class PackageWithRepositoryDisplay extends AbstractLogDisplay
         public ?ActorDisplay $maintainer,
         ActorDisplay $actor,
         ?string $ip = null,
+        public ?string $remoteId = null,
+        public ?string $remoteOwnerId = null,
     ) {
         parent::__construct($datetime, $actor, $ip);
     }

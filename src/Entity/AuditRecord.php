@@ -153,7 +153,7 @@ class AuditRecord
 
     public static function packageCreated(Package $package, ?User $actor, ?User $maintainer = null): self
     {
-        $attributes = ['name' => $package->getName(), 'repository' => $package->getRepository(), 'actor' => self::getUserData($actor)];
+        $attributes = ['name' => $package->getName(), 'repository' => $package->getRepository(), 'remote_id' => $package->getRemoteId(), 'remote_owner_id' => $package->remoteOwnerId, 'actor' => self::getUserData($actor)];
         // only set when a moderator created the package for someone else, so the record shape stays
         // unchanged for ordinary submissions
         if ($maintainer !== null) {

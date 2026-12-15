@@ -52,12 +52,14 @@ class PackageAuditRecordTest extends KernelTestCase
         $em = $container->get(ManagerRegistry::class)->getManager();
 
         $package = self::createPackage('composer/composer', 'https://github.com/composer/composer');
+        $package->setRemoteId('github.com/1', '10');
         $em->persist($package);
         $em->flush();
 
         $logs = $container->get(Connection::class)->fetchAllAssociative('SELECT * FROM audit_log ORDER BY id DESC');
         self::assertCount(1, $logs);
         self::assertSame(AuditLogEventType::PackageCreated->value, $logs[0]['type']);
+        self::assertSame('{"name": "composer/composer", "actor": "unknown", "remote_id": "github.com/1", "repository": "https://github.com/composer/composer", "remote_owner_id": "10"}', $logs[0]['attributes']);
 
         // Change the repository property through reflection, to avoid the costly network-based initialization
         new \ReflectionProperty($package, 'repository')->setValue($package, 'https://github.com/composer/packagist');
@@ -67,7 +69,7 @@ class PackageAuditRecordTest extends KernelTestCase
         $logs = $container->get(Connection::class)->fetchAllAssociative('SELECT * FROM audit_log ORDER BY id DESC');
         self::assertCount(2, $logs);
         self::assertSame(AuditLogEventType::CanonicalUrlChanged->value, $logs[0]['type']);
-        self::assertSame('{"name": "composer/composer", "actor": "unknown", "repository_to": "https://github.com/composer/packagist", "repository_from": "https://github.com/composer/composer", "remote_owner_id_to": null, "remote_owner_id_from": null}', $logs[0]['attributes']);
+        self::assertSame('{"name": "composer/composer", "actor": "unknown", "repository_to": "https://github.com/composer/packagist", "repository_from": "https://github.com/composer/composer", "remote_owner_id_to": "10", "remote_owner_id_from": "10"}', $logs[0]['attributes']);
 
         $em->remove($package);
         $em->flush();

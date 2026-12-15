@@ -67,6 +67,8 @@ class TransparencyLogDisplayFactory extends AbstractLogDisplayFactory
                 // only on moderator submissions
                 isset($attributes['user']) ? $this->buildActor($attributes['user']) : null,
                 $this->buildActor($attributes['actor'] ?? null),
+                remoteId: $attributes['remote_id'] ?? null,
+                remoteOwnerId: $attributes['remote_owner_id'] ?? null,
             ),
             TransparencyLogEventType::CanonicalUrlChanged => new Event\CanonicalUrlChangedDisplay(
                 $entry->type,

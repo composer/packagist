@@ -120,6 +120,8 @@ class TransparencyLogScrubber
             TransparencyLogEventType::PackageCreated => [
                 'name' => Attribute::Scalar,
                 'repository' => Attribute::Scalar,
+                'remote_id' => Attribute::Scalar,
+                'remote_owner_id' => Attribute::Scalar,
                 'actor' => Attribute::User,
                 // only on moderator submissions
                 'user' => Attribute::User,
