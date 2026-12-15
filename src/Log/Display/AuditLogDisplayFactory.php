@@ -68,7 +68,7 @@ class AuditLogDisplayFactory extends AbstractLogDisplayFactory
                 $this->buildActor($record->attributes['actor']),
                 $record->ip,
             ),
-            AuditLogEventType::PackageCreated, AuditLogEventType::PackageUnabandoned, AuditLogEventType::PackageUnfrozen => new Event\PackageWithRepositoryDisplay(
+            AuditLogEventType::PackageCreated, AuditLogEventType::RemoteIdsRecorded, AuditLogEventType::PackageUnabandoned, AuditLogEventType::PackageUnfrozen => new Event\PackageWithRepositoryDisplay(
                 $record->type,
                 $record->datetime,
                 $record->attributes['name'],
@@ -77,6 +77,8 @@ class AuditLogDisplayFactory extends AbstractLogDisplayFactory
                 isset($record->attributes['user']) ? $this->buildActor($record->attributes['user']) : null,
                 $this->buildActor($record->attributes['actor']),
                 $record->ip,
+                $record->attributes['remote_id'] ?? null,
+                $record->attributes['remote_owner_id'] ?? null,
             ),
             AuditLogEventType::PackageDeleted => new Event\PackageDeletedDisplay(
                 $record->type,

@@ -119,9 +119,54 @@ class AuditLogDisplayFactoryTest extends TestCase
         self::assertSame('testuser', $display->actor->username);
         // records predating moderator submissions carry no 'user' attribute
         self::assertNull($display->maintainer);
+        // nor do they carry the repository ids
+        self::assertNull($display->remoteId);
+        self::assertNull($display->remoteOwnerId);
         self::assertSame(AuditLogEventType::PackageCreated, $display->getType());
         self::assertSame('log/display/package_with_repository.html.twig', $display->getTemplateName());
         self::assertSame('log.type.package_created', $display->getTypeTranslationKey());
+    }
+
+    public function testBuildPackageCreatedWithRemoteIds(): void
+    {
+        $auditRecord = $this->createAuditRecord(
+            AuditLogEventType::PackageCreated,
+            [
+                'name' => 'vendor/package',
+                'repository' => 'https://github.com/vendor/package',
+                'remote_id' => 'github.com/1',
+                'remote_owner_id' => '10',
+                'actor' => ['id' => 123, 'username' => 'testuser'],
+            ]
+        );
+
+        $display = $this->factory->buildSingle($auditRecord);
+
+        self::assertInstanceOf(PackageWithRepositoryDisplay::class, $display);
+        self::assertSame('github.com/1', $display->remoteId);
+        self::assertSame('10', $display->remoteOwnerId);
+    }
+
+    public function testBuildRemoteIdsRecorded(): void
+    {
+        $auditRecord = $this->createAuditRecord(
+            AuditLogEventType::RemoteIdsRecorded,
+            [
+                'name' => 'vendor/package',
+                'repository' => 'https://github.com/vendor/package',
+                'remote_id' => 'github.com/1',
+                'remote_owner_id' => '10',
+                'actor' => 'automation',
+            ]
+        );
+
+        $display = $this->factory->buildSingle($auditRecord);
+
+        self::assertInstanceOf(PackageWithRepositoryDisplay::class, $display);
+        self::assertSame('github.com/1', $display->remoteId);
+        self::assertSame('10', $display->remoteOwnerId);
+        self::assertNull($display->maintainer);
+        self::assertSame('log.type.remote_ids_recorded', $display->getTypeTranslationKey());
     }
 
     public function testBuildPackageCreatedWithSystemActor(): void

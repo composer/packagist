@@ -378,11 +378,13 @@ class TransparencyLogScrubberTest extends TestCase
         ];
 
         // package management
+        $createdPackage = self::package();
+        $createdPackage->setRemoteId('github.com/1', '10');
         yield 'package_created' => [
             AuditLogEventType::PackageCreated,
             // covers the optional maintainer
-            AuditRecord::packageCreated($package, $admin, $maintainer),
-            ['name' => self::PACKAGE_NAME, 'repository' => self::REPOSITORY, 'actor' => self::ADMIN, 'user' => self::MAINTAINER],
+            AuditRecord::packageCreated($createdPackage, $admin, $maintainer),
+            ['name' => self::PACKAGE_NAME, 'repository' => self::REPOSITORY, 'remote_id' => 'github.com/1', 'remote_owner_id' => '10', 'actor' => self::ADMIN, 'user' => self::MAINTAINER],
         ];
 
         // a transfer to another account
@@ -398,6 +400,18 @@ class TransparencyLogScrubberTest extends TestCase
                 'remote_owner_id_from' => '10',
                 'remote_owner_id_to' => '11',
                 'actor' => self::MAINTAINER,
+            ],
+        ];
+
+        yield 'remote_ids_recorded' => [
+            AuditLogEventType::RemoteIdsRecorded,
+            AuditRecord::remoteIdsRecorded($transferredPackage),
+            [
+                'name' => self::PACKAGE_NAME,
+                'repository' => self::REPOSITORY,
+                'remote_id' => 'github.com/1',
+                'remote_owner_id' => '11',
+                'actor' => 'automation',
             ],
         ];
 

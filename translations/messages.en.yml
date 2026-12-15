@@ -238,6 +238,7 @@ log:
         package_created: Package created
         canonical_url_changed: Canonical URL changed
         remote_id_changed: Repository id changed
+        remote_ids_recorded: Repository ids recorded
         package_abandoned: Package abandoned
         package_unabandoned: Package unabandoned
         package_frozen: Package frozen
