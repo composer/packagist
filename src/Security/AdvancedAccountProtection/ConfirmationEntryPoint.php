@@ -12,6 +12,8 @@
 
 namespace App\Security\AdvancedAccountProtection;
 
+use App\Entity\User;
+use App\Security\BruteForceLoginFormAuthenticator;
 use App\Security\Voter\AdvancedAccountProtectionVoter;
 use Symfony\Component\HttpFoundation\Exception\LogicException;
 use Symfony\Component\HttpFoundation\JsonResponse;
@@ -21,25 +23,31 @@ use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\Session\FlashBagAwareSessionInterface;
 use Symfony\Component\HttpFoundation\UriSigner;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
-use Symfony\Component\Security\Core\Exception\AccessDeniedException;
-use Symfony\Component\Security\Http\Authorization\AccessDeniedHandlerInterface;
+use Symfony\Component\Security\Core\Authentication\Token\TokenInterface;
+use Symfony\Component\Security\Http\EntryPoint\ReAuthenticationEntryPointInterface;
+use Symfony\Component\Security\Http\SecurityRequestAttributes;
 
 /**
  * Sends users whose sensitive action was refused by Advanced Account Protection to the page that
- * lets them continue. Other denials fall through to the regular 403 handling.
+ * lets them continue, whether they signed in this session or were remembered.
  */
-class AccessDeniedHandler implements AccessDeniedHandlerInterface
+class ConfirmationEntryPoint implements ReAuthenticationEntryPointInterface
 {
+    /**
+     * @param BruteForceLoginFormAuthenticator<User> $login
+     */
     public function __construct(
         private UrlGeneratorInterface $urls,
         private UriSigner $uriSigner,
+        private BruteForceLoginFormAuthenticator $login,
     ) {
     }
 
-    public function handle(Request $request, AccessDeniedException $accessDeniedException): ?Response
+    public function startReAuthentication(Request $request, TokenInterface $token): Response
     {
-        if (!AdvancedAccountProtectionVoter::vetoed($accessDeniedException->getAccessDecision())) {
-            return null;
+        // Symfony also asks remember-me users to sign in again for IS_AUTHENTICATED_FULLY
+        if (!AdvancedAccountProtectionVoter::isSensitive($request->attributes->get(SecurityRequestAttributes::RE_AUTHENTICATION_ATTRIBUTE))) {
+            return $this->login->start($request);
         }
 
         $returnTo = $this->signedReturnPath($request);

@@ -21,7 +21,11 @@ use App\Security\WebAuthn\AttestationRejectedException;
 use App\Security\WebAuthn\FidoMetadataUnavailableException;
 use App\Tests\IntegrationTestCase;
 use PHPUnit\Framework\Attributes\TestWith;
+use Symfony\Component\BrowserKit\Cookie;
 use Symfony\Component\Mime\Email;
+use Symfony\Component\Security\Core\Authentication\Token\RememberMeToken;
+use Symfony\Component\Security\Core\Signature\SignatureHasher;
+use Symfony\Component\Security\Http\RememberMe\RememberMeDetails;
 use Webauthn\CredentialRecord;
 
 class AdvancedAccountProtectionControllerTest extends IntegrationTestCase
@@ -235,6 +239,39 @@ class AdvancedAccountProtectionControllerTest extends IntegrationTestCase
         $body = json_decode((string) $this->client->getResponse()->getContent(), true);
         self::assertSame(['status', 'message', 'redirect'], array_keys($body));
         self::assertStringStartsWith('/profile/security/confirm', $body['redirect']);
+    }
+
+    public function testRememberedUsersAreSentToTheConfirmationToo(): void
+    {
+        $user = $this->createAccount(protected: true);
+        $this->signInWithRememberMeCookieOnly($user);
+        $token = $this->rotateCsrfToken();
+        self::assertInstanceOf(RememberMeToken::class, self::getContainer()->get('security.token_storage')->getToken());
+
+        $this->client->request('POST', '/profile/token/rotate', ['token' => $token]);
+        self::assertResponseRedirects();
+        self::assertStringStartsWith('/profile/security/confirm', (string) $this->client->getResponse()->headers->get('Location'));
+        self::assertSame('api-token', $this->freshUser($user)->getApiToken());
+
+        $this->client->request('POST', '/profile/token/rotate', ['token' => $token], server: ['HTTP_ACCEPT' => 'application/json']);
+        self::assertResponseStatusCodeSame(403);
+        $body = json_decode((string) $this->client->getResponse()->getContent(), true);
+        self::assertStringStartsWith('/profile/security/confirm', $body['redirect']);
+
+        $this->prove($user);
+        $this->client->request('POST', '/profile/token/rotate', ['token' => $token]);
+        self::assertResponseRedirects('/profile/');
+        self::assertNotSame('api-token', $this->freshUser($user)->getApiToken());
+    }
+
+    public function testRememberedUsersOfUnprotectedAccountsAreNotAffected(): void
+    {
+        $user = $this->createAccount(protected: false);
+        $this->signInWithRememberMeCookieOnly($user);
+
+        $this->client->request('POST', '/profile/token/rotate', ['token' => $this->rotateCsrfToken()]);
+        self::assertResponseRedirects('/profile/');
+        self::assertNotSame('api-token', $this->freshUser($user)->getApiToken());
     }
 
     public function testApiTokenRequestsAreNotAffected(): void
@@ -611,6 +648,20 @@ class AdvancedAccountProtectionControllerTest extends IntegrationTestCase
     private function prove(User $user, int $age = 0, bool $hardware = true): void
     {
         $this->proveRecentConfirmation($this->freshUser($user), $age, $hardware);
+    }
+
+    /**
+     * A remember-me sign-in is never fully authenticated, which the firewall handles apart from a regular one.
+     */
+    private function signInWithRememberMeCookieOnly(User $user): void
+    {
+        $expires = time() + 3600;
+        $hasher = self::getContainer()->get('security.authenticator.remember_me_signature_hasher.main');
+        self::assertInstanceOf(SignatureHasher::class, $hasher);
+        $details = new RememberMeDetails($user->getUserIdentifier(), $expires, $hasher->computeSignatureHash($user, $expires));
+
+        $this->client->restart();
+        $this->client->getCookieJar()->set(new Cookie('pauth', $details->toString()));
     }
 
     private function rotateCsrfToken(): string

@@ -53,6 +53,7 @@ class AdvancedAccountProtectionVoterTest extends TestCase
         $vote = new Vote();
         self::assertSame(VoterInterface::ACCESS_DENIED, $this->voter()->vote($this->token(), new Package(), [PackageActions::Edit->value], $vote));
         self::assertSame([AdvancedAccountProtection::CONFIRMATION_REQUIRED], $vote->reasons);
+        self::assertSame(PackageActions::Edit->value, $vote->reAuthenticationAttribute);
         self::assertSame(VoterInterface::ACCESS_DENIED, $this->voter()->vote($this->token(), null, [AccountActions::RotateApiToken->value]));
         self::assertSame(VoterInterface::ACCESS_DENIED, $this->voter()->vote($this->token(), null, [AdminActions::FreezeUser->value]));
         self::assertSame(VoterInterface::ACCESS_DENIED, $this->voter()->vote($this->token(), $this->organization(), [OrganizationActions::Leave->value]));
