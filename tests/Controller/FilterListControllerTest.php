@@ -38,7 +38,7 @@ class FilterListControllerTest extends IntegrationTestCase
 
     public function testIndexShowsEntries(): void
     {
-        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_FILTER_LIST_ADMIN']);
+        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_ADMIN_FILTER_LISTS']);
         $entry = FilterListEntry::fromRemote($this->createRemoteEntry('vendor/listed', '1.0.0'));
         $this->store($admin, $entry);
 
@@ -51,7 +51,7 @@ class FilterListControllerTest extends IntegrationTestCase
 
     public function testIndexFiltersByPackageName(): void
     {
-        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_FILTER_LIST_ADMIN']);
+        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_ADMIN_FILTER_LISTS']);
         $match = FilterListEntry::fromRemote($this->createRemoteEntry('vendor/wanted', '1.0.0'));
         $other = FilterListEntry::fromRemote($this->createRemoteEntry('vendor/other', '1.0.0'));
         $this->store($admin, $match, $other);
@@ -67,7 +67,7 @@ class FilterListControllerTest extends IntegrationTestCase
     // js/search.js reads q, query, type and tags off any page's URL and shows package search results
     public function testFilterNamesDoNotCollideWithTheGlobalSearch(): void
     {
-        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_FILTER_LIST_ADMIN']);
+        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_ADMIN_FILTER_LISTS']);
         $this->store($admin);
 
         $this->client->loginUser($admin);
@@ -84,7 +84,7 @@ class FilterListControllerTest extends IntegrationTestCase
 
     public function testIndexFiltersByState(): void
     {
-        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_FILTER_LIST_ADMIN']);
+        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_ADMIN_FILTER_LISTS']);
         $active = FilterListEntry::fromRemote($this->createRemoteEntry('vendor/active', '1.0.0'));
         $disabled = FilterListEntry::fromRemote($this->createRemoteEntry('vendor/disabled', '1.0.0'));
         $disabled->disable();
@@ -102,7 +102,7 @@ class FilterListControllerTest extends IntegrationTestCase
     #[TestWith(['source=bogus'])]
     public function testIndexRejectsUnknownValues(string $query): void
     {
-        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_FILTER_LIST_ADMIN']);
+        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_ADMIN_FILTER_LISTS']);
         $this->store($admin);
 
         $this->client->loginUser($admin);
@@ -113,7 +113,7 @@ class FilterListControllerTest extends IntegrationTestCase
 
     public function testDisableUpstreamEntryRecordsAuditAndHidesFromConsumers(): void
     {
-        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_FILTER_LIST_ADMIN']);
+        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_ADMIN_FILTER_LISTS']);
         $entry = FilterListEntry::fromRemote($this->createRemoteEntry('vendor/false-positive', '1.0.0'));
 
         $this->store($admin, $entry);
@@ -146,7 +146,7 @@ class FilterListControllerTest extends IntegrationTestCase
 
     public function testEnableEntryRecordsAuditAndRestoresVisibility(): void
     {
-        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_FILTER_LIST_ADMIN']);
+        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_ADMIN_FILTER_LISTS']);
         $entry = FilterListEntry::fromRemote($this->createRemoteEntry('vendor/restored', '1.0.0'));
         $entry->disable();
 
@@ -176,7 +176,7 @@ class FilterListControllerTest extends IntegrationTestCase
 
     public function testEditUpstreamEntryStoresOverwriteVersionAndRecordsAudit(): void
     {
-        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_FILTER_LIST_ADMIN']);
+        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_ADMIN_FILTER_LISTS']);
         $entry = FilterListEntry::fromRemote($this->createRemoteEntry('vendor/edit-me', '1.0.0'));
 
         $this->store($admin, $entry);
@@ -210,7 +210,7 @@ class FilterListControllerTest extends IntegrationTestCase
 
     public function testEditPageShowsAuditLogEntriesForThisFilterListEntry(): void
     {
-        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_FILTER_LIST_ADMIN', 'ROLE_AUDITOR']);
+        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_ADMIN_FILTER_LISTS', 'ROLE_AUDITOR']);
         $subject = FilterListEntry::fromRemote($this->createRemoteEntry('vendor/audited', '1.0.0'));
         $unrelated = FilterListEntry::fromRemote($this->createRemoteEntry('vendor/unrelated', '1.0.0'));
 
@@ -237,7 +237,7 @@ class FilterListControllerTest extends IntegrationTestCase
 
     public function testEditStoresInternalNoteAndRecordsPreviousValueInAudit(): void
     {
-        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_FILTER_LIST_ADMIN']);
+        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_ADMIN_FILTER_LISTS']);
         $entry = FilterListEntry::fromRemote($this->createRemoteEntry('vendor/note-me', '1.0.0'));
         $entry->updateAttributes('1.0.0', 'initial note');
 
@@ -269,7 +269,7 @@ class FilterListControllerTest extends IntegrationTestCase
 
     public function testEditClearsInternalNoteWhenLeftEmpty(): void
     {
-        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_FILTER_LIST_ADMIN']);
+        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_ADMIN_FILTER_LISTS']);
         $entry = FilterListEntry::fromRemote($this->createRemoteEntry('vendor/clear-note', '1.0.0'));
         $entry->updateAttributes('1.0.0', 'some note');
 
@@ -292,7 +292,7 @@ class FilterListControllerTest extends IntegrationTestCase
 
     public function testEditClearsOverwriteWhenAdminRevertsToUpstreamVersion(): void
     {
-        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_FILTER_LIST_ADMIN']);
+        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_ADMIN_FILTER_LISTS']);
         $entry = FilterListEntry::fromRemote($this->createRemoteEntry('vendor/revert', '1.0.0'));
         $entry->updateAttributes('2.0.0');
         $this->store($admin, $entry);
@@ -317,7 +317,7 @@ class FilterListControllerTest extends IntegrationTestCase
 
     public function testNewCreatesManualEntryAndRecordsAddedAudit(): void
     {
-        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_FILTER_LIST_ADMIN']);
+        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_ADMIN_FILTER_LISTS']);
         $package = self::createPackage('vendor/manual-new', 'https://example.com/vendor/manual-new');
         $this->store($admin, $package);
 
@@ -364,7 +364,7 @@ class FilterListControllerTest extends IntegrationTestCase
 
     public function testNewRejectsDuplicateSlot(): void
     {
-        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_FILTER_LIST_ADMIN']);
+        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_ADMIN_FILTER_LISTS']);
         // A manual entry has the same source (Packagist) the create form uses, so
         // the new submission lands on the exact same unique slot.
         $existing = $this->createManualEntry(FilterLists::MALWARE, 'vendor/dup', '1.0.0', 'reason', null);
@@ -388,7 +388,7 @@ class FilterListControllerTest extends IntegrationTestCase
 
     public function testNewAllowsSameSlotFromDifferentSource(): void
     {
-        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_FILTER_LIST_ADMIN']);
+        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_ADMIN_FILTER_LISTS']);
         // An upstream (Aikido) entry occupies the slot for one source; a manual
         // (Packagist) entry for the same list/package/version is a different slot.
         $existing = FilterListEntry::fromRemote($this->createRemoteEntry('vendor/multi-source', '1.0.0'));
@@ -416,7 +416,7 @@ class FilterListControllerTest extends IntegrationTestCase
 
     public function testNewCreatesEveryLineAndAppliesTheSharedFieldsToEachOfThem(): void
     {
-        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_FILTER_LIST_ADMIN']);
+        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_ADMIN_FILTER_LISTS']);
         $names = ['vendor/bulk-one', 'vendor/bulk-two', 'vendor/bulk-three'];
         $packages = array_map(static fn (string $name) => self::createPackage($name, 'https://example.com/'.$name), $names);
         $this->store($admin, ...$packages);
@@ -471,7 +471,7 @@ class FilterListControllerTest extends IntegrationTestCase
 
     public function testNewKeepsVersionConstraintsContainingSpacesIntact(): void
     {
-        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_FILTER_LIST_ADMIN']);
+        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_ADMIN_FILTER_LISTS']);
         $this->store($admin);
 
         $this->client->loginUser($admin);
@@ -494,7 +494,7 @@ class FilterListControllerTest extends IntegrationTestCase
 
     public function testNewIgnoresBlankAndWhitespaceOnlyLines(): void
     {
-        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_FILTER_LIST_ADMIN']);
+        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_ADMIN_FILTER_LISTS']);
         $this->store($admin);
 
         $this->client->loginUser($admin);
@@ -515,7 +515,7 @@ class FilterListControllerTest extends IntegrationTestCase
 
     public function testNewRejectsTheWholeBatchWhenOneLineHasAnInvalidConstraint(): void
     {
-        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_FILTER_LIST_ADMIN']);
+        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_ADMIN_FILTER_LISTS']);
         $this->store($admin);
 
         $this->client->loginUser($admin);
@@ -538,7 +538,7 @@ class FilterListControllerTest extends IntegrationTestCase
 
     public function testNewRejectsTheWholeBatchWhenOneLineHasAnInvalidPackageName(): void
     {
-        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_FILTER_LIST_ADMIN']);
+        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_ADMIN_FILTER_LISTS']);
         $this->store($admin);
 
         $this->client->loginUser($admin);
@@ -559,7 +559,7 @@ class FilterListControllerTest extends IntegrationTestCase
 
     public function testNewRejectsALineWithoutAVersionConstraint(): void
     {
-        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_FILTER_LIST_ADMIN']);
+        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_ADMIN_FILTER_LISTS']);
         $this->store($admin);
 
         $this->client->loginUser($admin);
@@ -580,7 +580,7 @@ class FilterListControllerTest extends IntegrationTestCase
 
     public function testNewRejectsTwoIdenticalLinesInTheSameBatch(): void
     {
-        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_FILTER_LIST_ADMIN']);
+        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_ADMIN_FILTER_LISTS']);
         $this->store($admin);
 
         $this->client->loginUser($admin);
@@ -601,7 +601,7 @@ class FilterListControllerTest extends IntegrationTestCase
 
     public function testNewRejectsTheWholeBatchWhenOneLineDuplicatesAnExistingEntry(): void
     {
-        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_FILTER_LIST_ADMIN']);
+        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_ADMIN_FILTER_LISTS']);
         $existing = $this->createManualEntry(FilterLists::MALWARE, 'vendor/already-listed', '1.0.0', 'reason', null);
         $this->store($admin, $existing);
 
@@ -623,7 +623,7 @@ class FilterListControllerTest extends IntegrationTestCase
 
     public function testEditManualEntryUpdatesAllPropertiesInPlace(): void
     {
-        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_FILTER_LIST_ADMIN']);
+        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_ADMIN_FILTER_LISTS']);
         $entry = $this->createManualEntry(FilterLists::MALWARE, 'vendor/manual-edit', '1.0.0', 'old reason', 'https://example.com/old');
         $this->store($admin, $entry);
 
@@ -666,7 +666,7 @@ class FilterListControllerTest extends IntegrationTestCase
 
     public function testEditManualEntryCannotRenamePackage(): void
     {
-        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_FILTER_LIST_ADMIN']);
+        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_ADMIN_FILTER_LISTS']);
         $entry = $this->createManualEntry(FilterLists::MALWARE, 'vendor/manual-locked-name', '1.0.0', 'reason', null);
         $this->store($admin, $entry);
 
@@ -697,7 +697,7 @@ class FilterListControllerTest extends IntegrationTestCase
 
     public function testEditReturns404ForUnknownEntry(): void
     {
-        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_FILTER_LIST_ADMIN']);
+        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_ADMIN_FILTER_LISTS']);
         $this->store($admin);
 
         $this->client->loginUser($admin);
@@ -708,7 +708,7 @@ class FilterListControllerTest extends IntegrationTestCase
 
     public function testEditRejectsInvalidVersionConstraint(): void
     {
-        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_FILTER_LIST_ADMIN']);
+        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_ADMIN_FILTER_LISTS']);
         $entry = FilterListEntry::fromRemote($this->createRemoteEntry('vendor/bad-edit', '1.0.0'));
         $this->store($admin, $entry);
 
@@ -730,7 +730,7 @@ class FilterListControllerTest extends IntegrationTestCase
 
     public function testDisableRequiresCsrfToken(): void
     {
-        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_FILTER_LIST_ADMIN']);
+        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_ADMIN_FILTER_LISTS']);
         $entry = FilterListEntry::fromRemote($this->createRemoteEntry('vendor/csrf', '1.0.0'));
         $this->store($admin, $entry);
 
@@ -744,7 +744,7 @@ class FilterListControllerTest extends IntegrationTestCase
 
     public function testEnableRequiresCsrfToken(): void
     {
-        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_FILTER_LIST_ADMIN']);
+        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_ADMIN_FILTER_LISTS']);
         $entry = FilterListEntry::fromRemote($this->createRemoteEntry('vendor/csrf-enable', '1.0.0'));
         $entry->disable();
         $this->store($admin, $entry);
@@ -759,7 +759,7 @@ class FilterListControllerTest extends IntegrationTestCase
 
     public function testDisableAlreadyDisabledIsIdempotent(): void
     {
-        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_FILTER_LIST_ADMIN']);
+        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_ADMIN_FILTER_LISTS']);
         $entry = FilterListEntry::fromRemote($this->createRemoteEntry('vendor/already-disabled', '1.0.0'));
         $entry->disable();
         $this->store($admin, $entry);
@@ -781,7 +781,7 @@ class FilterListControllerTest extends IntegrationTestCase
 
     public function testEnableAlreadyEnabledIsIdempotent(): void
     {
-        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_FILTER_LIST_ADMIN']);
+        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_ADMIN_FILTER_LISTS']);
         $entry = FilterListEntry::fromRemote($this->createRemoteEntry('vendor/already-enabled', '1.0.0'));
         $this->store($admin, $entry);
 
@@ -802,7 +802,7 @@ class FilterListControllerTest extends IntegrationTestCase
 
     public function testDisableMarksPackageStaleForRedump(): void
     {
-        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_FILTER_LIST_ADMIN']);
+        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_ADMIN_FILTER_LISTS']);
         $package = self::createPackage('vendor/stale', 'https://example.com/vendor/stale');
         $entry = FilterListEntry::fromRemote($this->createRemoteEntry('vendor/stale', '1.0.0'));
         $this->store($admin, $package, $entry);
@@ -826,7 +826,7 @@ class FilterListControllerTest extends IntegrationTestCase
 
     public function testEditMarksPackageStaleForRedump(): void
     {
-        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_FILTER_LIST_ADMIN']);
+        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_ADMIN_FILTER_LISTS']);
         $package = self::createPackage('vendor/stale-edit', 'https://example.com/vendor/stale-edit');
         $entry = FilterListEntry::fromRemote($this->createRemoteEntry('vendor/stale-edit', '1.0.0'));
         $this->store($admin, $package, $entry);
@@ -848,7 +848,7 @@ class FilterListControllerTest extends IntegrationTestCase
 
     public function testEnableMarksPackageStaleForRedump(): void
     {
-        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_FILTER_LIST_ADMIN']);
+        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_ADMIN_FILTER_LISTS']);
         $package = self::createPackage('vendor/stale-enable', 'https://example.com/vendor/stale-enable');
         $entry = FilterListEntry::fromRemote($this->createRemoteEntry('vendor/stale-enable', '1.0.0'));
         $entry->disable();
@@ -873,7 +873,7 @@ class FilterListControllerTest extends IntegrationTestCase
 
     public function testBulkDisableDisablesSelectedEntriesAndRecordsAudit(): void
     {
-        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_FILTER_LIST_ADMIN']);
+        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_ADMIN_FILTER_LISTS']);
         $first = FilterListEntry::fromRemote($this->createRemoteEntry('vendor/bulk-a', '1.0.0'));
         $second = FilterListEntry::fromRemote($this->createRemoteEntry('vendor/bulk-b', '1.0.0'));
         $untouched = FilterListEntry::fromRemote($this->createRemoteEntry('vendor/bulk-c', '1.0.0'));
@@ -904,7 +904,7 @@ class FilterListControllerTest extends IntegrationTestCase
 
     public function testBulkEnableEnablesSelectedEntriesAndRecordsAudit(): void
     {
-        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_FILTER_LIST_ADMIN']);
+        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_ADMIN_FILTER_LISTS']);
         $first = FilterListEntry::fromRemote($this->createRemoteEntry('vendor/bulk-on-a', '1.0.0'));
         $second = FilterListEntry::fromRemote($this->createRemoteEntry('vendor/bulk-on-b', '1.0.0'));
         $first->disable();
@@ -935,7 +935,7 @@ class FilterListControllerTest extends IntegrationTestCase
 
     public function testBulkDisableSkipsAlreadyDisabledEntries(): void
     {
-        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_FILTER_LIST_ADMIN']);
+        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_ADMIN_FILTER_LISTS']);
         $active = FilterListEntry::fromRemote($this->createRemoteEntry('vendor/bulk-mixed-active', '1.0.0'));
         $alreadyDisabled = FilterListEntry::fromRemote($this->createRemoteEntry('vendor/bulk-mixed-disabled', '1.0.0'));
         $alreadyDisabled->disable();
@@ -960,7 +960,7 @@ class FilterListControllerTest extends IntegrationTestCase
 
     public function testBulkMarksAffectedPackagesStaleForRedump(): void
     {
-        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_FILTER_LIST_ADMIN']);
+        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_ADMIN_FILTER_LISTS']);
         $package = self::createPackage('vendor/bulk-stale', 'https://example.com/vendor/bulk-stale');
         $entry = FilterListEntry::fromRemote($this->createRemoteEntry('vendor/bulk-stale', '1.0.0'));
         $this->store($admin, $package, $entry);
@@ -986,7 +986,7 @@ class FilterListControllerTest extends IntegrationTestCase
 
     public function testBulkRequiresCsrfToken(): void
     {
-        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_FILTER_LIST_ADMIN']);
+        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_ADMIN_FILTER_LISTS']);
         $entry = FilterListEntry::fromRemote($this->createRemoteEntry('vendor/bulk-csrf', '1.0.0'));
         $this->store($admin, $entry);
 
@@ -1002,7 +1002,7 @@ class FilterListControllerTest extends IntegrationTestCase
 
     public function testBulkRejectsUnknownAction(): void
     {
-        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_FILTER_LIST_ADMIN']);
+        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_ADMIN_FILTER_LISTS']);
         $this->store($admin);
 
         $this->client->loginUser($admin);
@@ -1020,7 +1020,7 @@ class FilterListControllerTest extends IntegrationTestCase
 
     public function testBulkWithoutSelectionDoesNothing(): void
     {
-        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_FILTER_LIST_ADMIN']);
+        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_ADMIN_FILTER_LISTS']);
         $entry = FilterListEntry::fromRemote($this->createRemoteEntry('vendor/bulk-none', '1.0.0'));
         $this->store($admin, $entry);
 

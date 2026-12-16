@@ -72,7 +72,7 @@ class MenuBuilder
         $menu = $this->factory->createItem('root');
         $menu->setChildrenAttribute('class', 'nav nav-tabs');
 
-        if ($this->security->isGranted('ROLE_FILTER_LIST_ADMIN')) {
+        if ($this->security->isGranted('ROLE_ADMIN_FILTER_LISTS')) {
             $menu->addChild('Filter lists', [
                 'label' => '<span class="icon-archive"></span>Filter lists',
                 'route' => 'admin_filter_lists',

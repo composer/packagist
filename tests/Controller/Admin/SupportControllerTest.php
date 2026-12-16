@@ -44,7 +44,7 @@ class SupportControllerTest extends IntegrationTestCase
     public function testQueueDeniedWithoutAnyActionableType(): void
     {
         // Reaches /admin/, but cannot action any kind of support request.
-        $mod = self::createUser('listmod', 'listmod@example.org', roles: ['ROLE_FILTER_LIST_ADMIN']);
+        $mod = self::createUser('listmod', 'listmod@example.org', roles: ['ROLE_ADMIN_FILTER_LISTS']);
         $this->store($mod);
 
         $this->client->loginUser($mod);
