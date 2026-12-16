@@ -27,6 +27,7 @@ use App\Entity\PackageRepository;
 use App\Entity\PhpStat;
 use App\Entity\SecurityAdvisory;
 use App\Entity\SecurityAdvisoryRepository;
+use App\Entity\SecurityAdvisoryWithdrawal;
 use App\Entity\User;
 use App\Entity\Vendor;
 use App\Entity\Version;
@@ -2213,20 +2214,24 @@ class PackageController extends Controller
     public function securityAdvisoryAction(Request $request, string $id): Response
     {
         $repo = $this->getEM()->getRepository(SecurityAdvisory::class);
+        $withdrawalRepo = $this->getEM()->getRepository(SecurityAdvisoryWithdrawal::class);
+        $withdrawals = [];
         if (str_starts_with($id, 'CVE-')) {
             $securityAdvisories = $repo->findBy(['cve' => $id]);
+            $withdrawals = $withdrawalRepo->findBy(['cve' => $id]);
         } elseif (str_starts_with($id, 'GHSA-')) {
             $securityAdvisories = $repo->findByGitHubAdvisoryId($id);
         } else {
             $securityAdvisories = array_filter([$repo->findOneBy(['packagistAdvisoryId' => $id])]);
+            $withdrawals = array_filter([$withdrawalRepo->find($id)]);
         }
         $securityAdvisories = $this->filterVisibleAdvisories($securityAdvisories);
 
-        if (0 === \count($securityAdvisories)) {
+        if (0 === \count($securityAdvisories) && 0 === \count($withdrawals)) {
             throw new NotFoundHttpException();
         }
 
-        return $this->render('package/security_advisory.html.twig', ['securityAdvisories' => $securityAdvisories, 'id' => $id]);
+        return $this->render('package/security_advisory.html.twig', ['securityAdvisories' => $securityAdvisories, 'withdrawals' => $withdrawals, 'id' => $id]);
     }
 
     /**

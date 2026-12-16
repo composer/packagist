@@ -23,6 +23,7 @@ use App\Entity\PackageFreezeReason;
 use App\Entity\PackageReadme;
 use App\Entity\PackageRepository;
 use App\Entity\SecurityAdvisory;
+use App\Entity\SecurityAdvisoryWithdrawal;
 use App\Entity\User;
 use App\Entity\Vendor;
 use App\Entity\Version;
@@ -2590,6 +2591,30 @@ class PackageControllerTest extends IntegrationTestCase
         self::assertResponseIsSuccessful();
         self::assertCount(1, $crawler->filter('.advisory-blocked'));
         self::assertCount(1, $crawler->filter('form[action$="/unblock"]'));
+    }
+
+    public function testWithdrawnAndMergedAdvisoriesKeepResolving(): void
+    {
+        $survivor = new SecurityAdvisory($this->fixedVersionAdvisory('GHSA-aaaa-aaaa-aaaa', '<1.5.0'), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
+        $merged = new SecurityAdvisoryWithdrawal('PKSA-mrgd-0000-0000', 'acme/forms', 'Merged title', 'CVE-2026-0001', $survivor->getPackagistAdvisoryId());
+        $withdrawn = new SecurityAdvisoryWithdrawal('PKSA-wdrn-0000-0000', 'acme/forms', 'Withdrawn title', null, null);
+        $this->store($survivor, $merged, $withdrawn);
+
+        $crawler = $this->client->request('GET', '/security-advisories/PKSA-mrgd-0000-0000');
+        self::assertResponseIsSuccessful();
+        self::assertCount(1, $crawler->filter('.advisory-withdrawn a[href="/security-advisories/'.$survivor->getPackagistAdvisoryId().'"]'));
+        self::assertCount(0, $crawler->filter('.alert-danger'));
+
+        $crawler = $this->client->request('GET', '/security-advisories/PKSA-wdrn-0000-0000');
+        self::assertResponseIsSuccessful();
+        self::assertStringContainsString('was withdrawn by its sources', $crawler->filter('.advisory-withdrawn')->text());
+
+        $crawler = $this->client->request('GET', '/security-advisories/CVE-2026-0001');
+        self::assertResponseIsSuccessful();
+        self::assertStringContainsString('PKSA-mrgd-0000-0000', $crawler->filter('.advisory-withdrawn')->text());
+
+        $this->client->request('GET', '/security-advisories/PKSA-none-0000-0000');
+        self::assertResponseStatusCodeSame(404);
     }
 
     public function testBlockedAdvisoriesAreLeftOutOfAVersionsAdvisories(): void
