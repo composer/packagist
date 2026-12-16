@@ -44,7 +44,7 @@ class AdvancedAccountProtectionController extends Controller
             'user' => $user,
             'authenticators' => $this->advancedAccountProtection->getQualifyingAuthenticators($user),
             'can_enable' => $this->advancedAccountProtection->canEnable($user),
-            'can_add_hardware_key' => $this->canAddHardwareKey($user),
+            'can_add_hardware_key_without_confirmation' => $this->canAddHardwareKeyWithoutConfirmation($user),
         ]);
     }
 
@@ -106,15 +106,17 @@ class AdvancedAccountProtectionController extends Controller
         return $this->render('user/advanced_account_protection_confirm.html.twig', [
             'user' => $user,
             'has_authenticator' => $this->advancedAccountProtection->getQualifyingAuthenticators($user) !== [],
-            'can_add_hardware_key' => $this->canAddHardwareKey($user),
+            'can_add_hardware_key_without_confirmation' => $this->canAddHardwareKeyWithoutConfirmation($user),
             'verification_url' => $this->generateUrl('user_webauthn_verify', ['return_to' => $returnUrl]),
         ]);
     }
 
     /**
-     * Keys that can no longer confirm still count as enrolled, so adding one then needs a support reset first.
+     * Adding a hardware key needs a confirmation with an enrolled one. Keys that can no longer confirm
+     * still count as enrolled, so without a usable key only an account that has none can add one, and
+     * the others need a support reset first.
      */
-    private function canAddHardwareKey(User $user): bool
+    private function canAddHardwareKeyWithoutConfirmation(User $user): bool
     {
         return !$this->webAuthn->needsHardwareVerification($user, CredentialType::VerifiedHardware);
     }

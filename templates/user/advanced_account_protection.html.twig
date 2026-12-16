@@ -16,7 +16,7 @@
             </div>
         {% elseif authenticators is empty %}
             <div class="alert alert-danger">
-                {% if can_add_hardware_key %}
+                {% if can_add_hardware_key_without_confirmation %}
                     Your account has no usable verified hardware security key. <a href="{{ path('user_webauthn_manage') }}">Add one</a> to perform sensitive actions again.
                 {% else %}
                     Your hardware security keys can no longer confirm, so a new one cannot be added either. To recover, <a href="{{ path('support_contact') }}#lost-totp">request a support reset</a>.
@@ -69,7 +69,7 @@
                 {% elseif authenticators|length == 1 %}
                     <p class="mb-2">It requires two verified hardware security keys, so you can keep one somewhere safe in case you lose the other. Add a second key to your account first.</p>
                     <a class="btn btn-primary" href="{{ path('user_webauthn_manage') }}">Add a hardware security key</a>
-                {% elseif can_add_hardware_key %}
+                {% elseif can_add_hardware_key_without_confirmation %}
                     <p class="mb-2">It requires two verified hardware security keys, so you can keep one somewhere safe in case you lose the other. Add them to your account first.</p>
                     <a class="btn btn-primary" href="{{ path('user_webauthn_manage') }}">Add a hardware security key</a>
                 {% else %}

@@ -12,7 +12,7 @@
             {{ include('user/_webauthn_error.html.twig') }}
         </form>
     {% else %}
-        {% if can_add_hardware_key %}
+        {% if can_add_hardware_key_without_confirmation %}
             <p class="alert alert-warning">Your account has no usable verified hardware security key. <a href="{{ path('user_webauthn_manage') }}">Add one</a>, or <a href="{{ path('support_contact') }}#lost-totp">request a support reset</a> if you have lost all of them.</p>
         {% else %}
             <p class="alert alert-warning">Your hardware security keys can no longer confirm, so a new one cannot be added either. To recover, <a href="{{ path('support_contact') }}#lost-totp">request a support reset</a>.</p>
