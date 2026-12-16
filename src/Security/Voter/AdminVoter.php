@@ -37,6 +37,7 @@ class AdminVoter extends Voter
             AdminActions::ChangeUserEmail => ['ROLE_ADMIN'],
             AdminActions::FreezePackage, AdminActions::MarkPackageNotSpam => ['ROLE_DISABLE_PACKAGES'],
             AdminActions::ManageFilterLists => ['ROLE_FILTER_LIST_ADMIN'],
+            AdminActions::ManageSecurityAdvisories => ['ROLE_SECURITY_ADVISORY_ADMIN'],
             AdminActions::CreateOrganization => ['ROLE_ADMIN_ORGS'],
             // Each request type has its own role, checked against the request itself in the controller
             AdminActions::HandleSupportRequests => array_map(static fn (SupportRequestType $type): string => $type->requiredRole(), SupportRequestType::cases()),

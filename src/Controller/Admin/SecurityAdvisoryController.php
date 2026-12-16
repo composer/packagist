@@ -15,6 +15,7 @@ namespace App\Controller\Admin;
 use App\Controller\Controller;
 use App\Entity\SecurityAdvisory;
 use App\EventListener\SecurityAdvisoryUpdateListener;
+use App\Security\Voter\AdminActions;
 use App\SecurityAdvisory\AdvisoryBlockReason;
 use Doctrine\DBAL\ArrayParameterType;
 use Pagerfanta\Doctrine\ORM\QueryAdapter;
@@ -70,6 +71,7 @@ class SecurityAdvisoryController extends Controller
         ]);
     }
 
+    #[IsGranted(AdminActions::ManageSecurityAdvisories->value)]
     #[Route(path: '/admin/security-advisories/{id}/block', name: 'admin_security_advisory_block', methods: ['POST'])]
     public function block(Request $request, string $id): RedirectResponse
     {
@@ -85,6 +87,7 @@ class SecurityAdvisoryController extends Controller
         return $this->redirectToRoute('view_advisory', ['id' => $id]);
     }
 
+    #[IsGranted(AdminActions::ManageSecurityAdvisories->value)]
     #[Route(path: '/admin/security-advisories/{id}/unblock', name: 'admin_security_advisory_unblock', methods: ['POST'])]
     public function unblock(Request $request, string $id): RedirectResponse
     {

@@ -2184,9 +2184,7 @@ class PackageController extends Controller
             return $package;
         }
 
-        if (!$this->isGranted(PackageActions::Update->value, $package)) {
-            throw new AccessDeniedException();
-        }
+        $this->denyAccessUnlessGranted(PackageActions::Update->value, $package);
 
         if ($package->isFrozen()) {
             $this->addFlash('error', 'Advisories cannot be fetched for a frozen package.');

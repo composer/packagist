@@ -22,6 +22,7 @@ enum AdminActions: string
     case FreezePackage = 'admin_freeze_package';
     case MarkPackageNotSpam = 'admin_mark_package_not_spam';
     case ManageFilterLists = 'admin_manage_filter_lists';
+    case ManageSecurityAdvisories = 'admin_manage_security_advisories';
     case CreateOrganization = 'admin_create_organization';
     case HandleSupportRequests = 'admin_handle_support_requests';
 }
