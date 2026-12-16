@@ -2238,7 +2238,7 @@ class PackageController extends Controller
      */
     private function filterVisibleAdvisories(array $advisories): array
     {
-        $isAdmin = $this->isGranted('ROLE_SECURITY_ADVISORY_ADMIN');
+        $isAdmin = $this->isGranted('ROLE_ADMIN_SECURITY_ADVISORIES');
         $canEdit = [];
 
         return array_values(array_filter($advisories, function (SecurityAdvisory $advisory) use ($isAdmin, &$canEdit): bool {

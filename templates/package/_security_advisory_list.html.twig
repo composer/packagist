@@ -33,7 +33,7 @@
                                             Reason: {{ advisory.blockedReason }}
                                         </div>
                                     {% endif %}
-                                    {% if is_granted('ROLE_SECURITY_ADVISORY_ADMIN') %}
+                                    {% if is_granted('ROLE_ADMIN_SECURITY_ADVISORIES') %}
                                         {% if advisory.blocked %}
                                             <form method="post" action="{{ path('admin_security_advisory_unblock', {id: advisory.packagistAdvisoryId}) }}">
                                                 <input type="hidden" name="token" value="{{ csrf_token('admin_security_advisory') }}">

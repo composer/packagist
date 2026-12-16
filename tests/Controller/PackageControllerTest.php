@@ -2558,7 +2558,7 @@ class PackageControllerTest extends IntegrationTestCase
     {
         $maintainer = self::createUser('maintainer', 'maintainer@example.org');
         $other = self::createUser('other', 'other@example.org', githubId: '23456');
-        $admin = self::createUser('advisoryadmin', 'advisoryadmin@example.org', githubId: '34567', roles: ['ROLE_SECURITY_ADVISORY_ADMIN']);
+        $admin = self::createUser('advisoryadmin', 'advisoryadmin@example.org', githubId: '34567', roles: ['ROLE_ADMIN_SECURITY_ADVISORIES']);
         $package = self::createPackage('acme/forms', 'https://github.com/acme/forms', maintainers: [$maintainer]);
         $blocked = new SecurityAdvisory($this->fixedVersionAdvisory('GHSA-aaaa-aaaa-aaaa', '<=1.5.0'), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
         $published = new SecurityAdvisory($this->fixedVersionAdvisory('GHSA-bbbb-bbbb-bbbb', '<1.5.0'), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
@@ -2610,7 +2610,7 @@ class PackageControllerTest extends IntegrationTestCase
 
     public function testAdminsCanBlockAndUnblockAdvisories(): void
     {
-        $admin = self::createUser('advisoryadmin', 'advisoryadmin@example.org', roles: ['ROLE_SECURITY_ADVISORY_ADMIN']);
+        $admin = self::createUser('advisoryadmin', 'advisoryadmin@example.org', roles: ['ROLE_ADMIN_SECURITY_ADVISORIES']);
         $package = self::createPackage('acme/forms', 'https://github.com/acme/forms');
         $advisory = new SecurityAdvisory($this->fixedVersionAdvisory('GHSA-bbbb-bbbb-bbbb', '<1.5.0'), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
         $this->store($admin, $package, $advisory);
