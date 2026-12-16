@@ -252,6 +252,8 @@ class Updater
             $io->writeError('Repository moved to '.$movedTo.', updating the package URL');
             $package->moveRepositoryTo($movedTo);
             $flags |= self::UPDATE_SOURCE_DIST_URL;
+            // the flag rebuilds dev versions from what the repository loads, which must not be the cache's stubs
+            $versionCache?->clearVersions();
         }
 
         $rootIdentifier = $driver->getRootIdentifier();

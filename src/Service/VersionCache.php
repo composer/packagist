@@ -79,6 +79,14 @@ class VersionCache implements VersionCacheInterface
         return array_values(array_unique($references));
     }
 
+    /**
+     * Forgets every cached version so all of them get loaded in full, but keeps the references known to have no composer.json
+     */
+    public function clearVersions(): void
+    {
+        $this->versionCache = [];
+    }
+
     public function clearVersion(string $version): void
     {
         $parser = new VersionParser();
