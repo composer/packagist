@@ -29,8 +29,13 @@ export function showRequestError(responseText) {
 function followRedirect(responseText) {
     try {
         const redirect = JSON.parse(responseText).redirect;
-        if (typeof redirect === 'string' && /^\/(?!\/)/.test(redirect)) {
-            window.location.assign(redirect);
+        if (typeof redirect !== 'string' || !redirect.startsWith('/')) {
+            return;
+        }
+        // browsers read "/\host" as "//host" and drop tabs and newlines, so only the parsed origin tells
+        const target = new URL(redirect, window.location.origin);
+        if (target.origin === window.location.origin) {
+            window.location.assign(target.href);
         }
     } catch (e) {}
 }
