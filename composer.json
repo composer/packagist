@@ -81,7 +81,6 @@
         "symfony/validator": "^8.2",
         "symfony/web-link": "^8.2",
         "symfony/yaml": "^8.2",
-        "symfonycasts/verify-email-bundle": "^1.4",
         "twig/extra-bundle": "^3.0",
         "twig/string-extra": "^3.2",
         "twig/twig": "^3.0",

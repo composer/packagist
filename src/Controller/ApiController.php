@@ -16,7 +16,6 @@ use App\Audit\VersionDeletionReason;
 use App\Entity\Package;
 use App\Entity\SecurityAdvisory;
 use App\Entity\User;
-use App\Entity\Vendor;
 use App\Entity\Version;
 use App\Model\DownloadManager;
 use App\Model\MaintainerAdditionRateLimitedException;
@@ -121,7 +120,7 @@ class ApiController extends Controller
 
     #[Route(path: '/api/create-package', name: 'generic_create', defaults: ['_format' => 'json'], methods: ['POST'])]
     #[IsGranted(PackageActions::Create->value)]
-    public function createPackageAction(Request $request, ProviderManager $providerManager, GitHubUserMigrationWorker $githubUserMigrationWorker, RouterInterface $router, ValidatorInterface $validator, #[CurrentUser] User $user): JsonResponse
+    public function createPackageAction(Request $request, PackageManager $packageManager, GitHubUserMigrationWorker $githubUserMigrationWorker, RouterInterface $router, ValidatorInterface $validator, #[CurrentUser] User $user): JsonResponse
     {
         $payload = json_decode((string) $request->request->get('payload'), true);
         if (!$payload && $request->headers->get('Content-Type') === 'application/json') {
@@ -152,12 +151,10 @@ class ApiController extends Controller
             return new JsonResponse(['status' => 'error', 'message' => $errorArray], Response::HTTP_NOT_ACCEPTABLE);
         }
         try {
-            $em = $this->getEM();
-            $em->getRepository(Vendor::class)->createIfNotExists($package->getVendor());
-            $em->persist($package);
-            $em->flush();
+            if (!$packageManager->create($package)) {
+                return new JsonResponse(['status' => 'error', 'message' => ['repository' => 'A package with the name '.$package->getName().' already exists.']], Response::HTTP_NOT_ACCEPTABLE);
+            }
 
-            $providerManager->insertPackage($package);
             if ($user->getGithubToken()) {
                 $githubUserMigrationWorker->setupWebHook($user->getGithubToken(), $package);
             }
@@ -184,6 +181,10 @@ class ApiController extends Controller
     {
         // a user hook set to "send me everything" turned every workflow run and comment into a crawl
         $event = $request->headers->get('X-GitHub-Event');
+        // a maintainer's own hook signs with their API token and only ever triggered updates, so it is ignored below
+        if ('repository_advisory' === $event && $this->isSignedByPackagistHook($request, $githubWebhookSecret)) {
+            return $this->receiveRepositoryAdvisoryHook($request, $statsd);
+        }
         if (null !== $event && !\in_array($event, self::GITHUB_HOOK_EVENTS, true)) {
             $statsd->increment('update_pkg_api.ignored', tags: ['reason' => 'github_event']);
 
@@ -546,6 +547,39 @@ class ApiController extends Controller
     }
 
     /**
+     * The hook Packagist sets up reports advisories as the repository publishes them, so they do not wait for
+     * the next update. Edits and withdrawals send no event and are picked up by updates.
+     */
+    private function receiveRepositoryAdvisoryHook(Request $request, StatsDClient $statsd): JsonResponse
+    {
+        $payload = json_decode((string) ($request->request->get('payload') ?? $request->getContent()), true);
+        if (!\is_array($payload) || ($payload['action'] ?? null) !== 'published') {
+            return new JsonResponse(['status' => 'success', 'message' => 'Ignored repository advisory event, only published advisories are fetched'], Response::HTTP_OK);
+        }
+        if (!\is_int($payload['repository']['id'] ?? null)) {
+            return new JsonResponse(['status' => 'error', 'message' => 'Missing or invalid payload'], Response::HTTP_NOT_ACCEPTABLE);
+        }
+
+        $packages = $this->getEM()->getRepository(Package::class)->findBy(['remoteId' => 'github.com/'.$payload['repository']['id'], 'frozen' => null]);
+        if (!$packages) {
+            return new JsonResponse(['status' => 'error', 'message' => 'Could not find a package that matches this request'], Response::HTTP_NOT_FOUND);
+        }
+
+        // the fetch covers every package of the repository
+        $job = $this->scheduler->scheduleRepositorySecurityAdvisories($packages[0]);
+        $statsd->increment('update_pkg_api.repository_advisory');
+
+        return new JsonResponse(['status' => 'success', 'jobs' => [$job->getId()]], Response::HTTP_ACCEPTED);
+    }
+
+    private function isSignedByPackagistHook(Request $request, string $githubWebhookSecret): bool
+    {
+        $sig = Preg::isMatch('{^sha256=(?P<hex>[0-9a-f]{64})$}i', (string) $request->headers->get('X-Hub-Signature-256'), $sigMatch) ? strtolower($sigMatch['hex']) : '';
+
+        return hash_equals(hash_hmac('sha256', $request->getContent(), $githubWebhookSecret), $sig);
+    }
+
+    /**
      * Perform the package update
      *
      * @param string                  $url      the repository's URL (deducted from the request)
@@ -636,7 +670,7 @@ class ApiController extends Controller
             }
 
             // try to find the user package
-            $packages = $this->findPackagesByUrl($user, $url, $urlRegex, $remoteId);
+            $packages = $this->findPackagesByUrl($user, $url, $urlRegex);
             if ($packages) {
                 $statsd->increment('update_pkg_api.success', tags: ['mode' => 'manual_hook']);
             }
@@ -699,7 +733,7 @@ class ApiController extends Controller
      *
      * @return list<Package>
      */
-    protected function findPackagesByUrl(User $user, string $url, string $urlRegex, string|int|null $remoteId): array
+    protected function findPackagesByUrl(User $user, string $url, string $urlRegex): array
     {
         if (!Preg::isMatch($urlRegex, $url, $matched)) {
             return [];
@@ -724,9 +758,6 @@ class ApiController extends Controller
                 )
             ) {
                 $packages[] = $package;
-                if (null !== $remoteId && '' !== $remoteId && !$package->getRemoteId()) {
-                    $package->setRemoteId((string) $remoteId);
-                }
             }
         }
 
@@ -777,9 +808,12 @@ class ApiController extends Controller
             });
         }
 
-        foreach ($packages as $package) {
-            if ($remoteId && !$package->getRemoteId()) {
-                $package->setRemoteId($remoteId);
+        // a user-signed payload can carry any repository id, so only GitHub's own hook may set it (the crawler sets it otherwise)
+        if (null === $user && '' !== $remoteId) {
+            foreach ($packages as $package) {
+                if (!$package->getRemoteId() && !$package->isRemoteRepositoryGone()) {
+                    $package->setRemoteId($remoteId);
+                }
             }
         }
 

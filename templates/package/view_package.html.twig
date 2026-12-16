@@ -40,7 +40,7 @@
                             {% if is_favorite is defined %}
                                 <i class="mark-favorite bi bi-star-fill {% if is_favorite %}is-starred{% endif %}" data-remove-url="{{ path('user_remove_fav', {name: app.user.username, package: package.name}) }}" data-add-url="{{ path('user_add_fav', {name: app.user.username}) }}" data-package="{{ package.name }}"></i>
                             {% endif %}
-                            <a href="{{ path("view_vendor", {"vendor": package.vendor}) }}">{{ package.vendor }}<span class="d-none"> </span>/</a><span class="d-none"> </span>{{ package.packageName }}
+                            <span><a href="{{ path("view_vendor", {"vendor": package.vendor}) }}">{{ package.vendor }}<span class="d-none"> </span>/</a><span class="d-none"> </span>{{ package.packageName }}</span>
                         </h2>
                     </div>
                     {% if package.maintainers|length %}
@@ -58,7 +58,15 @@
 
             <div class="row">
                 <div class="col-lg-9">
-                    <p class="requireme"><i class="bi bi-terminal"></i> <input type="text" readonly="readonly" value="{{ package.installCommand(version) }}" /></p>
+                    <p class="requireme">
+                        <i class="bi bi-terminal"></i>
+                        <input type="text" readonly="readonly" style="--requireme-length: {{ package.installCommand(version)|length }}" value="{{ package.installCommand(version) }}" />
+                        <button type="button" class="requireme-copy" aria-label="Copy to clipboard">
+                            <i class="bi bi-clipboard"></i>
+                            <i class="bi bi-check2"></i>
+                            <span class="requireme-copy-label">Copied to clipboard</span>
+                        </button>
+                    </p>
 
                     {% if listsFlaggingVersionsAsMalware %}
                     <div class="alert alert-danger"><i class="bi bi-fire"></i> Versions of this package have been <a href="{{ path('view_package_filter_lists', {name: package.name, list: 'malware'}) }}">flagged as malware by {{ listsFlaggingVersionsAsMalware|map(l => l.displayName)|join(', ', ' and ') }}</a>!</div>
@@ -140,6 +148,12 @@
                                             <input type="hidden" name="update" value="1" />
                                             <input class="dropdown-item" type="submit" value="Update" />
                                         </form></li>
+                                        {% if package.isGitHub() and not package.isFrozen() %}
+                                            <li><form action="{{ path('fetch_package_advisories', {name: package.name}) }}" method="POST">
+                                                <input type="hidden" name="token" value="{{ csrf_token('fetch_advisories') }}" />
+                                                <input class="dropdown-item" type="submit" value="Fetch advisories" />
+                                            </form></li>
+                                        {% endif %}
                                     {% endif %}
                                     {% if is_granted_or_confirmable('edit', package) %}
                                         <li><form action="{{ path("edit_package", {name: package.name}) }}">

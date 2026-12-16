@@ -16,6 +16,8 @@ use App\Entity\Job;
 use App\Entity\SecurityAdvisory;
 use App\Entity\SecurityAdvisoryRepository;
 use App\EventListener\SecurityAdvisoryUpdateListener;
+use App\Model\PackageManager;
+use App\SecurityAdvisory\GitHubRepositorySecurityAdvisoriesSource;
 use App\SecurityAdvisory\RemoteSecurityAdvisory;
 use App\SecurityAdvisory\RemoteSecurityAdvisoryCollection;
 use App\SecurityAdvisory\SecurityAdvisoryResolver;
@@ -46,7 +48,7 @@ class SecurityAdvisoryWorkerTest extends TestCase
         $locker = $this->createStub(Locker::class);
         $doctrine = $this->createStub(ManagerRegistry::class);
         $redis = $this->createStub(Client::class);
-        $this->worker = new SecurityAdvisoryWorker($locker, new NullLogger(), $doctrine, ['test' => $this->source], new SecurityAdvisoryResolver(), new SecurityAdvisoryUpdateListener($doctrine, $redis));
+        $this->worker = new SecurityAdvisoryWorker($locker, new NullLogger(), $doctrine, ['test' => $this->source], new SecurityAdvisoryResolver(), new SecurityAdvisoryUpdateListener($doctrine, $redis), $this->createStub(GitHubRepositorySecurityAdvisoriesSource::class), $this->createStub(PackageManager::class));
 
         $this->em = $this->createMock(EntityManager::class);
 
@@ -137,7 +139,7 @@ class SecurityAdvisoryWorkerTest extends TestCase
                 $calls[] = 'persist';
             });
         $this->em
-            ->expects($this->exactly(2))
+            ->expects($this->exactly(4))
             ->method('flush')
             ->willReturnCallback(static function () use (&$calls): void {
                 $calls[] = 'flush';
@@ -147,9 +149,11 @@ class SecurityAdvisoryWorkerTest extends TestCase
         $job->setPackageId(42);
         $this->worker->process($job, SignalHandler::create());
 
-        // The withdrawn advisory (and its source row) is removed and flushed on its own before the
-        // new advisory is persisted, freeing any (packageName, cve) unique key for reuse.
-        $this->assertSame(['remove:source', 'remove:advisory', 'flush', 'persist', 'flush'], $calls);
+        // The withdrawn advisory is removed and flushed on its own before the new advisory is
+        // persisted, freeing any (packageName, cve) unique key for reuse. Its source rows are
+        // removed by orphanRemoval. Released sources, then updates made by resolve() are flushed
+        // before the new advisory is persisted, as Doctrine would otherwise insert it first.
+        $this->assertSame(['remove:advisory', 'flush', 'flush', 'flush', 'persist', 'flush'], $calls);
     }
 
     public function testProcessNoAdvisories(): void

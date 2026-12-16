@@ -22,6 +22,7 @@ use App\Entity\Package;
 use App\Entity\PackageFreezeReason;
 use App\Entity\PackageReadme;
 use App\Entity\PackageRepository;
+use App\Entity\SecurityAdvisory;
 use App\Entity\User;
 use App\Entity\Vendor;
 use App\Entity\Version;
@@ -31,6 +32,11 @@ use App\FilterList\RemoteFilterListEntry;
 use App\Log\AuditLogEventType;
 use App\Model\ProviderManager;
 use App\Package\PackageListCache;
+use App\SecurityAdvisory\AdvisoryBlockReason;
+use App\SecurityAdvisory\GitHubRepositorySecurityAdvisoriesSource;
+use App\SecurityAdvisory\GitHubSecurityAdvisoriesSource;
+use App\SecurityAdvisory\RemoteSecurityAdvisory;
+use App\SecurityAdvisory\Severity;
 use App\Service\Spam\FeatureExtractor;
 use App\Service\Spam\SpamClassifier;
 use App\Tests\IntegrationTestCase;
@@ -164,6 +170,65 @@ class PackageControllerTest extends IntegrationTestCase
         self::assertCount(1, $link);
         self::assertSame('#1.0.0', $link->attr('href'));
         self::assertCount(0, $crawler->filter('.versions .version div.version-number'));
+    }
+
+    public function testVersionDetailsMarkDatesForClientSideFormatting(): void
+    {
+        $package = self::createPackage('test/pkg', 'https://example.com/test/pkg');
+        $version = self::createVersion(
+            $package,
+            '1.0.0',
+            releasedAt: new \DateTimeImmutable('2024-01-02 03:04:05', new \DateTimeZone('UTC')),
+            createdAt: new \DateTimeImmutable('2024-01-03 10:20:30', new \DateTimeZone('UTC')),
+        );
+        $this->store($package, $version);
+
+        $this->client->request('GET', '/versions/'.$version->getId().'.json');
+        self::assertResponseIsSuccessful();
+        $payload = json_decode((string) $this->client->getResponse()->getContent(), true, flags: \JSON_THROW_ON_ERROR);
+        $crawler = new Crawler($payload['content']);
+
+        $released = $crawler->filter('.release-date time.js-date');
+        self::assertCount(1, $released);
+        self::assertSame('2024-01-02T03:04:05Z', $released->attr('datetime'));
+        self::assertSame('2024-01-02 03:04 UTC', $released->text());
+        // on the date itself, so dates.js keeps it when it adds its own tooltip
+        self::assertSame('Release Date (can be forged)', $released->attr('title'));
+
+        $published = $crawler->filter('.publish-time');
+        self::assertSame('Published on Packagist: 2024-01-03 10:20 UTC', $published->text());
+        self::assertSame('2024-01-03T10:20:30Z', $published->filter('time.js-date')->attr('datetime'));
+    }
+
+    public function testPackageAdvisoriesShowWhenTheyWereReportedAndUpdated(): void
+    {
+        $package = self::createPackage('acme/package', 'https://example.com/acme/package');
+        $advisory = new SecurityAdvisory(new RemoteSecurityAdvisory(
+            'GHSA-1234-1234-1234',
+            'Advisory Title',
+            'acme/package',
+            '<1.0.1',
+            'https://example.org',
+            null,
+            new \DateTimeImmutable('2025-05-06 07:08:09', new \DateTimeZone('UTC')),
+            SecurityAdvisory::PACKAGIST_ORG,
+            [],
+            GitHubSecurityAdvisoriesSource::SOURCE_NAME,
+            Severity::MEDIUM,
+        ), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
+        $this->store($package, $advisory);
+
+        $crawler = $this->client->request('GET', '/packages/acme/package/advisories');
+        self::assertResponseIsSuccessful();
+
+        $reported = $crawler->filter('.advisory-reported-at time.js-date');
+        self::assertCount(1, $reported);
+        self::assertSame('2025-05-06T07:08:09Z', $reported->attr('datetime'));
+        self::assertSame('2025-05-06 07:08 UTC', $reported->text());
+
+        $updated = $crawler->filter('.advisory-updated-at time.js-date');
+        self::assertCount(1, $updated);
+        self::assertSame($advisory->getUpdatedAt()->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\\TH:i:s\\Z'), $updated->attr('datetime'));
     }
 
     public function testPackagePageOmitsManagementFormsForVisitorsWhoCannotUseThem(): void
@@ -1334,6 +1399,81 @@ class PackageControllerTest extends IntegrationTestCase
         }
     }
 
+    public function testVersionsMatchingConstraint(): void
+    {
+        $package = self::createPackage('test/pkg', 'https://example.com/test/pkg');
+        $branch = self::createVersion($package, 'dev-main', defaultBranch: true);
+        $branch->setExtra(['branch-alias' => ['dev-main' => '2.x-dev']]);
+        $this->store($package, $branch, self::createVersion($package, '1.0.0'), self::createVersion($package, '2.0.0'), self::createVersion($package, '2.1.0'), self::createVersion($package, '2.2.0-beta1'));
+
+        $this->client->request('GET', '/packages/test/pkg/versions.json', ['constraint' => '^2.0']);
+        self::assertResponseIsSuccessful();
+        self::assertSame(['constraint' => '^2.0', 'versions' => ['2.1.0', '2.0.0']], json_decode((string) $this->client->getResponse()->getContent(), true));
+        self::assertStringContainsString('s-maxage=300', (string) $this->client->getResponse()->headers->get('Cache-Control'));
+
+        $this->client->request('GET', '/packages/test/pkg/versions.json', ['constraint' => '^2.0@dev']);
+        self::assertResponseIsSuccessful();
+        self::assertSame(['dev-main', '2.2.0-beta1', '2.1.0', '2.0.0'], json_decode((string) $this->client->getResponse()->getContent(), true)['versions']);
+    }
+
+    #[TestWith(['not a constraint', 400])]
+    #[TestWith(['', 400])]
+    public function testVersionsMatchingRejectsBadConstraints(string $constraint, int $expectedStatus): void
+    {
+        $package = self::createPackage('test/pkg', 'https://example.com/test/pkg');
+        $this->store($package, self::createVersion($package, '1.0.0'));
+
+        $this->client->request('GET', '/packages/test/pkg/versions.json', ['constraint' => $constraint]);
+        self::assertResponseStatusCodeSame($expectedStatus);
+        self::assertSame('error', json_decode((string) $this->client->getResponse()->getContent(), true)['status']);
+    }
+
+    public function testVersionsMatchingOfUnknownPackageIsNotFound(): void
+    {
+        $this->client->request('GET', '/packages/test/missing/versions.json', ['constraint' => '*']);
+        self::assertResponseStatusCodeSame(404);
+    }
+
+    public function testVersionsMatchingOnlyListsHiddenVersionsToThoseWhoCanSeeThem(): void
+    {
+        $maintainer = self::createUser('owner', 'owner@example.org');
+        $package = self::createPackage('test/pkg', 'https://example.com/test/pkg', maintainers: [$maintainer]);
+        $hidden = self::createVersion($package, '1.1.0');
+        $hidden->setSoftDeletedAt(new \DateTimeImmutable());
+        $hidden->setDeletionReason(VersionDeletionReason::Hidden);
+        $pulled = self::createVersion($package, '1.2.0');
+        $pulled->setSoftDeletedAt(new \DateTimeImmutable());
+        $pulled->setDeletionReason(VersionDeletionReason::DeletedByMaintainer);
+        $this->store($maintainer, $package, $hidden, $pulled, self::createVersion($package, '1.0.0'));
+
+        $this->client->request('GET', '/packages/test/pkg/versions.json', ['constraint' => '^1.0']);
+        self::assertSame(['1.2.0', '1.0.0'], json_decode((string) $this->client->getResponse()->getContent(), true)['versions']);
+
+        // the privileged URL must not be cacheable even for a visitor, or they could prime it
+        $this->client->request('GET', '/packages/test/pkg/versions.json', ['constraint' => '^1.0', 'hidden' => '1']);
+        self::assertSame(['1.2.0', '1.0.0'], json_decode((string) $this->client->getResponse()->getContent(), true)['versions']);
+        self::assertStringNotContainsString('s-maxage', (string) $this->client->getResponse()->headers->get('Cache-Control'));
+
+        $this->client->loginUser($maintainer);
+        $this->client->request('GET', '/packages/test/pkg/versions.json', ['constraint' => '^1.0']);
+        self::assertSame(['1.2.0', '1.1.0', '1.0.0'], json_decode((string) $this->client->getResponse()->getContent(), true)['versions']);
+        self::assertStringNotContainsString('s-maxage', (string) $this->client->getResponse()->headers->get('Cache-Control'));
+    }
+
+    public function testVersionFilterUsesASeparateUrlForUsersWhoSeeHiddenVersions(): void
+    {
+        $maintainer = self::createUser('owner', 'owner@example.org');
+        $package = self::createPackage('test/pkg', 'https://example.com/test/pkg', maintainers: [$maintainer]);
+        $this->store($maintainer, $package, ...array_map(static fn (int $minor) => self::createVersion($package, '1.'.$minor.'.0'), range(0, 5)));
+
+        $crawler = $this->client->request('GET', '/packages/test/pkg');
+        self::assertSame('/packages/test/pkg/versions.json', $crawler->filter('.versions-filter input')->attr('data-url'));
+
+        $this->client->loginUser($maintainer);
+        $crawler = $this->client->request('GET', '/packages/test/pkg');
+        self::assertSame('/packages/test/pkg/versions.json?hidden=1', $crawler->filter('.versions-filter input')->attr('data-url'));
+    }
+
     public function testViewPackageVersionHiddenResponseIsNotSharedCached(): void
     {
         $maintainer = self::createUser('owner', 'owner@example.org');
@@ -2289,5 +2429,239 @@ class PackageControllerTest extends IntegrationTestCase
         } finally {
             $cache->clear();
         }
+    }
+
+    public function testRepositoryAdvisoriesAreShownAsReportedByTheMaintainer(): void
+    {
+        $package = self::createPackage('acme/forms', 'https://github.com/acme/forms', 'github.com/1');
+        $advisory = new SecurityAdvisory(new RemoteSecurityAdvisory(
+            'GHSA-1234-1234-1234',
+            'Forms accept anything',
+            'acme/forms',
+            '<1.0.1',
+            'https://github.com/acme/forms/security/advisories/GHSA-1234-1234-1234',
+            null,
+            new \DateTimeImmutable('2026-12-01'),
+            SecurityAdvisory::PACKAGIST_ORG,
+            [],
+            GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME,
+            null,
+        ), GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME);
+        $this->store($package, $advisory);
+
+        $crawler = $this->client->request('GET', '/packages/acme/forms/advisories');
+        self::assertResponseIsSuccessful();
+        self::assertStringContainsString('Maintainer (via GitHub)', $crawler->filter('.security-advisories, body')->last()->text());
+        self::assertStringNotContainsString('GitHubRepository', (string) $this->client->getResponse()->getContent());
+        self::assertCount(1, $crawler->filter('a[href="https://github.com/acme/forms/security/advisories/GHSA-1234-1234-1234"]:contains("GHSA-1234-1234-1234")'));
+    }
+
+    public function testMaintainersCanFetchRepositoryAdvisories(): void
+    {
+        $maintainer = self::createUser('maintainer', 'maintainer@example.org');
+        $package = self::createPackage('acme/forms', 'https://github.com/acme/forms', 'github.com/1', [$maintainer]);
+        $this->store($maintainer, $package);
+
+        $this->client->loginUser($maintainer);
+        $crawler = $this->client->request('GET', '/packages/acme/forms');
+        $form = $crawler->filter('form[action="/packages/acme/forms/advisories/fetch"]');
+        self::assertCount(1, $form);
+        $token = $form->filter('input[name="token"]')->attr('value');
+
+        $this->client->request('POST', '/packages/acme/forms/advisories/fetch', ['token' => 'invalid']);
+        self::assertResponseStatusCodeSame(400);
+        self::assertSame(0, $this->countRepositoryAdvisoryJobs());
+
+        // a second fetch while the first is queued reuses it
+        foreach ([1, 2] as $attempt) {
+            $this->client->request('POST', '/packages/acme/forms/advisories/fetch', ['token' => $token]);
+            self::assertResponseRedirects('/packages/acme/forms');
+            $crawler = $this->client->followRedirect();
+            self::assertStringContainsString('will be fetched shortly', $crawler->filter('.alert-success')->text());
+        }
+
+        $jobs = $this->getEM()->getRepository(Job::class)->findBy(['type' => 'security:repository-advisory']);
+        self::assertCount(1, $jobs);
+        self::assertSame($package->getId(), $jobs[0]->getPackageId());
+    }
+
+    public function testOnlyMaintainersCanFetchRepositoryAdvisories(): void
+    {
+        $maintainer = self::createUser('maintainer', 'maintainer@example.org');
+        $other = self::createUser('other', 'other@example.org', githubId: '23456');
+        $package = self::createPackage('acme/forms', 'https://github.com/acme/forms', 'github.com/1', [$maintainer]);
+        $this->store($maintainer, $other, $package, self::createPackage('acme/token', 'https://github.com/acme/token', 'github.com/2', [$other]));
+
+        $this->client->request('POST', '/packages/acme/forms/advisories/fetch', ['token' => 'x']);
+        self::assertResponseRedirects('/login/');
+
+        $this->client->loginUser($other);
+        $crawler = $this->client->request('GET', '/packages/acme/forms');
+        self::assertCount(0, $crawler->filter('form[action="/packages/acme/forms/advisories/fetch"]'));
+
+        $token = $this->fetchAdvisoriesToken();
+        $this->client->request('POST', '/packages/acme/forms/advisories/fetch', ['token' => $token]);
+        self::assertResponseStatusCodeSame(403);
+        self::assertSame(0, $this->countRepositoryAdvisoryJobs());
+    }
+
+    #[TestWith(['https://example.com/acme/forms', null, false, 0, 'only be fetched for packages hosted on GitHub'], 'not on GitHub')]
+    #[TestWith(['https://github.com/acme/forms', null, false, 1, 'update it first'], 'repository id unknown')]
+    #[TestWith(['https://github.com/acme/forms', 'github.com/1', true, 0, 'frozen package'], 'frozen')]
+    public function testRepositoryAdvisoriesAreOnlyFetchedForUnfrozenPackagesOfAKnownGitHubRepository(string $url, ?string $remoteId, bool $frozen, int $buttons, string $error): void
+    {
+        $maintainer = self::createUser('maintainer', 'maintainer@example.org');
+        $package = self::createPackage('acme/forms', $url, $remoteId, [$maintainer]);
+        if ($frozen) {
+            $package->freeze(PackageFreezeReason::Temporary);
+        }
+        $this->store($maintainer, $package, self::createPackage('acme/token', 'https://github.com/acme/token', 'github.com/2', [$maintainer]));
+
+        $this->client->loginUser($maintainer);
+        $crawler = $this->client->request('GET', '/packages/acme/forms');
+        self::assertCount($buttons, $crawler->filter('form[action="/packages/acme/forms/advisories/fetch"]'));
+
+        $token = $this->fetchAdvisoriesToken();
+        $this->client->request('POST', '/packages/acme/forms/advisories/fetch', ['token' => $token]);
+        self::assertResponseRedirects('/packages/acme/forms');
+        $crawler = $this->client->followRedirect();
+        self::assertStringContainsString($error, $crawler->filter('.alert-error')->text());
+        self::assertSame(0, $this->countRepositoryAdvisoryJobs());
+    }
+
+    private function fetchAdvisoriesToken(): string
+    {
+        $token = $this->client->request('GET', '/packages/acme/token')->filter('form[action="/packages/acme/token/advisories/fetch"] input[name="token"]')->attr('value');
+        self::assertNotNull($token);
+
+        return $token;
+    }
+
+    private function countRepositoryAdvisoryJobs(): int
+    {
+        return $this->getEM()->getRepository(Job::class)->count(['type' => 'security:repository-advisory']);
+    }
+
+    public function testBlockedAdvisoriesAreOnlyShownToMaintainersAndAdmins(): void
+    {
+        $maintainer = self::createUser('maintainer', 'maintainer@example.org');
+        $other = self::createUser('other', 'other@example.org', githubId: '23456');
+        $admin = self::createUser('advisoryadmin', 'advisoryadmin@example.org', githubId: '34567', roles: ['ROLE_SECURITY_ADVISORY_ADMIN']);
+        $package = self::createPackage('acme/forms', 'https://github.com/acme/forms', maintainers: [$maintainer]);
+        $blocked = new SecurityAdvisory($this->fixedVersionAdvisory('GHSA-aaaa-aaaa-aaaa', '<=1.5.0'), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
+        $published = new SecurityAdvisory($this->fixedVersionAdvisory('GHSA-bbbb-bbbb-bbbb', '<1.5.0'), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
+        $this->store($maintainer, $other, $admin, $package, $blocked, $published);
+
+        foreach ([null, $other] as $user) {
+            if (null !== $user) {
+                $this->client->loginUser($user);
+            }
+            $crawler = $this->client->request('GET', '/packages/acme/forms/advisories');
+            self::assertResponseIsSuccessful();
+            self::assertCount(0, $crawler->filter('li:contains("Title of GHSA-aaaa-aaaa-aaaa")'));
+            self::assertCount(1, $crawler->filter('li:contains("Title of GHSA-bbbb-bbbb-bbbb")'));
+
+            $this->client->request('GET', '/security-advisories/'.$blocked->getPackagistAdvisoryId());
+            self::assertResponseStatusCodeSame(404);
+        }
+
+        $this->client->loginUser($maintainer);
+        $crawler = $this->client->request('GET', '/packages/acme/forms/advisories');
+        $alert = $crawler->filter('li:contains("Title of GHSA-aaaa-aaaa-aaaa") .advisory-blocked');
+        self::assertCount(1, $alert);
+        self::assertStringContainsString(AdvisoryBlockReason::AffectedVersionsIncludeFixedVersion->value, $alert->text());
+        self::assertCount(0, $crawler->filter('li:contains("Title of GHSA-bbbb-bbbb-bbbb") .advisory-blocked'));
+        self::assertCount(0, $crawler->filter('form[action*="/admin/security-advisories/"]'));
+
+        $this->client->loginUser($admin);
+        $crawler = $this->client->request('GET', '/security-advisories/'.$blocked->getPackagistAdvisoryId());
+        self::assertResponseIsSuccessful();
+        self::assertCount(1, $crawler->filter('.advisory-blocked'));
+        self::assertCount(1, $crawler->filter('form[action$="/unblock"]'));
+    }
+
+    public function testBlockedAdvisoriesAreLeftOutOfAVersionsAdvisories(): void
+    {
+        $maintainer = self::createUser('maintainer', 'maintainer@example.org');
+        $package = self::createPackage('acme/forms', 'https://github.com/acme/forms', maintainers: [$maintainer]);
+        $version = self::createVersion($package, '1.0.0');
+        $blocked = new SecurityAdvisory($this->fixedVersionAdvisory('GHSA-aaaa-aaaa-aaaa', '<=1.5.0'), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
+        $published = new SecurityAdvisory($this->fixedVersionAdvisory('GHSA-bbbb-bbbb-bbbb', '<1.5.0'), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
+        $this->store($maintainer, $package, $version, $blocked, $published);
+
+        $this->client->loginUser($maintainer);
+        $crawler = $this->client->request('GET', '/packages/acme/forms/advisories?version='.$version->getId());
+        self::assertResponseIsSuccessful();
+        self::assertCount(0, $crawler->filter('li:contains("Title of GHSA-aaaa-aaaa-aaaa")'));
+        self::assertCount(1, $crawler->filter('li:contains("Title of GHSA-bbbb-bbbb-bbbb")'));
+    }
+
+    public function testAdminsCanBlockAndUnblockAdvisories(): void
+    {
+        $admin = self::createUser('advisoryadmin', 'advisoryadmin@example.org', roles: ['ROLE_SECURITY_ADVISORY_ADMIN']);
+        $package = self::createPackage('acme/forms', 'https://github.com/acme/forms');
+        $advisory = new SecurityAdvisory($this->fixedVersionAdvisory('GHSA-bbbb-bbbb-bbbb', '<1.5.0'), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
+        $this->store($admin, $package, $advisory);
+        $id = $advisory->getPackagistAdvisoryId();
+
+        $this->client->loginUser($admin);
+        $crawler = $this->client->request('GET', '/security-advisories/'.$id);
+        $token = $crawler->filter('form[action$="/block"] input[name="token"]')->attr('value');
+
+        $this->client->request('POST', '/admin/security-advisories/'.$id.'/block', ['token' => 'invalid', 'reason' => 'Disputed']);
+        self::assertResponseStatusCodeSame(400);
+        $this->client->request('POST', '/admin/security-advisories/'.$id.'/block', ['token' => $token, 'reason' => ' ']);
+        self::assertResponseStatusCodeSame(400);
+
+        $this->client->request('POST', '/admin/security-advisories/'.$id.'/block', ['token' => $token, 'reason' => 'Disputed by the maintainers']);
+        self::assertResponseRedirects('/security-advisories/'.$id);
+
+        $em = $this->getEM();
+        $em->clear();
+        $stored = $em->getRepository(SecurityAdvisory::class)->findOneBy(['packagistAdvisoryId' => $id]);
+        self::assertNotNull($stored);
+        self::assertSame('Disputed by the maintainers', $stored->getBlockedReason());
+        self::assertSame([], $em->getRepository(SecurityAdvisory::class)->getAdvisoryIdsAndVersions(['acme/forms']));
+
+        $edits = $em->getRepository(AuditRecord::class)->findBy(['type' => AuditLogEventType::SecurityAdvisoryEdited]);
+        self::assertCount(1, $edits);
+        self::assertEquals(['from' => null, 'to' => 'Disputed by the maintainers'], $edits[0]->attributes['changes']['blockedReason']);
+        self::assertSame(['id' => $admin->getId(), 'username' => 'advisoryadmin'], $edits[0]->attributes['actor']);
+
+        $this->client->request('POST', '/admin/security-advisories/'.$id.'/unblock', ['token' => $token]);
+        self::assertResponseRedirects('/security-advisories/'.$id);
+        $em->clear();
+        self::assertFalse($em->getRepository(SecurityAdvisory::class)->findOneBy(['packagistAdvisoryId' => $id])?->isBlocked());
+        self::assertCount(2, $em->getRepository(AuditRecord::class)->findBy(['type' => AuditLogEventType::SecurityAdvisoryEdited]));
+    }
+
+    public function testOnlyAdvisoryAdminsCanBlockAdvisories(): void
+    {
+        $user = self::createUser('maintainer', 'maintainer@example.org');
+        $package = self::createPackage('acme/forms', 'https://github.com/acme/forms', maintainers: [$user]);
+        $advisory = new SecurityAdvisory($this->fixedVersionAdvisory('GHSA-bbbb-bbbb-bbbb', '<1.5.0'), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
+        $this->store($user, $package, $advisory);
+
+        $this->client->loginUser($user);
+        $this->client->request('POST', '/admin/security-advisories/'.$advisory->getPackagistAdvisoryId().'/block', ['token' => 'x', 'reason' => 'Nope']);
+        self::assertResponseStatusCodeSame(403);
+    }
+
+    private function fixedVersionAdvisory(string $id, string $affectedVersions): RemoteSecurityAdvisory
+    {
+        return new RemoteSecurityAdvisory(
+            $id,
+            'Title of '.$id,
+            'acme/forms',
+            $affectedVersions,
+            'https://github.com/advisories/'.$id,
+            null,
+            new \DateTimeImmutable('2026-12-01'),
+            SecurityAdvisory::PACKAGIST_ORG,
+            [],
+            GitHubSecurityAdvisoriesSource::SOURCE_NAME,
+            null,
+            fixedVersions: ['1.5.0'],
+        );
     }
 }

@@ -20,15 +20,23 @@ use App\Entity\EmptyReferenceCache;
 use App\Entity\Package;
 use App\Entity\PackageFreezeReason;
 use App\Entity\PhpStat;
+use App\Entity\SecurityAdvisory;
 use App\Entity\User;
+use App\Entity\Vendor;
 use App\Entity\Version;
 use App\Package\PackageListCache;
 use App\Search\PackageIndex;
 use App\Security\MaintainerAdditionRateLimiter;
+use App\SecurityAdvisory\AdvisoryBlockReason;
+use App\SecurityAdvisory\AdvisoryParser;
+use App\SecurityAdvisory\FriendsOfPhpSecurityAdvisoriesSource;
+use App\SecurityAdvisory\GitHubRepositorySecurityAdvisoriesSource;
 use App\Service\CdnClient;
 use App\Service\GitHubUserMigrationWorker;
 use App\Service\Scheduler;
+use App\Util\DoctrineTrait;
 use Composer\Pcre\Preg;
+use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\Persistence\ManagerRegistry;
 use Predis\Client;
 use Psr\Log\LoggerInterface;
@@ -46,6 +54,9 @@ use Twig\Environment;
  */
 class PackageManager
 {
+    use DoctrineTrait;
+    private const SECURITY_ADVISORY_CONTACT = 'contact@packagist.org';
+
     public function __construct(
         private ManagerRegistry $doctrine,
         private MailerInterface $mailer,
@@ -66,6 +77,25 @@ class PackageManager
         private readonly DownloadManager $downloadManager,
         private readonly MaintainerAdditionRateLimiter $maintainerRateLimiter,
     ) {
+    }
+
+    /**
+     * @return bool false if the name was taken since validation ran (e.g. a double submit); the entity manager is then closed
+     */
+    public function create(Package $package): bool
+    {
+        $em = $this->getEM();
+        $em->getRepository(Vendor::class)->createIfNotExists($package->getVendor());
+        $em->persist($package);
+        try {
+            $em->flush();
+        } catch (UniqueConstraintViolationException) {
+            return false;
+        }
+
+        $this->providerManager->insertPackage($package);
+
+        return true;
     }
 
     /**
@@ -98,11 +128,11 @@ class PackageManager
      * Unfreezes a package: re-adds it to the provider list, clears the frozen flag (which also resets
      * crawledAt), and forces an immediate re-crawl/re-dump so its metadata is regenerated.
      */
-    public function unfreeze(Package $package, string $source): void
+    public function unfreeze(Package $package, string $source, ?string $confirmedRemoteId = null): void
     {
         $this->providerManager->insertPackage($package);
         $package->setUpdatedAt(new \DateTimeImmutable());
-        $package->unfreeze();
+        $package->unfreeze($confirmedRemoteId);
 
         $em = $this->doctrine->getManager();
         $em->persist($package);
@@ -339,6 +369,73 @@ class PackageManager
         }
 
         return true;
+    }
+
+    /**
+     * Only for blocks a sync set: their reason is one of {@see AdvisoryBlockReason}, so no free text reaches the mail.
+     * Packagist is copied to follow up with maintainers, and still told when no maintainer can be mailed.
+     */
+    public function notifySecurityAdvisoryBlocked(Package $package, SecurityAdvisory $advisory): bool
+    {
+        $reason = AdvisoryBlockReason::tryFrom((string) $advisory->getBlockedReason());
+        if (null === $reason) {
+            return false;
+        }
+
+        $recipients = [];
+        foreach ($package->getMaintainers() as $maintainer) {
+            $mail = $maintainer->getEmail();
+            if ($mail && $maintainer->isNotifiableForFailures()) {
+                $recipients[$mail] = new Address($mail, $maintainer->getUsername());
+            }
+        }
+
+        $block = $advisory->syncBlock;
+        $body = $this->twig->render('email/security_advisory_blocked.txt.twig', [
+            'package' => $package,
+            'reason' => $reason,
+            'affectedVersions' => self::mailableConstraint($advisory->getAffectedVersions()),
+            'range' => self::mailableConstraint($block?->range),
+            'fixedVersion' => self::mailableConstraint($block?->fixedVersion),
+            'toMaintainers' => [] !== $recipients,
+            'source' => match ($advisory->getSource()) {
+                FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME => 'friendsofphp',
+                GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME => 'repository',
+                default => 'github',
+            },
+            'ghsaUrl' => AdvisoryParser::isValidGhsa($advisory->getRemoteId()) ? 'https://github.com/advisories/'.$advisory->getRemoteId() : 'https://github.com/advisories',
+            'advisoryUrl' => $this->urlGenerator->generate('view_advisory', ['id' => $advisory->getPackagistAdvisoryId()], UrlGeneratorInterface::ABSOLUTE_URL),
+        ]);
+
+        $message = new Email()
+            ->subject($package->getName().': security advisory '.$advisory->getPackagistAdvisoryId().' blocked')
+            ->from(new Address($this->options['from'], $this->options['fromName']))
+            ->text($body)
+        ;
+        if ([] !== $recipients) {
+            $message->to(...array_values($recipients));
+        } else {
+            $message->to(self::SECURITY_ADVISORY_CONTACT);
+        }
+        $message->getHeaders()->addTextHeader('X-Auto-Response-Suppress', 'OOF, DR, RN, NRN, AutoReply');
+
+        try {
+            $this->mailer->send($message);
+        } catch (\Symfony\Component\Mailer\Exception\TransportExceptionInterface $e) {
+            $this->logger->error('['.$e::class.'] '.$e->getMessage());
+
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * Source data reaches the mail only when it looks like a version constraint, so it cannot carry prose or links
+     */
+    private static function mailableConstraint(?string $constraint): ?string
+    {
+        return null !== $constraint && Preg::isMatch('{^[a-zA-Z0-9 .,_|<>=!~^*@+-]{1,200}$}', $constraint) ? $constraint : null;
     }
 
     public function notifyNewMaintainer(User $user, Package $package): bool

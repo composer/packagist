@@ -1577,7 +1577,6 @@ input:focus:user-invalid, textarea:focus:user-invalid, select:focus:user-invalid
 
 .package h2.title {
     margin-bottom: -1px !important;
-    position: relative;
 }
 #view-package-page .package-header {
     border-bottom: 1px solid var(--color-brand-orange);
@@ -1586,6 +1585,9 @@ input:focus:user-invalid, textarea:focus:user-invalid, select:focus:user-invalid
 #view-package-page h2.title {
     border-bottom: 0;
     margin-bottom: 0 !important;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
 }
 .package .force-update-trigger {
     cursor: pointer;
@@ -1860,16 +1862,47 @@ input:focus:user-invalid, textarea:focus:user-invalid, select:focus:user-invalid
 .package .versions {
   list-style: none;
   line-height: 170%;
-  overflow-y: hidden;
-  max-height: 300px;
+  position: relative;
+  overflow-y: auto;
+  max-height: 450px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(0, 0, 0, 0.2) transparent;
   padding: 0;
   margin: 0;
 }
-.package .versions-expander {
-  text-align: center;
-  cursor: pointer;
-  margin: 10px 0 0;
-  line-height: 25px;
+.package .versions-filter {
+  margin-bottom: 5px;
+}
+.package .versions-filter .form-control {
+  font-size: 13px;
+  padding: 3px 26px 3px 8px;
+}
+// inset shadow instead of the global 2px border so focus can't shift the list by subpixels
+.package .versions-filter .form-control:focus {
+  padding: 3px 26px 3px 8px;
+  border-width: 1px;
+  border-radius: var(--bs-border-radius-sm);
+  box-shadow: inset 0 0 0 1px var(--color-focus);
+}
+.package .versions-filter-field {
+  position: relative;
+}
+.package .versions-filter-help {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  transform: translateY(-50%);
+  font-size: 13px;
+  line-height: 1;
+  color: var(--color-muted);
+}
+.package .versions-filter-help:hover, .package .versions-filter-help:focus {
+  color: var(--bs-link-color);
+}
+.package .versions-filter-hint {
+  font-size: 12px;
+  color: var(--color-muted);
+  margin-top: 4px;
 }
 .package .versions .version {
   position: relative;
@@ -1963,6 +1996,24 @@ input:focus:user-invalid, textarea:focus:user-invalid, select:focus:user-invalid
     #view-package-page .versions-section .package-aside.versions-wrapper {
       margin-top: 0;
     }
+    // the version list follows the height of the version details instead of stretching the row
+    #view-package-page .versions-section > .col-lg-3 {
+      contain: size;
+      min-height: 350px;
+      display: flex;
+      flex-direction: column;
+    }
+    #view-package-page .versions-section .package-aside.versions-wrapper {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    #view-package-page .versions-section .versions {
+      min-height: 0;
+    }
+    #view-package-page .versions-section .last-update {
+      flex: none;
+    }
     .package .package-aside.versions-wrapper {
       margin-left: 0;
       margin-right: 0;
@@ -1970,6 +2021,10 @@ input:focus:user-invalid, textarea:focus:user-invalid, select:focus:user-invalid
     }
     .package .versions {
       margin: 0 -15px;
+    }
+    // pulled toward the card edges so the input text lines up with the version numbers
+    .package .versions-filter {
+      margin: -10px -10px 5px;
     }
     .package .versions .version {
       padding: 2px 15px 2px 15px;
@@ -2057,9 +2112,10 @@ input:focus:user-invalid, textarea:focus:user-invalid, select:focus:user-invalid
 
 .package .requireme {
     margin-top: 15px;
-    display: flex;
+    display: inline-flex;
     align-items: center;
     gap: 5px;
+    max-width: 100%;
 }
 .package .requireme input {
   cursor: text;
@@ -2067,8 +2123,52 @@ input:focus:user-invalid, textarea:focus:user-invalid, select:focus:user-invalid
   border-radius: 0;
   background-color: transparent;
   font-family: Consolas, "Courier New", Courier, monospace;
-  flex: 1;
   min-width: 0;
+  /* size="" uses the font's average char width, which overshoots for Consolas */
+  width: calc(var(--requireme-length) * 1ch + 4px);
+}
+.package .requireme-copy {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    border: 0;
+    background: transparent;
+    padding: 0;
+    color: var(--color-muted);
+    white-space: nowrap;
+    flex-shrink: 0;
+    visibility: hidden;
+    opacity: 0;
+    transition: opacity .15s ease;
+}
+.package .requireme-copy:hover,
+.package .requireme-copy:focus {
+    color: var(--color-brand-orange);
+}
+.package .requireme-copy .bi-check2 {
+    display: none;
+}
+.package .requireme-copy.is-copied {
+    color: var(--color-success);
+    visibility: visible;
+    opacity: 1;
+}
+.package .requireme-copy.is-copied .bi-clipboard {
+    display: none;
+}
+.package .requireme-copy.is-copied .bi-check2 {
+    display: inline-block;
+}
+.package .requireme-copy-label {
+    display: none;
+}
+.package .requireme-copy.is-copied .requireme-copy-label {
+    display: inline;
+}
+.package .requireme:hover .requireme-copy,
+.package .requireme:focus-within .requireme-copy {
+    visibility: visible;
+    opacity: 1;
 }
 
 
@@ -2076,18 +2176,11 @@ input:focus:user-invalid, textarea:focus:user-invalid, select:focus:user-invalid
   font-size: 20px;
   cursor: pointer;
   color: #BDC3C7;
-  position: absolute;
-  left: -25px;
-  top: 0;
+  margin-left: 8px;
+  order: 2;
 }
 .package .mark-favorite.is-starred {
   color: var(--color-brand-orange);
-}
-@media (max-width: 767px) {
-    .package .mark-favorite {
-      left: auto;
-      right: 0;
-    }
 }
 
 #powered-by {
@@ -2254,6 +2347,14 @@ h2.title .php-ext-link {
 .packages-short li a strong {
     margin-left: 5px;
     font-size: 14px;
+}
+
+.packages-short-tooltip {
+    --bs-tooltip-max-width: min(400px, calc(100vw - 16px));
+    --bs-tooltip-padding-x: .75rem;
+}
+.packages-short-tooltip .tooltip-inner {
+    text-align: left;
 }
 
 .packages .package-item {

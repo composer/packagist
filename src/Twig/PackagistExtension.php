@@ -118,16 +118,6 @@ class PackagistExtension
         return json_encode($value, \JSON_PRETTY_PRINT | \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE | \JSON_INVALID_UTF8_SUBSTITUTE | \JSON_THROW_ON_ERROR);
     }
 
-    #[AsTwigFilter(name: 'prettify_source_reference')]
-    public function prettifySourceReference(string $sourceReference): string
-    {
-        if (Preg::isMatch('/^[a-f0-9]{40}$/', $sourceReference)) {
-            return substr($sourceReference, 0, 7);
-        }
-
-        return $sourceReference;
-    }
-
     #[AsTwigFilter(name: 'gravatar_hash')]
     public function generateGravatarHash(string $email): string
     {

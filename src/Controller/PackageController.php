@@ -48,10 +48,11 @@ use App\Model\MaintainerChangeException;
 use App\Model\PackageManager;
 use App\Model\ProviderManager;
 use App\Package\PackageListCache;
+use App\Package\VersionConstraintMatcher;
 use App\Security\AdvancedAccountProtection\AdvancedAccountProtection;
 use App\Security\Voter\AdminActions;
 use App\Security\Voter\PackageActions;
-use App\SecurityAdvisory\GitHubSecurityAdvisoriesSource;
+use App\SecurityAdvisory\GitHubRepositorySecurityAdvisoriesSource;
 use App\Service\GitHubUserMigrationWorker;
 use App\Service\Scheduler;
 use App\Support\UrlChangeRequestTracker;
@@ -76,7 +77,6 @@ use Symfony\Component\Form\Extension\Core\Type\HiddenType;
 use Symfony\Component\Form\Extension\Core\Type\TextType;
 use Symfony\Component\Form\FormError;
 use Symfony\Component\Form\FormInterface;
-use Symfony\Component\Validator\ConstraintViolation;
 use Symfony\Component\HttpFoundation\AcceptHeader;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\RedirectResponse;
@@ -97,6 +97,7 @@ use Symfony\Component\Security\Core\Exception\AccessDeniedException;
 use Symfony\Component\Security\Csrf\CsrfTokenManagerInterface;
 use Symfony\Component\Security\Http\Attribute\CurrentUser;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
+use Symfony\Component\Validator\ConstraintViolation;
 use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 use Webmozart\Assert\Assert;
 
@@ -326,13 +327,11 @@ class PackageController extends Controller
         $form->handleRequest($req);
         if ($form->isSubmitted() && $form->isValid()) {
             try {
-                $em = $this->getEM();
+                if (!$this->packageManager->create($package)) {
+                    $form->get('repository')->addError(new FormError('A package with the name '.$package->getName().' already exists.'));
 
-                $em->getRepository(Vendor::class)->createIfNotExists($package->getVendor());
-                $em->persist($package);
-                $em->flush();
-
-                $this->providerManager->insertPackage($package);
+                    return $this->render('package/submit_package.html.twig', ['form' => $form, 'page' => 'submit']);
+                }
 
                 // a moderator may have assigned the package to someone else, and it is their token
                 // that can install the hook and that later syncs reuse
@@ -359,7 +358,7 @@ class PackageController extends Controller
 
                 return $this->redirectToRoute('view_package', ['name' => $package->getName()]);
             } catch (\Exception $e) {
-                $logger->critical($e->getMessage(), ['exception', $e]);
+                $logger->critical($e->getMessage(), ['exception' => $e]);
                 $this->addFlash('error', $package->getName().' could not be saved.');
             }
         }
@@ -980,6 +979,54 @@ class PackageController extends Controller
         return $resp;
     }
 
+    #[Route(path: '/packages/{name}/versions.json', name: 'view_package_versions_matching', requirements: ['name' => Package::PACKAGE_NAME_REGEX], methods: ['GET'])]
+    public function viewPackageVersionsMatchingAction(Request $req, string $name, VersionConstraintMatcher $matcher): JsonResponse
+    {
+        if ($req->getSession()->isStarted()) {
+            $req->getSession()->save();
+        }
+
+        $constraint = trim($req->query->getString('constraint'));
+        if ($constraint === '' || \strlen($constraint) > 200) {
+            return new JsonResponse(['status' => 'error', 'message' => 'Provide a version constraint of at most 200 characters.'], Response::HTTP_BAD_REQUEST);
+        }
+
+        try {
+            $package = $this->getEM()->getRepository(Package::class)->getPackageByName($name);
+        } catch (NoResultException) {
+            return new JsonResponse(['status' => 'error', 'message' => 'Package not found'], Response::HTTP_NOT_FOUND);
+        }
+        if ($package->isFrozen() && $package->getFreezeReason()?->suppressesPackage() && !$this->isGranted('ROLE_DISABLE_PACKAGES')) {
+            return new JsonResponse(['status' => 'error', 'message' => 'Package not found'], Response::HTTP_NOT_FOUND);
+        }
+
+        $versions = $this->getEM()->getRepository(Version::class)->getVersionListForPackage($package);
+        $canViewHidden = $this->isGranted(PackageActions::ViewHiddenVersion->value, $package);
+        if (!$canViewHidden) {
+            $versions = array_filter($versions, static fn (VersionListItem $v): bool => $v->getDeletionReason() !== VersionDeletionReason::Hidden);
+        }
+
+        try {
+            $matches = $matcher->filter($versions, $constraint);
+        } catch (\UnexpectedValueException $e) {
+            return new JsonResponse(['status' => 'error', 'message' => $e->getMessage()], Response::HTTP_BAD_REQUEST);
+        }
+        usort($matches, Package::class.'::sortVersions');
+
+        $resp = new JsonResponse([
+            'constraint' => $constraint,
+            'versions' => array_map(static fn (VersionListItem $v): string => $v->getVersion(), $matches),
+        ]);
+        // hidden versions would leak through a shared cache, and users who see them get their own
+        // URL (hidden=1) so a cached response without them is never served to them
+        if (!$canViewHidden && !$req->query->has('hidden')) {
+            $resp->setSharedMaxAge(300);
+            $resp->headers->set(AbstractSessionListener::NO_AUTO_CACHE_CONTROL_HEADER, 'true');
+        }
+
+        return $resp;
+    }
+
     #[Route(path: '/versions/{versionId}', name: 'delete_version', requirements: ['versionId' => Requirement::DIGITS], methods: ['DELETE'])]
     public function deletePackageVersionAction(Request $req, int $versionId, #[CurrentUser] User $user): Response
     {
@@ -1232,7 +1279,7 @@ class PackageController extends Controller
             } catch (MaintainerChangeException $e) {
                 $this->addFlash('error', $e->getMessage().'.');
             } catch (\Exception $e) {
-                $logger->critical($e->getMessage(), ['exception', $e]);
+                $logger->critical($e->getMessage(), ['exception' => $e]);
                 $this->addFlash('error', 'The maintainer could not be added.');
             }
         }
@@ -1268,7 +1315,7 @@ class PackageController extends Controller
             } catch (MaintainerChangeException $e) {
                 $this->addFlash('error', $e->getMessage().'.');
             } catch (\Exception $e) {
-                $logger->critical($e->getMessage(), ['exception', $e]);
+                $logger->critical($e->getMessage(), ['exception' => $e]);
                 $this->addFlash('error', 'The maintainer could not be removed.');
             }
         }
@@ -1312,7 +1359,7 @@ class PackageController extends Controller
         } catch (MaintainerChangeException $e) {
             $this->addFlash('error', $e->getMessage().'.');
         } catch (\Exception $e) {
-            $logger->critical($e->getMessage(), ['exception', $e]);
+            $logger->critical($e->getMessage(), ['exception' => $e]);
             $this->addFlash('error', 'The package could not be transferred.');
         }
 
@@ -2084,7 +2131,7 @@ class PackageController extends Controller
     {
         /** @var SecurityAdvisoryRepository $repo */
         $repo = $this->getEM()->getRepository(SecurityAdvisory::class);
-        $securityAdvisories = $repo->findByPackageName($name);
+        $securityAdvisories = $this->filterVisibleAdvisories($repo->findByPackageName($name));
 
         $data = [];
         $data['name'] = $name;
@@ -2098,6 +2145,9 @@ class PackageController extends Controller
                 $versionSecurityAdvisories = [];
                 $versionParser = new VersionParser();
                 foreach ($securityAdvisories as $advisory) {
+                    if ($advisory->isBlocked()) {
+                        continue;
+                    }
                     try {
                         $affectedVersionConstraint = $versionParser->parseConstraints($advisory->getAffectedVersions());
                     } catch (\UnexpectedValueException) {
@@ -2120,6 +2170,36 @@ class PackageController extends Controller
         return $this->render('package/security_advisories.html.twig', $data);
     }
 
+    // GitHub does not report every advisory change to the update check, so maintainers can force a fetch
+    #[IsGranted('ROLE_USER')]
+    #[Route(path: '/packages/{name}/advisories/fetch', name: 'fetch_package_advisories', requirements: ['name' => Package::PACKAGE_NAME_REGEX], methods: ['POST'])]
+    public function fetchSecurityAdvisoriesAction(Request $req, string $name): Response
+    {
+        if (!$this->isCsrfTokenValid('fetch_advisories', $req->request->getString('token'))) {
+            throw new BadRequestHttpException('Invalid CSRF token');
+        }
+
+        $package = $this->getPackageByName($req, $name);
+        if ($package instanceof Response) {
+            return $package;
+        }
+
+        if (!$this->isGranted(PackageActions::Update->value, $package)) {
+            throw new AccessDeniedException();
+        }
+
+        if ($package->isFrozen()) {
+            $this->addFlash('error', 'Advisories cannot be fetched for a frozen package.');
+        } elseif (null === GitHubRepositorySecurityAdvisoriesSource::getRepositoryId($package->getRemoteId())) {
+            $this->addFlash('error', 'Advisories can only be fetched for packages hosted on GitHub. If this one is, update it first so Packagist learns its GitHub repository.');
+        } else {
+            $this->scheduler->scheduleRepositorySecurityAdvisories($package);
+            $this->addFlash('success', 'The advisories published in the GitHub repository will be fetched shortly.');
+        }
+
+        return $this->redirectToRoute('view_package', ['name' => $package->getName()]);
+    }
+
     #[Route(path: '/security-advisories/', name: 'security_advisories')]
     public function securityAdvisoriesIndexAction(Request $request): Response
     {
@@ -2138,16 +2218,44 @@ class PackageController extends Controller
         if (str_starts_with($id, 'CVE-')) {
             $securityAdvisories = $repo->findBy(['cve' => $id]);
         } elseif (str_starts_with($id, 'GHSA-')) {
-            $securityAdvisories = $repo->findByRemoteId(GitHubSecurityAdvisoriesSource::SOURCE_NAME, $id);
+            $securityAdvisories = $repo->findByGitHubAdvisoryId($id);
         } else {
             $securityAdvisories = array_filter([$repo->findOneBy(['packagistAdvisoryId' => $id])]);
         }
+        $securityAdvisories = $this->filterVisibleAdvisories($securityAdvisories);
 
         if (0 === \count($securityAdvisories)) {
             throw new NotFoundHttpException();
         }
 
         return $this->render('package/security_advisory.html.twig', ['securityAdvisories' => $securityAdvisories, 'id' => $id]);
+    }
+
+    /**
+     * Blocked advisories are only shown to the package's maintainers and to admins
+     *
+     * @param SecurityAdvisory[] $advisories
+     *
+     * @return list<SecurityAdvisory>
+     */
+    private function filterVisibleAdvisories(array $advisories): array
+    {
+        $isAdmin = $this->isGranted('ROLE_SECURITY_ADVISORY_ADMIN');
+        $canEdit = [];
+
+        return array_values(array_filter($advisories, function (SecurityAdvisory $advisory) use ($isAdmin, &$canEdit): bool {
+            if (!$advisory->isBlocked() || $isAdmin) {
+                return true;
+            }
+
+            $name = $advisory->getPackageName();
+            if (!isset($canEdit[$name])) {
+                $package = $this->getEM()->getRepository(Package::class)->findOneBy(['name' => $name]);
+                $canEdit[$name] = null !== $package && $this->isGranted(PackageActions::Edit->value, $package);
+            }
+
+            return $canEdit[$name];
+        }));
     }
 
     #[Route(path: '/packages/{name}/filter-lists/{list}/', name: 'view_package_filter_lists', requirements: ['name' => Package::PACKAGE_NAME_OR_EXT_REGEX, 'list' => new EnumRequirement(FilterLists::class)])]

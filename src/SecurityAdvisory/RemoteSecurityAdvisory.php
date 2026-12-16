@@ -14,6 +14,9 @@ namespace App\SecurityAdvisory;
 
 use App\Entity\SecurityAdvisory;
 use Composer\Pcre\Preg;
+use Composer\Semver\Constraint\Constraint;
+use Composer\Semver\Intervals;
+use Composer\Semver\VersionParser;
 
 /**
  * @phpstan-type FriendsOfPhpSecurityAdvisory array{
@@ -25,6 +28,7 @@ use Composer\Pcre\Preg;
  *        time?: int|string
  *     }>,
  *     cve?: string|null,
+ *     ghsa?: string|null,
  *     composer-repository?: false|string
  * }
  */
@@ -32,6 +36,8 @@ class RemoteSecurityAdvisory
 {
     /**
      * @param list<string> $references
+     * @param list<string> $aliases       Global identifiers (CVE, GHSA, ...) the source reports for this advisory
+     * @param list<string> $fixedVersions The versions the source reports the vulnerability as fixed in
      */
     public function __construct(
         public readonly string $id,
@@ -45,16 +51,120 @@ class RemoteSecurityAdvisory
         public readonly array $references,
         public readonly string $source,
         public readonly ?Severity $severity,
+        public readonly array $aliases = [],
+        public readonly array $fixedVersions = [],
     ) {
     }
 
+    /**
+     * Why the affected versions must not be published, if they are broken
+     */
+    public function getBlockReason(): ?AdvisoryBlockReason
+    {
+        return $this->getBlock()?->reason;
+    }
+
+    public function getBlock(): ?AdvisoryBlock
+    {
+        $parser = new VersionParser();
+        $ranges = Preg::split('{\s*\|\|?\s*}', trim($this->affectedVersions));
+        try {
+            $affected = $parser->parseConstraints(self::includePreReleases($this->affectedVersions));
+        } catch (\UnexpectedValueException) {
+            foreach ($ranges as $range) {
+                try {
+                    $parser->parseConstraints(self::includePreReleases($range));
+                } catch (\UnexpectedValueException) {
+                    return new AdvisoryBlock(AdvisoryBlockReason::InvalidAffectedVersions, $range);
+                }
+            }
+
+            return new AdvisoryBlock(AdvisoryBlockReason::InvalidAffectedVersions);
+        }
+
+        $rangeConstraints = [];
+        foreach ($ranges as $range) {
+            $rangeConstraints[$range] = $parser->parseConstraints(self::includePreReleases($range));
+            $intervals = Intervals::get($rangeConstraints[$range]);
+            if ([] === $intervals['numeric'] && [] === $intervals['branches']['names'] && !$intervals['branches']['exclude']) {
+                return new AdvisoryBlock(AdvisoryBlockReason::AffectedVersionsMatchNothing, $range);
+            }
+        }
+
+        foreach ($this->fixedVersions as $version) {
+            try {
+                $fixed = new Constraint('==', $parser->normalize($version));
+            } catch (\UnexpectedValueException) {
+                continue;
+            }
+            if ($affected->matches($fixed)) {
+                foreach ($rangeConstraints as $range => $constraint) {
+                    if ($constraint->matches($fixed)) {
+                        return new AdvisoryBlock(AdvisoryBlockReason::AffectedVersionsIncludeFixedVersion, (string) $range, $version);
+                    }
+                }
+
+                return new AdvisoryBlock(AdvisoryBlockReason::AffectedVersionsIncludeFixedVersion, null, $version);
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Composer reads "<2.0.0" in advisories as "<2.0.0-stable", which includes 2.0.0's pre-releases
+     */
+    private static function includePreReleases(string $affectedVersions): string
+    {
+        return Preg::replace('{(?<![<>=!])<\s*(v?\d+(?:\.\d+)*)(?![\w.@+*-])}', '<$1-stable', $affectedVersions);
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function getIdentifiers(): array
+    {
+        return AdvisoryParser::normalizeIdentifiers([...$this->aliases, $this->cve]);
+    }
+
+    public function withAddedAlias(string $alias): self
+    {
+        if (\in_array($alias, $this->aliases, true)) {
+            return $this;
+        }
+
+        return $this->with(aliases: [...$this->aliases, $alias]);
+    }
+
     public function withAddedAffectedVersion(string $version): self
+    {
+        return $this->withAffectedVersions(implode('|', [$this->affectedVersions, $version]));
+    }
+
+    public function withAffectedVersions(string $affectedVersions): self
+    {
+        return $this->with(affectedVersions: $affectedVersions);
+    }
+
+    /**
+     * @param list<string> $fixedVersions
+     */
+    public function withFixedVersions(array $fixedVersions): self
+    {
+        return $this->with(fixedVersions: $fixedVersions);
+    }
+
+    /**
+     * @param list<string>|null $aliases
+     * @param list<string>|null $fixedVersions
+     */
+    private function with(?string $affectedVersions = null, ?array $aliases = null, ?array $fixedVersions = null): self
     {
         return new self(
             $this->id,
             $this->title,
             $this->packageName,
-            implode('|', [$this->affectedVersions, $version]),
+            $affectedVersions ?? $this->affectedVersions,
             $this->link,
             $this->cve,
             $this->date,
@@ -62,6 +172,8 @@ class RemoteSecurityAdvisory
             $this->references,
             $this->source,
             $this->severity,
+            $aliases ?? $this->aliases,
+            $fixedVersions ?? $this->fixedVersions,
         );
     }
 
@@ -124,6 +236,11 @@ class RemoteSecurityAdvisory
             $cve = $info['cve'];
         }
 
+        $ghsa = null;
+        if (isset($info['ghsa']) && AdvisoryParser::isValidGhsa((string) $info['ghsa'])) {
+            $ghsa = $info['ghsa'];
+        }
+
         return new self(
             $fileNameWithPath,
             $info['title'],
@@ -136,6 +253,7 @@ class RemoteSecurityAdvisory
             [],
             FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME,
             null, // The FriendsOfPHP database doesn't contain severity values
+            array_values(array_filter([$cve, $ghsa])),
         );
     }
 }

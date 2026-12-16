@@ -100,6 +100,13 @@ class PackageTransparencyLogQueueRepository extends ServiceEntityRepository
         return $qb->getQuery()->getResult();
     }
 
+    public function getOldestQueuedId(): ?Ulid
+    {
+        $oldest = $this->getEntityManager()->getConnection()->fetchOne('SELECT MIN(auditLogId) FROM package_transparency_log_queue');
+
+        return \is_string($oldest) ? Ulid::fromBinary($oldest) : null;
+    }
+
     /**
      * Audit ids of the given types after $after with neither a package_transparency_log entry nor a
      * queue row, for the backfill seed. Paged so seeding does not keep one long transaction open.

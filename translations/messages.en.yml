@@ -140,8 +140,10 @@ statistics:
     title: Statistics
     over_time: Packages/versions over time
     last_partial: The last data point is for the current month and shows partial data.
-    last_partial_day: The last data point is for the current day (UTC) and shows partial data.
+    last_projected: The last data point is for the current month, the dotted line projects it at the current rate.
+    last_projected_day: The last data point is for the current day (UTC), the dotted line projects it at the current rate.
     last_month: Packages installed in the last 30 days
+    projected: "%count% so far, %projected% projected"
     monthly: Packages installed per month
     packages: Packages
     installs: Installs
@@ -225,6 +227,10 @@ log:
         maintainer: Deleted by maintainer
         admin: Removed by admin
         hidden: Hidden by admin
+    remote_id_change_reason:
+        same_owner: Previous repository has the same owner
+        low_downloads: Previous repository deleted
+        grace_period: Previous repository deleted
 
     type:
         maintainer_added: Maintainer added
@@ -232,6 +238,8 @@ log:
         package_transferred: Package transferred
         package_created: Package created
         canonical_url_changed: Canonical URL changed
+        remote_id_changed: Repository id changed
+        remote_ids_recorded: Repository ids recorded
         package_abandoned: Package abandoned
         package_unabandoned: Package unabandoned
         package_frozen: Package frozen
@@ -270,6 +278,7 @@ log:
         security_advisory_created: Security advisory created
         security_advisory_edited: Security advisory edited
         security_advisory_withdrawn: Security advisory withdrawn
+        security_advisory_merged: Security advisory merged
         organization_created: Organization created
         organization_name_changed: Organization name changed
         organization_slug_changed: Organization slug changed

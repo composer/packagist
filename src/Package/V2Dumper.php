@@ -29,6 +29,7 @@ use App\Util\DoctrineTrait;
 use Composer\MetadataMinifier\MetadataMinifier;
 use Composer\Pcre\Preg;
 use Doctrine\DBAL\ArrayParameterType;
+use Doctrine\DBAL\Exception as DBALException;
 use Doctrine\Persistence\ManagerRegistry;
 use Graze\DogStatsD\Client as StatsDClient;
 use Monolog\Logger;
@@ -106,8 +107,8 @@ class V2Dumper
             'api-url' => $this->router->generate('api_security_advisories', [], UrlGeneratorInterface::ABSOLUTE_URL),
         ];
         $rootFileContents['providers-api'] = str_replace('VND/PKG', '%package%', $this->router->generate('view_providers', ['name' => 'VND/PKG', '_format' => 'json'], UrlGeneratorInterface::ABSOLUTE_URL));
-        $rootFileContents['warning'] = 'Support for Composer 1 has been shutdown on September 1st 2025. You should upgrade to Composer 2. See https://blog.packagist.com/shutting-down-packagist-org-support-for-composer-1-x/';
-        $rootFileContents['warning-versions'] = '<1.999';
+        $rootFileContents['warning'] = 'You are using an outdated version of Composer, which is missing security fixes. Upgrade to the latest Composer 2.x (or the latest 2.2 LTS if you are stuck on PHP 5.3-7.1) by running `composer self-update`. See https://getcomposer.org/download/';
+        $rootFileContents['warning-versions'] = '<2.2.30 || >=2.3 <2.10';
         $rootFileContents['providers'] = [];
         $rootFileContents['filter'] = [
             'metadata' => true,
@@ -368,7 +369,7 @@ class V2Dumper
             return;
         }
 
-        $filemtime = $this->writeCdn('packages.json', $json);
+        $filemtime = (int) ceil($this->writeCdn('packages.json', $json) / 10000);
 
         $this->writeFileAtomic($file, $json, $filemtime);
         $encoded = gzencode($json, 8);
@@ -396,12 +397,7 @@ class V2Dumper
     {
         $name = strtolower($package->getName());
 
-        // Soft-deleted versions stay in the DB so the UI can list them grayed out, but they must not
-        // appear in metadata — Composer should not be able to resolve a pulled version.
-        $versions = array_filter(
-            $package->getVersions()->toArray(),
-            static fn (Version $v): bool => !$v->isSoftDeleted()
-        );
+        $versions = $package->getInstallableVersions();
         usort($versions, Package::sortVersions(...));
 
         $tags = [];
@@ -565,7 +561,8 @@ class V2Dumper
             //    sit at ~0 before the crawledAt clause can be dropped (--force runs land here too).
             //  - {skipped, requested:true} is the inverse, a path marking more eagerly than it needs to.
             //    The >= rule gives this a permanent noise floor, so watch it for a step change.
-            $gapTags = ['requested' => $package->isDumpRequested() ? 'true' : 'false'];
+            $requested = $package->isDumpRequested() || ($result === 'written' && $this->isMarkedSinceHydration($package));
+            $gapTags = ['requested' => $requested ? 'true' : 'false'];
             $this->statsd->timing('packagist.metadata_dump.file_time', $fileMs, ['result' => $result] + $workerTag);
             $this->statsd->increment('packagist.metadata_dump.file', 1, 1, ['result' => $result] + $gapTags + $workerTag);
             if (($result === 'written' || $result === 'created') && $fileMs > 2000) {
@@ -574,7 +571,7 @@ class V2Dumper
             // Names the packages behind the {written, requested:false} counter, i.e. content that changed
             // without any path marking it — the gap that keeps the crawledAt clause alive. Self-limiting:
             // the write updates dumpedAtV2, so a package can only reappear on its next real change.
-            if ($result === 'written' && !$this->forcedRun && !$package->isDumpRequested()) {
+            if ($result === 'written' && !$this->forcedRun && !$requested) {
                 $this->logger->error('Dumped a changed v2 file for a package nothing had marked', [
                     'package' => $package->getName(),
                     'file' => $relativePath ?? $path,
@@ -586,6 +583,21 @@ class V2Dumper
                 ]);
             }
         }
+    }
+
+    /**
+     * The advisories and filter lists are read after the package, so a change marked in between is
+     * written out by this dump while the hydrated package still looks unmarked.
+     */
+    private function isMarkedSinceHydration(Package $package): bool
+    {
+        try {
+            $requestedAt = $this->getEM()->getConnection()->fetchOne('SELECT dumpRequestedAt FROM package WHERE id = :id', ['id' => $package->getId()]);
+        } catch (DBALException) {
+            return false;
+        }
+
+        return \is_string($requestedAt) && $package->getDumpedAtV2() !== null && new \DateTimeImmutable($requestedAt) >= $package->getDumpedAtV2();
     }
 
     /**

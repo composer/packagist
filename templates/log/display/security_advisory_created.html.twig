@@ -2,4 +2,5 @@
 
 <strong>{{ log.packageLink(display.packageName) }}</strong><br>
 {{ display.title }}{% if display.cve %} ({{ display.cve }}){% endif %}<br>
-Source: {{ display.source }}
+Source: {{ display.source }}{% if display.blockedReason %}<br>
+Blocked: {{ display.blockedReason }}{% endif %}

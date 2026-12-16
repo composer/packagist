@@ -14,6 +14,7 @@ namespace App\Log\Display;
 
 use App\Audit\UserRegistrationMethod;
 use App\Entity\AuditRecord;
+use App\Entity\SecurityAdvisorySource;
 use App\Entity\User;
 use App\FilterList\FilterLists;
 use App\FilterList\FilterSources;
@@ -67,7 +68,7 @@ class AuditLogDisplayFactory extends AbstractLogDisplayFactory
                 $this->buildActor($record->attributes['actor']),
                 $record->ip,
             ),
-            AuditLogEventType::PackageCreated, AuditLogEventType::PackageUnabandoned, AuditLogEventType::PackageUnfrozen => new Event\PackageWithRepositoryDisplay(
+            AuditLogEventType::PackageCreated, AuditLogEventType::RemoteIdsRecorded, AuditLogEventType::PackageUnabandoned, AuditLogEventType::PackageUnfrozen => new Event\PackageWithRepositoryDisplay(
                 $record->type,
                 $record->datetime,
                 $record->attributes['name'],
@@ -76,6 +77,8 @@ class AuditLogDisplayFactory extends AbstractLogDisplayFactory
                 isset($record->attributes['user']) ? $this->buildActor($record->attributes['user']) : null,
                 $this->buildActor($record->attributes['actor']),
                 $record->ip,
+                $record->attributes['remote_id'] ?? null,
+                $record->attributes['remote_owner_id'] ?? null,
             ),
             AuditLogEventType::PackageDeleted => new Event\PackageDeletedDisplay(
                 $record->type,
@@ -95,6 +98,21 @@ class AuditLogDisplayFactory extends AbstractLogDisplayFactory
                 $record->attributes['repository_to'],
                 $this->buildActor($record->attributes['actor']),
                 $record->ip,
+                $record->attributes['remote_owner_id_from'] ?? null,
+                $record->attributes['remote_owner_id_to'] ?? null,
+            ),
+            AuditLogEventType::RemoteIdChanged => new Event\RemoteIdChangedDisplay(
+                $record->type,
+                $record->datetime,
+                $record->attributes['name'],
+                $record->attributes['repository'] ?? null,
+                $record->attributes['remote_id_from'],
+                $record->attributes['remote_id_to'],
+                $record->attributes['reason'] ?? null,
+                $this->buildActor($record->attributes['actor']),
+                $record->ip,
+                $record->attributes['remote_owner_id_from'] ?? null,
+                $record->attributes['remote_owner_id_to'] ?? null,
             ),
             AuditLogEventType::VersionCreated => new Event\VersionCreatedDisplay(
                 $record->type,
@@ -300,7 +318,8 @@ class AuditLogDisplayFactory extends AbstractLogDisplayFactory
                 $record->attributes['advisoryId'],
                 $record->attributes['cve'] ?? null,
                 $record->attributes['title'],
-                $record->attributes['source'],
+                SecurityAdvisorySource::getDisplayNameOf($record->attributes['source']),
+                $record->attributes['blockedReason'] ?? null,
                 $this->buildActor($record->attributes['actor'] ?? null),
                 $record->ip,
             ),
@@ -310,7 +329,7 @@ class AuditLogDisplayFactory extends AbstractLogDisplayFactory
                 $record->attributes['advisoryId'],
                 $record->attributes['cve'] ?? null,
                 $record->attributes['title'],
-                $record->attributes['source'],
+                SecurityAdvisorySource::getDisplayNameOf($record->attributes['source']),
                 $record->attributes['changes'] ?? [],
                 $this->buildActor($record->attributes['actor'] ?? null),
                 $record->ip,
@@ -321,7 +340,18 @@ class AuditLogDisplayFactory extends AbstractLogDisplayFactory
                 $record->attributes['advisoryId'],
                 $record->attributes['cve'] ?? null,
                 $record->attributes['title'],
-                $record->attributes['source'],
+                SecurityAdvisorySource::getDisplayNameOf($record->attributes['source']),
+                $this->buildActor($record->attributes['actor'] ?? null),
+                $record->ip,
+            ),
+            AuditLogEventType::SecurityAdvisoryMerged => new Event\SecurityAdvisoryMergedDisplay(
+                $record->datetime,
+                $record->attributes['name'],
+                $record->attributes['advisoryId'],
+                $record->attributes['cve'] ?? null,
+                $record->attributes['title'],
+                SecurityAdvisorySource::getDisplayNameOf($record->attributes['source']),
+                $record->attributes['mergedInto'],
                 $this->buildActor($record->attributes['actor'] ?? null),
                 $record->ip,
             ),

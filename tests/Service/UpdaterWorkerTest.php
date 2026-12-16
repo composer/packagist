@@ -21,6 +21,7 @@ use App\Model\PackageManager;
 use App\Package\Git\RepositoryNotFoundException;
 use App\Package\Git\RepositoryUnavailableException;
 use App\Package\Git\UnsupportedRepositoryException;
+use App\Package\PackagistValidatingLoader;
 use App\Package\RepositoryApiCheck;
 use App\Package\RepositoryApiChecker;
 use App\Package\RepositoryApiState;
@@ -429,7 +430,7 @@ class UpdaterWorkerTest extends IntegrationTestCase
             {
             }
 
-            public function update(IOInterface $io, Config $config, HttpDownloader $httpDownloader, Package $package, VcsRepository $repository, int $flags = 0, ?array $existingVersions = null, ?VersionCache $versionCache = null): Package
+            public function update(IOInterface $io, Config $config, HttpDownloader $httpDownloader, Package $package, VcsRepository $repository, int $flags = 0, ?array $existingVersions = null, ?VersionCache $versionCache = null, ?PackagistValidatingLoader $loader = null): Package
             {
                 throw $this->failure;
             }

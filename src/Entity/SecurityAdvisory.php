@@ -12,8 +12,12 @@
 
 namespace App\Entity;
 
+use App\SecurityAdvisory\AdvisoryBlock;
+use App\SecurityAdvisory\AdvisoryBlockReason;
 use App\SecurityAdvisory\AdvisoryParser;
 use App\SecurityAdvisory\FriendsOfPhpSecurityAdvisoriesSource;
+use App\SecurityAdvisory\GitHubRepositorySecurityAdvisoriesSource;
+use App\SecurityAdvisory\GitHubSecurityAdvisoriesSource;
 use App\SecurityAdvisory\RemoteSecurityAdvisory;
 use App\SecurityAdvisory\Severity;
 use App\Service\IdGenerator;
@@ -58,6 +62,13 @@ class SecurityAdvisory
     #[ORM\Column(type: 'text')]
     private string $affectedVersions;
 
+    /** Set while the advisory must not be published (metadata, API), by a sync ({@see AdvisoryBlockReason}) or an admin */
+    #[ORM\Column(nullable: true)]
+    private ?string $blockedReason = null;
+
+    /** Not persisted: what the last sync found broken, for the block notification */
+    public private(set) ?AdvisoryBlock $syncBlock = null;
+
     #[ORM\Column(type: 'string')]
     private string $source;
 
@@ -76,8 +87,11 @@ class SecurityAdvisory
     /**
      * @var Collection<int, SecurityAdvisorySource>&Selectable<int, SecurityAdvisorySource>
      */
-    #[ORM\OneToMany(targetEntity: SecurityAdvisorySource::class, mappedBy: 'securityAdvisory', cascade: ['persist'])]
+    #[ORM\OneToMany(targetEntity: SecurityAdvisorySource::class, mappedBy: 'securityAdvisory', cascade: ['persist'], orphanRemoval: true)]
     private Collection $sources;
+
+    /** Not persisted: set before removal so the audit log records a merge rather than a withdrawal */
+    public ?SecurityAdvisory $mergedInto = null;
 
     public function __construct(RemoteSecurityAdvisory $advisory, string $source)
     {
@@ -89,18 +103,32 @@ class SecurityAdvisory
         $this->updatedAt = new \DateTimeImmutable();
 
         $this->copyAdvisory($advisory, true);
-        $this->addSource($advisory->id, $source, $advisory->severity);
+        $this->addSource($advisory->id, $source, $advisory->severity, $advisory->aliases);
     }
 
     public function updateAdvisory(RemoteSecurityAdvisory $advisory): void
     {
-        $this->findSecurityAdvisorySource($advisory->source)?->update($advisory);
+        $source = $this->findSecurityAdvisorySource($advisory->source);
+        $source?->update($advisory);
 
         $now = new \DateTimeImmutable();
+
+        // Reapply source priority on sync in case the priority order is changed
+        if (null !== $source && self::getSourcePriority($source->getSource()) > self::getSourcePriority($this->source)) {
+            $this->source = $source->getSource();
+            $this->updatedAt = $now;
+        }
+
         $allSeverities = $this->sources->map(static fn (SecurityAdvisorySource $source) => $source->getSeverity())->toArray();
         if ($advisory->severity && (!$this->severity || !\in_array($this->severity, $allSeverities, true))) {
             $this->updatedAt = $now;
             $this->severity = $advisory->severity;
+        }
+
+        // a CVE is often only assigned later, and is what users ignore advisories by, so any source may fill it in
+        if (null === $this->cve && null !== $advisory->cve) {
+            $this->updatedAt = $now;
+            $this->cve = $advisory->cve;
         }
 
         if (!\in_array($advisory->source, [null, $this->source], true)) {
@@ -112,8 +140,7 @@ class SecurityAdvisory
             || $this->packageName !== $advisory->packageName
             || $this->title !== $advisory->title
             || $this->link !== $advisory->link
-            || $this->cve !== $advisory->cve
-            || $this->affectedVersions !== $advisory->affectedVersions
+            || $this->cve !== $this->resolveCve($advisory)
             || $this->reportedAt != $advisory->date
             || $this->composerRepository !== $advisory->composerRepository
             || ($this->severity !== $advisory->severity && $advisory->severity)
@@ -121,7 +148,12 @@ class SecurityAdvisory
             $this->updatedAt = $now;
         }
 
+        $affectedVersions = $this->affectedVersions;
+        $blockedReason = $this->blockedReason;
         $this->copyAdvisory($advisory, false);
+        if ($affectedVersions !== $this->affectedVersions || $blockedReason !== $this->blockedReason) {
+            $this->updatedAt = $now;
+        }
     }
 
     private function copyAdvisory(RemoteSecurityAdvisory $advisory, bool $initialCopy): void
@@ -130,8 +162,13 @@ class SecurityAdvisory
         $this->packageName = $advisory->packageName;
         $this->title = $advisory->title;
         $this->link = $advisory->link;
-        $this->cve = $advisory->cve;
+        $this->cve = $initialCopy ? $advisory->cve : $this->resolveCve($advisory);
         $this->affectedVersions = $advisory->affectedVersions;
+        // a block an admin set stays until an admin lifts it
+        if (null === $this->blockedReason || null !== AdvisoryBlockReason::tryFrom($this->blockedReason)) {
+            $this->syncBlock = $advisory->getBlock();
+            $this->blockedReason = $this->syncBlock?->reason->value;
+        }
         $this->composerRepository = $advisory->composerRepository;
 
         // only update if the date is different to avoid ending up with a new datetime object which doctrine will want to update in the DB for nothing
@@ -142,6 +179,31 @@ class SecurityAdvisory
         if ($initialCopy && $advisory->severity) {
             $this->severity = $advisory->severity;
         }
+    }
+
+    /**
+     * The main source's CVE. Without one, the current CVE is kept while another source still reports it: the
+     * maintainer's copy often lacks the CVE assigned later, but a CVE no source reports anymore must go.
+     */
+    private function resolveCve(RemoteSecurityAdvisory $advisory): ?string
+    {
+        $cve = $this->getCve();
+        if (null !== $advisory->cve || null === $cve) {
+            return $advisory->cve;
+        }
+
+        foreach ($this->sources as $source) {
+            if ($source->getSource() !== $advisory->source && \in_array(strtoupper($cve), AdvisoryParser::normalizeIdentifiers($source->getAliases()), true)) {
+                return $cve;
+            }
+        }
+
+        return null;
+    }
+
+    public function getId(): int
+    {
+        return $this->id;
     }
 
     public function getPackagistAdvisoryId(): string
@@ -179,9 +241,46 @@ class SecurityAdvisory
         return $this->cve;
     }
 
+    public function getReportedAt(): \DateTimeImmutable
+    {
+        return $this->reportedAt;
+    }
+
+    public function getUpdatedAt(): \DateTimeImmutable
+    {
+        return $this->updatedAt;
+    }
+
     public function getAffectedVersions(): string
     {
         return $this->affectedVersions;
+    }
+
+    public function getBlockedReason(): ?string
+    {
+        return $this->blockedReason;
+    }
+
+    public function isBlocked(): bool
+    {
+        return null !== $this->blockedReason;
+    }
+
+    public function isAutomaticallyBlocked(): bool
+    {
+        return null !== $this->blockedReason && null !== AdvisoryBlockReason::tryFrom($this->blockedReason);
+    }
+
+    public function block(string $reason): void
+    {
+        $this->blockedReason = $reason;
+        $this->updatedAt = new \DateTimeImmutable();
+    }
+
+    public function unblock(): void
+    {
+        $this->blockedReason = null;
+        $this->updatedAt = new \DateTimeImmutable();
     }
 
     public function getSource(): string
@@ -191,8 +290,8 @@ class SecurityAdvisory
 
     public function calculateDifferenceScore(RemoteSecurityAdvisory $advisory): int
     {
-        // Regard advisories where CVE + package name match as identical as the remaining data on GitHub and FriendsOfPhp can be quite different
-        if ($advisory->cve !== null && $advisory->cve === $this->getCve() && $advisory->packageName === $this->getPackageName()) {
+        // Regard advisories where a global identifier (CVE, GHSA, ...) + package name match as identical as the remaining data on GitHub and FriendsOfPhp can be quite different
+        if ($advisory->packageName === $this->getPackageName() && array_intersect($advisory->getIdentifiers(), $this->getIdentifiers()) !== []) {
             return 0;
         }
 
@@ -259,17 +358,62 @@ class SecurityAdvisory
         return !$this->sources->isEmpty();
     }
 
-    public function addSource(string $remoteId, string $source, ?Severity $severity): void
+    /**
+     * @param list<string> $aliases
+     */
+    public function addSource(string $remoteId, string $source, ?Severity $severity, array $aliases = []): void
     {
         if (null === $this->getSourceRemoteId($source)) {
-            $this->sources->add(new SecurityAdvisorySource($this, $remoteId, $source, $severity));
+            $this->sources->add(new SecurityAdvisorySource($this, $remoteId, $source, $severity, $aliases));
 
-            // FriendsOfPhp source is curated by PHP developer, trust that data over data from GitHub
-            if ($source === FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME) {
+            if (self::getSourcePriority($source) > self::getSourcePriority($this->source)) {
                 $this->source = $source;
                 $this->remoteId = $remoteId;
             }
         }
+    }
+
+    /**
+     * FriendsOfPHP is curated by PHP developers and can override the maintainers' repository advisory.
+     * The maintainer's advisory takes precedence over the GitHub Advisory Database.
+     */
+    private static function getSourcePriority(string $sourceName): int
+    {
+        return match (true) {
+            FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME === $sourceName => 3,
+            GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME === $sourceName => 2,
+            GitHubSecurityAdvisoriesSource::SOURCE_NAME === $sourceName => 1,
+            default => 0,
+        };
+    }
+
+    /**
+     * Global identifiers (CVE, GHSA, ...) of this advisory across all its sources
+     *
+     * @return list<string>
+     */
+    public function getIdentifiers(): array
+    {
+        $identifiers = [$this->getCve()];
+        foreach ($this->sources as $source) {
+            array_push($identifiers, ...$source->getAliases());
+        }
+
+        return AdvisoryParser::normalizeIdentifiers($identifiers);
+    }
+
+    /**
+     * Takes over the sources of an advisory describing the same vulnerability. The caller must
+     * delete $other (and flush) first, as its unique keys may be reused here. If a source gets
+     * promoted to main source, its data is copied on its next {@see self::updateAdvisory()}.
+     */
+    public function absorbSources(SecurityAdvisory $other): void
+    {
+        foreach ($other->getSources() as $source) {
+            $this->addSource($source->getRemoteId(), $source->getSource(), $source->getSeverity(), $source->getAliases());
+        }
+
+        $this->updatedAt = new \DateTimeImmutable();
     }
 
     public function removeSource(string $sourceName): bool
@@ -279,9 +423,17 @@ class SecurityAdvisory
                 $this->sources->removeElement($source);
 
                 // Removing the main source that is used synchronize all the data needs "promote" a new source to make sure the advisory keeps getting updated
-                if ($sourceName === $this->source && $newMainSource = $this->sources->first()) {
-                    $this->remoteId = $newMainSource->getRemoteId();
-                    $this->source = $newMainSource->getSource();
+                if ($sourceName === $this->source) {
+                    $newMainSource = null;
+                    foreach ($this->sources as $candidate) {
+                        if (null === $newMainSource || self::getSourcePriority($candidate->getSource()) > self::getSourcePriority($newMainSource->getSource())) {
+                            $newMainSource = $candidate;
+                        }
+                    }
+                    if (null !== $newMainSource) {
+                        $this->remoteId = $newMainSource->getRemoteId();
+                        $this->source = $newMainSource->getSource();
+                    }
                 }
 
                 return true;

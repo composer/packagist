@@ -1,4 +1,5 @@
 {% extends "layout.html.twig" %}
+{% import "macros.html.twig" as packagist %}
 
 {% block title %}Request a two-factor authentication reset - {{ parent() }}{% endblock %}
 
@@ -12,8 +13,8 @@
             {% if duplicate %}
                 <div class="alert alert-success">
                     <p>
-                        We already have your request{% if existingRequest %}, filed on
-                        {{ existingRequest.createdAt|date('Y-m-d H:i') }} UTC under reference
+                        We already have your request{% if existingRequest %}, filed
+                        {{ packagist.date(existingRequest.createdAt) }} under reference
                         <strong>{{ existingRequest.publicId }}</strong>{% endif %}.
                     </p>
                     <p class="mb-0">

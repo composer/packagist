@@ -1,0 +1,6 @@
+{% import 'log/macros.html.twig' as log %}
+
+<strong>{{ log.packageLink(display.packageName) }}</strong><br>
+{{ display.title }}{% if display.cve %} ({{ display.cve }}){% endif %}<br>
+Source: {{ display.source }}<br>
+Merged into: <a href="{{ path('view_advisory', {id: display.mergedInto}) }}">{{ display.mergedInto }}</a>

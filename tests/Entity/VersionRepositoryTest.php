@@ -488,4 +488,18 @@ class VersionRepositoryTest extends IntegrationTestCase
         self::assertSame(['php', 'zeta/z', 'alpha/a'], array_column($data['devRequire'], 'name'));
         self::assertSame(['zz', 'aa'], $data['tags']);
     }
+
+    public function testLatestReleasesLeaveOutPulledVersions(): void
+    {
+        $package = self::createPackage('acme/latest', 'https://example.com/acme/latest');
+        $released = self::createVersion($package, '1.0.0', releasedAt: new \DateTimeImmutable('-2 hours'));
+        $pulled = self::createVersion($package, '2.0.0', releasedAt: new \DateTimeImmutable('-1 hour'));
+        $pulled->setSoftDeletedAt(new \DateTimeImmutable());
+        $pulled->setDeletionReason(VersionDeletionReason::DeletedByMaintainer);
+        $this->store($package, $released, $pulled);
+
+        $releases = self::getEM()->getRepository(Version::class)->getLatestReleases(10);
+
+        self::assertSame(['1.0.0'], array_column(array_filter($releases, static fn (array $release): bool => $release['name'] === 'acme/latest'), 'version'));
+    }
 }

@@ -13,6 +13,7 @@
 namespace App\Entity;
 
 use App\Security\WebAuthn\CredentialType;
+use App\User\DateDisplay;
 use App\Validator\NotReservedWord;
 use Doctrine\Common\Collections\ArrayCollection;
 use Doctrine\Common\Collections\Collection;
@@ -178,6 +179,21 @@ class User implements UserInterface, TwoFactorInterface, BackupCodeInterface, Tr
 
     #[ORM\Column(type: 'datetime_immutable', nullable: true)]
     private ?\DateTimeImmutable $advancedAccountProtectionEnabledAt = null;
+
+    /**
+     * User preferences that need no column of their own.
+     *
+     * @var array<string, mixed>|null
+     */
+    #[ORM\Column(type: 'json', nullable: true)]
+    private ?array $attributes = null;
+
+    public DateDisplay $dateDisplay {
+        get => DateDisplay::tryFrom($this->attributes['dateDisplay'] ?? '') ?? DateDisplay::RelativeUtc;
+        set {
+            $this->attributes['dateDisplay'] = $value->value;
+        }
+    }
 
     public function __construct()
     {

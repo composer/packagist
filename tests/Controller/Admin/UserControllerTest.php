@@ -34,14 +34,20 @@ class UserControllerTest extends IntegrationTestCase
     {
         $mod = self::createUser('mod', 'mod@example.org', roles: ['ROLE_DISABLE_USERS']);
         $active = self::createUser('activeuser', 'active@example.org');
+        $active->setLastLogin(new \DateTimeImmutable('2026-03-04 05:06:07', new \DateTimeZone('UTC')));
         $this->store($mod, $active);
 
         $this->client->loginUser($mod);
 
-        $html = $this->client->request('GET', '/admin/users')->html();
+        $crawler = $this->client->request('GET', '/admin/users');
+        $html = $crawler->html();
         self::assertResponseIsSuccessful();
         self::assertStringContainsString('activeuser', $html);
         self::assertStringContainsString('/users/activeuser/', $html);
+
+        $row = $crawler->filter('tr:contains("activeuser")');
+        self::assertCount(1, $row->filter('time.js-date[data-date-short]'), 'account creation date is short');
+        self::assertSame('2026-03-04 05:06:07 UTC', $row->filter('time.js-date[datetime="2026-03-04T05:06:07Z"]')->text());
     }
 
     public function testSearchFiltersByUsernameOrEmail(): void

@@ -378,6 +378,7 @@ class VersionRepository extends ServiceEntityRepository
             ->where('v.development = false')
             ->andWhere('v.releasedAt <= ?0')
             ->orderBy('v.releasedAt', \SortDirection::Descending);
+        self::onlyInstallable($qb);
         $qb->setParameter(0, date('Y-m-d H:i:s'));
 
         if ($onlyPieExtensions) {
@@ -401,6 +402,15 @@ class VersionRepository extends ServiceEntityRepository
     }
 
     /**
+     * The query counterpart of Version::isInstallable(): leaves out soft-deleted versions, which were
+     * pulled by a maintainer or an admin, or are gone upstream.
+     */
+    private static function onlyInstallable(QueryBuilder $qb, string $alias = 'v'): QueryBuilder
+    {
+        return $qb->andWhere($alias.'.softDeletedAt IS NULL');
+    }
+
+    /**
      * @return array<array{name: string, version: string, description: string|null}>
      */
     public function getLatestReleases(int $count = 10): array
@@ -417,6 +427,7 @@ class VersionRepository extends ServiceEntityRepository
             ->orderBy('v.releasedAt', \SortDirection::Descending)
             ->setMaxResults($count)
             ->setParameter('now', date('Y-m-d H:i:s'));
+        self::onlyInstallable($qb);
 
         $res = $qb->getQuery()->getResult();
         $this->redisCache->setex('new_releases', 600, json_encode($res, \JSON_THROW_ON_ERROR));

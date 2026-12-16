@@ -41,6 +41,12 @@
             {{ form_errors(form.failureNotifications) }}
         </div>
 
+        <div class="form-group clearfix date-display">
+            {{ form_label(form.dateDisplay) }}
+            {{ form_widget(form.dateDisplay) }}
+            {{ form_errors(form.dateDisplay) }}
+        </div>
+
         {{ form_rest(form) }}
 
         <div class="form-actions">

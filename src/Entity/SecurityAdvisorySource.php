@@ -12,6 +12,7 @@
 
 namespace App\Entity;
 
+use App\SecurityAdvisory\GitHubRepositorySecurityAdvisoriesSource;
 use App\SecurityAdvisory\RemoteSecurityAdvisory;
 use App\SecurityAdvisory\Severity;
 use Doctrine\ORM\Mapping as ORM;
@@ -37,12 +38,25 @@ class SecurityAdvisorySource
     #[ORM\Column(nullable: true)]
     private ?Severity $severity;
 
-    public function __construct(SecurityAdvisory $securityAdvisory, string $remoteId, string $source, ?Severity $severity)
+    /**
+     * Global identifiers (CVE, GHSA, ...) this source reports for the advisory, used to link
+     * advisories across sources
+     *
+     * @var list<string>|null
+     */
+    #[ORM\Column(type: 'json', nullable: true)]
+    private ?array $aliases;
+
+    /**
+     * @param list<string> $aliases
+     */
+    public function __construct(SecurityAdvisory $securityAdvisory, string $remoteId, string $source, ?Severity $severity, array $aliases = [])
     {
         $this->securityAdvisory = $securityAdvisory;
         $this->remoteId = $remoteId;
         $this->source = $source;
         $this->severity = $severity;
+        $this->aliases = $aliases;
     }
 
     public function getRemoteId(): string
@@ -55,14 +69,36 @@ class SecurityAdvisorySource
         return $this->source;
     }
 
+    public function getDisplayName(): string
+    {
+        return self::getDisplayNameOf($this->source);
+    }
+
+    public static function getDisplayNameOf(string $source): string
+    {
+        return match ($source) {
+            GitHubRepositorySecurityAdvisoriesSource::SOURCE_NAME => 'Maintainer (via GitHub)',
+            default => $source,
+        };
+    }
+
     public function getSeverity(): ?Severity
     {
         return $this->severity;
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function getAliases(): array
+    {
+        return $this->aliases ?? [];
     }
 
     public function update(RemoteSecurityAdvisory $advisory): void
     {
         $this->remoteId = $advisory->id;
         $this->severity = $advisory->severity;
+        $this->aliases = $advisory->aliases;
     }
 }

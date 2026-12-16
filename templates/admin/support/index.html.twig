@@ -1,4 +1,5 @@
 {% extends "admin/layout.html.twig" %}
+{% import "macros.html.twig" as packagist %}
 
 {% block title %}Support - {{ parent() }}{% endblock %}
 
@@ -60,7 +61,7 @@
                     <td><a href="{{ path('user_profile', {name: supportRequest.user.username}) }}">{{ supportRequest.user.username }}</a></td>
                     <td>{{ supportRequest.summary }}</td>
                     <td>{{ noteCounts[supportRequest.publicId]|default(0) }}</td>
-                    <td title="{{ supportRequest.createdAt|date('c') }}">{{ supportRequest.createdAt|date('Y-m-d H:i') }}</td>
+                    <td>{{ packagist.date(supportRequest.createdAt) }}</td>
                     <td>
                         <span class="badge {{ supportRequest.status.badgeClass }}">{{ supportRequest.status.label }}</span>
                         {% if supportRequest.publicId in heldIds %}

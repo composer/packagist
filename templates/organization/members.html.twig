@@ -1,4 +1,5 @@
 {% extends 'organization/layout.html.twig' %}
+{% import "macros.html.twig" as packagist %}
 
 {% block title %}Members - {{ organization.displayName }} - {{ parent() }}{% endblock %}
 
@@ -74,8 +75,8 @@
                             </td>
                             {# Only pending rows are listed, so the effective status is either pending or expired. #}
                             <td><span class="badge bg-{{ effectiveStatus == 'pending' ? 'info' : 'secondary' }}">{{ effectiveStatus }}</span></td>
-                            <td>{{ invitation.lastSentAt|date('Y-m-d H:i') }}</td>
-                            <td>{% if invitation.isActive(now) %}{{ invitation.expiresAt|date('Y-m-d H:i') }}{% endif %}</td>
+                            <td>{{ packagist.date(invitation.lastSentAt) }}</td>
+                            <td>{% if invitation.isActive(now) %}{{ packagist.date(invitation.expiresAt) }}{% endif %}</td>
                             <td class="text-end btn-group-xs" style="white-space:nowrap">
                                 {% if invitation.isActive(now) %}
                                     <a class="btn btn-secondary" href="{{ path('organization_invitation_resend', { organization: organization.slug, invitation: invitation.id }) }}">Resend</a>

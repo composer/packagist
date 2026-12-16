@@ -63,6 +63,7 @@ parameters:
         PackageUpdateJob: 'array{id: int, update_source_dist_url: bool, delete_before: bool, force_dump: bool, source: string}'
         GitHubUserMigrateJob: 'array{id: int, old_scope: string, new_scope: string}'
         SecurityAdvisoryJob: 'array{source: string}'
+        RepositorySecurityAdvisoryJob: 'array{id: int}'
         FilterListJob: 'array{list: string, source: string}'
         PackagePurgeJob: 'array{name: string, actorId?: int}'
 

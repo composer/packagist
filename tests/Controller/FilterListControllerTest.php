@@ -57,11 +57,29 @@ class FilterListControllerTest extends IntegrationTestCase
         $this->store($admin, $match, $other);
 
         $this->client->loginUser($admin);
-        $crawler = $this->client->request('GET', '/admin/filter-lists/?q=wanted');
+        $crawler = $this->client->request('GET', '/admin/filter-lists/?package=wanted');
 
         static::assertResponseIsSuccessful();
         static::assertStringContainsString('vendor/wanted', $crawler->html());
         static::assertStringNotContainsString('vendor/other', $crawler->html());
+    }
+
+    // js/search.js reads q, query, type and tags off any page's URL and shows package search results
+    public function testFilterNamesDoNotCollideWithTheGlobalSearch(): void
+    {
+        $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_FILTER_LIST_ADMIN']);
+        $this->store($admin);
+
+        $this->client->loginUser($admin);
+        $crawler = $this->client->request('GET', '/admin/filter-lists/');
+        static::assertResponseIsSuccessful();
+
+        $filters = $crawler->filter('form[action="/admin/filter-lists/"]');
+        static::assertCount(1, $filters);
+        foreach (['q', 'query', 'type', 'tags'] as $reserved) {
+            static::assertCount(0, $filters->filter('[name="'.$reserved.'"]'), $reserved.' is read by js/search.js');
+        }
+        static::assertCount(1, $filters->filter('[name="package"]'));
     }
 
     public function testIndexFiltersByState(): void

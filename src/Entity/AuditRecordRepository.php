@@ -204,6 +204,8 @@ class AuditRecordRepository extends ServiceEntityRepository
 
             throw $e;
         }
+
+        $this->auditRecordsManager->trackInserted($record);
     }
 
     private function insertRecord(AuditRecord $record): void

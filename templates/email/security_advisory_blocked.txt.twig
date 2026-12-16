@@ -1,0 +1,47 @@
+{% autoescape false -%}
+A security advisory for the {{ package.name }} package{% if toMaintainers %} of which you are a maintainer {% endif %}
+was blocked, because the data its source reports is broken:
+
+  {{ reason.value }}
+{% if affectedVersions %}
+
+Affected versions: {{ affectedVersions }}
+{% endif %}
+{% if reason.name == 'InvalidAffectedVersions' and range %}
+
+The range "{{ range }}" is not a valid Composer version constraint,
+see https://getcomposer.org/doc/articles/versions.md for the syntax.
+{% elseif reason.name == 'AffectedVersionsMatchNothing' and range %}
+
+The range "{{ range }}" matches no version. Check that its lower bound
+is below its upper bound, and note that "<2.0.0" includes the pre-releases
+of 2.0.0 but "<2.0.0-dev" does not.
+{% elseif reason.name == 'AffectedVersionsIncludeFixedVersion' and fixedVersion %}
+
+{% if range %}The range "{{ range }}" includes{% else %}The affected versions include{% endif %} {{ fixedVersion }}, which the source reports
+as fixed. The upper bound should exclude it, for example with "<{{ fixedVersion }}".
+{% endif %}
+
+While blocked, the advisory is not published to Composer, so `composer audit` does
+not report it. It is unblocked automatically once its source reports valid data.
+
+{% if source == 'friendsofphp' -%}
+The advisory comes from the FriendsOfPHP security advisories database. Please
+correct its affected versions with a pull request there:
+https://github.com/FriendsOfPHP/security-advisories
+{%- elseif source == 'repository' -%}
+The advisory was published in the package's GitHub repository. Please correct its
+affected and patched versions in the repository's Security tab.
+{%- else -%}
+The advisory comes from the GitHub Advisory Database. You can suggest a correction
+of its affected and patched versions on its page:
+{{ ghsaUrl }}
+{%- endif %}
+
+Advisory: {{ advisoryUrl }}
+{% if toMaintainers %}
+--
+If you do not wish to receive such emails in the future you can disable
+notifications on your profile page: https://packagist.org/profile/edit
+{% endif %}
+{%- endautoescape %}

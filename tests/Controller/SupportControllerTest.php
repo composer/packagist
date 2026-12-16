@@ -199,7 +199,12 @@ class SupportControllerTest extends IntegrationTestCase
 
         // GET must only offer the button; acting on it would let a mail scanner veto the request.
         $em->clear();
-        self::assertSame(SupportRequestStatus::Open, $this->reloadRequest()->status);
+        $pending = $this->reloadRequest();
+        self::assertSame(SupportRequestStatus::Open, $pending->status);
+        self::assertSame(
+            $pending->createdAt->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\\TH:i:s\\Z'),
+            $crawler->filter('p:contains("The request was filed") time.js-date')->attr('datetime'),
+        );
 
         $this->client->submit($crawler->selectButton('This was not me — cancel the request')->form());
         $this->assertResponseIsSuccessful();

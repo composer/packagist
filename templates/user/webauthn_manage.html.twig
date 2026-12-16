@@ -1,4 +1,5 @@
 {% extends 'user/security_layout.html.twig' %}
+{% import "macros.html.twig" as packagist %}
 
 {% block title %}Passkeys and security keys - {{ parent() }}{% endblock %}
 
@@ -104,7 +105,7 @@
                             <dt class="col-3 fw-normal">Last used</dt>
                             <dd class="col-9 mb-0">
                                 {% if credential.lastUsedAt %}
-                                    <time datetime="{{ credential.lastUsedAt|date('c', 'UTC') }}">{{ credential.lastUsedAt|date('Y-m-d H:i', 'UTC') }} UTC</time>
+                                    {{ packagist.date(credential.lastUsedAt) }}
                                 {% else %}
                                     never
                                 {% endif %}

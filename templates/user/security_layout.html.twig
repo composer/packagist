@@ -1,4 +1,5 @@
 {% extends 'layout.html.twig' %}
+{% import "macros.html.twig" as packagist %}
 
 {% block content %}
     {% set isActualUser = app.user and app.user.username === user.username %}
@@ -6,7 +7,7 @@
         {{ user.username }}
         {% if not isActualUser %}
             <small>
-                member since: {{ user.createdAt|date('M d, Y') }}
+                member since: {{ packagist.date(user.createdAt, 'M d, Y', true) }}
                 {% if is_granted('ROLE_ADMIN') %}
                     <a href="mailto:{{ user.email }}">{{ user.email }}</a>
                 {% endif %}
@@ -15,7 +16,7 @@
     </h2>
     <div class="row">
         {% if isActualUser %}
-            <nav class="col-lg-3 d-none d-md-block" aria-label="Account settings">
+            <nav class="col-lg-3 d-none d-lg-block" aria-label="Account settings">
                 {{ knp_menu_render('profile_menu', {currentClass: 'active', ancestorClass: 'active', depth: 1, allow_safe_labels: true}) }}
             </nav>
         {% endif %}

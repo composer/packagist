@@ -15,6 +15,10 @@ namespace App\Tests\Log\Display;
 use App\Entity\AuditRecord;
 use App\Entity\PackageTransparencyLog;
 use App\Log\AuditLogEventType;
+use App\Log\Display\ActorDisplay;
+use App\Log\Display\Event\CanonicalUrlChangedDisplay;
+use App\Log\Display\Event\RemoteIdChangedDisplay;
+use App\Log\Display\Event\VersionReferenceChangeBlockedDisplay;
 use App\Log\Display\TransparencyLogDisplayFactory;
 use App\Log\TransparencyLogEventType;
 use App\Log\TransparencyLogScrubber;
@@ -29,16 +33,40 @@ class TransparencyLogTemplateTest extends IntegrationTestCase
     /**
      * Enum-backed reasons render as a label from these groups.
      */
-    private const REASON_LABEL_GROUPS = ['abandonment_reason', 'freeze_reason', 'deletion_reason'];
+    private const REASON_LABEL_GROUPS = ['abandonment_reason', 'freeze_reason', 'deletion_reason', 'remote_id_change_reason'];
 
     /**
      * @return iterable<string, array{AuditLogEventType, AuditRecord}>
      */
     public static function projectedRecords(): iterable
     {
-        foreach (TransparencyLogScrubberTest::projectedRecords() as $name => [$type, $record, ]) {
+        foreach (TransparencyLogScrubberTest::projectedRecords() as $name => [$type, $record]) {
             yield $name => [$type, $record];
         }
+    }
+
+    public function testMissingIdsAreShownAsNone(): void
+    {
+        $actor = new ActorDisplay(null, 'automation');
+        $displays = [
+            new CanonicalUrlChangedDisplay(TransparencyLogEventType::CanonicalUrlChanged, new \DateTimeImmutable(), 'acme/widget', 'https://github.com/acme/old', 'https://github.com/other/widget', $actor, remoteOwnerIdFrom: null, remoteOwnerIdTo: '11'),
+            new RemoteIdChangedDisplay(TransparencyLogEventType::RemoteIdChanged, new \DateTimeImmutable(), 'acme/widget', 'https://github.com/acme/widget', null, 'github.com/2', 'same_owner', $actor, remoteOwnerIdFrom: null, remoteOwnerIdTo: '11'),
+        ];
+
+        foreach ($displays as $display) {
+            $html = self::getService(Environment::class)->render($display->getTemplateName(), ['display' => $display]);
+
+            self::assertStringContainsString('<code>&lt;none&gt;</code> → <code>11</code>', $html, $display->getTemplateName());
+        }
+    }
+
+    public function testMissingReferenceIsShownAsNone(): void
+    {
+        $display = new VersionReferenceChangeBlockedDisplay(TransparencyLogEventType::VersionReferenceChangeBlocked, new \DateTimeImmutable(), 'acme/widget', '1.0.0', null, 'abc123', new ActorDisplay(null, 'automation'));
+
+        $html = self::getService(Environment::class)->render($display->getTemplateName(), ['display' => $display]);
+
+        self::assertStringContainsString('From: <code>&lt;none&gt;</code>', $html);
     }
 
     #[DataProvider('projectedRecords')]

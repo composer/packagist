@@ -75,6 +75,40 @@ class PackageRepository extends ServiceEntityRepository
     }
 
     /**
+     * Vendors whose packages are built from the given package's repository, identified by its remote id.
+     * Packagist only lets maintainers of a vendor add packages to it, so these are the packages that
+     * repository speaks for. Frozen packages do not vouch for anything.
+     *
+     * @return list<string>
+     */
+    public function getVendorsSharingRepository(Package $package): array
+    {
+        if (null === $package->getRemoteId() || $package->isFrozen()) {
+            return [];
+        }
+
+        $vendors = [
+            $package->getVendor(),
+            ...$this->getEntityManager()->getConnection()->fetchFirstColumn(
+                'SELECT DISTINCT vendor FROM package WHERE remoteId = :remoteId AND frozen IS NULL',
+                ['remoteId' => $package->getRemoteId()],
+            ),
+        ];
+
+        $vendors = array_values(array_unique(array_map(strtolower(...), $vendors)));
+        sort($vendors);
+
+        return $vendors;
+    }
+
+    public function setRepositoryAdvisoriesChangeKey(string $remoteId, string $changeKey): void
+    {
+        $this->getEntityManager()
+            ->createQuery('UPDATE '.Package::class.' p SET p.repositoryAdvisoriesChangeKey = :changeKey WHERE p.remoteId = :remoteId')
+            ->execute(['changeKey' => $changeKey, 'remoteId' => $remoteId]);
+    }
+
+    /**
      * @return array<Package>
      */
     public function findProviders(string $name): array

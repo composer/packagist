@@ -100,6 +100,11 @@ class V2DumperTest extends IntegrationTestCase
         $data = json_decode((string) file_get_contents($packagesJson), true);
         $this->assertTrue($data['filter']['metadata']);
         $this->assertSame(['enabled' => true], $data['filter']['lists']['malware']);
+
+        // the CDN reports times in 1/10000 s, the file mtime must be in seconds
+        clearstatcache();
+        $this->assertSame(1606210610, filemtime($packagesJson));
+        $this->assertSame(1606210610, filemtime($packagesJson.'.gz'));
     }
 
     public function testDumpPackageMetadata(): void
@@ -602,6 +607,33 @@ class V2DumperTest extends IntegrationTestCase
         self::assertSame(['2.0.0.0'], $gaps[0]->context['changes']['added']);
         self::assertSame([], $gaps[0]->context['changes']['removed']);
         self::assertSame([], $gaps[0]->context['changes']['changed']);
+    }
+
+    public function testAChangeMarkedAfterThePackageWasLoadedIsNotLoggedAsUnmarked(): void
+    {
+        $records = [];
+        $logger = self::recordCapturingLogger($records);
+        $this->primeBuildDir();
+        $packageId = $this->storeMarkedPackage('acme/package');
+        $this->rebuildDumperWithLogger($logger);
+        $this->dumper->dump([$packageId]);
+
+        // the change goes in unmarked, and its mark only lands mid-dump, as when an advisory job races a crawl
+        self::getEM()->getConnection()->executeStatement('UPDATE package_version SET description = :d WHERE package_id = :id', ['d' => 'changed', 'id' => $packageId]);
+        self::getEM()->clear();
+        $conn = self::getEM()->getConnection();
+        $cdnClient = $this->createStub(CdnClient::class);
+        $cdnClient->method('uploadMetadata')->willReturnCallback(static function () use ($conn, $packageId): int {
+            $conn->executeStatement('UPDATE package SET dumpRequestedAt = :now WHERE id = :id', ['now' => date('Y-m-d H:i:s'), 'id' => $packageId]);
+
+            return 16062106090001;
+        });
+        $cdnClient->method('purgeMetadataCache')->willReturn(true);
+        $this->rebuildDumper($cdnClient, logger: $logger);
+
+        $this->dumper->dump([$packageId]);
+
+        self::assertSame([], self::gapRecords($records));
     }
 
     public function testTheUnmarkedChangeLogNamesTheChangedField(): void

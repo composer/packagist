@@ -17,11 +17,14 @@ use App\Entity\PackageFreezeReason;
 use App\Entity\Tag;
 use App\Entity\User;
 use App\Entity\Version;
+use App\Tests\Fixtures\Fixtures;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 class PackageTest extends TestCase
 {
+    use Fixtures;
+
     #[DataProvider('provideNonHttpsRepositoryUrls')]
     public function testSetRepositoryDoesNotRunAVcsDriverForNonHttpsUrls(string $url): void
     {
@@ -42,6 +45,29 @@ class PackageTest extends TestCase
         yield 'git protocol' => ['git://packagist.invalid/acme/foo.git'];
         yield 'scp-style ssh' => ['git@packagist.invalid:acme/foo.git'];
         yield 'svn' => ['svn://packagist.invalid/acme/foo'];
+    }
+
+    public function testMovingTheRepositoryKeepsItsIds(): void
+    {
+        $package = self::createPackage('acme/pkg', 'https://github.com/acme/pkg', 'github.com/1');
+        $package->setRemoteId('github.com/1', '10');
+
+        $package->moveRepositoryTo('https://github.com/new-owner/pkg');
+
+        self::assertSame('https://github.com/new-owner/pkg', $package->getRepository());
+        self::assertSame('github.com/1', $package->getRemoteId());
+        self::assertSame('10', $package->remoteOwnerId);
+    }
+
+    public function testClearingTheRemoteIdClearsItsOwner(): void
+    {
+        $package = self::createPackage('acme/pkg', 'https://github.com/acme/pkg', 'github.com/1');
+        $package->setRemoteId('github.com/1', Package::REMOTE_OWNER_GONE);
+
+        $package->setRemoteId(null, '10');
+
+        self::assertNull($package->remoteOwnerId);
+        self::assertFalse($package->isRemoteRepositoryGone());
     }
 
     public function testWasUpdatedInTheLast24Hours(): void
@@ -174,5 +200,19 @@ class PackageTest extends TestCase
         $v->setReleasedAt($releasedAt);
 
         return $v;
+    }
+
+    public function testInstallableVersionsLeaveOutSoftDeletedOnes(): void
+    {
+        $package = new Package();
+        $released = self::versionForSort('1.0.0', '1.0.0.0', new \DateTimeImmutable('-2 hours'));
+        $pulled = self::versionForSort('2.0.0', '2.0.0.0', new \DateTimeImmutable('-1 hour'));
+        $pulled->setSoftDeletedAt(new \DateTimeImmutable());
+        $package->addVersion($released);
+        $package->addVersion($pulled);
+
+        self::assertSame([$released], $package->getInstallableVersions());
+        self::assertTrue($released->isInstallable());
+        self::assertFalse($pulled->isInstallable());
     }
 }

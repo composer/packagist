@@ -107,11 +107,6 @@ echarts.use([
         });
     }
 
-    // rendered, i.e. not under a display:none ancestor
-    function isVisible(el) {
-        return el.getClientRects().length > 0;
-    }
-
     function findToggler(versionId) {
         return Array.from(document.querySelectorAll('.package .details-toggler')).find(function (el) {
             return el.getAttribute('data-version-id') === versionId;
@@ -129,24 +124,6 @@ echarts.use([
         el.classList.add('open');
     }
 
-    function initializeVersionListExpander() {
-        var versionsList = Array.from(document.querySelectorAll('.package .versions')).find(isVisible);
-        var expanders = document.querySelectorAll('.package .versions-expander');
-        if (versionsList.offsetHeight < versionsList.scrollHeight) {
-            expanders.forEach(function (el) {
-                el.classList.remove('d-none');
-                el.addEventListener('click', function () {
-                    el.classList.add('d-none');
-                    versionsList.style.maxHeight = 'inherit';
-                });
-            });
-        } else {
-            expanders.forEach(function (el) {
-                el.classList.add('d-none');
-            });
-        }
-    }
-
     window.addEventListener('resize', function () {
         instances.forEach(function (chart) {
             chart.resize();
@@ -161,6 +138,8 @@ echarts.use([
         var withDatePicker = !!options.withDatePicker;
         var valueLabel = options.valueLabel || null;
         var defaultDays = options.defaultDays || 0;
+        var partialRatio = options.partialRatio || 0;
+        var partialLabel = options.partialLabel || '%count% (%projected%)';
 
         if (!el) {
             return;
@@ -230,20 +209,6 @@ echarts.use([
                     data: initialData[index],
                 };
             });
-        } else {
-            chartSeries = series.map(function (series, index) {
-                return {
-                    name: series.name,
-                    type: 'line',
-                    smooth: false,
-                    symbol: 'none',
-                    emphasis: {focus: 'series'},
-                    lineStyle: {width: 2},
-                    data: xValues.map(function (x, pointIndex) {
-                        return [x, rawValues[index][pointIndex]];
-                    }),
-                };
-            });
         }
 
         var colors = series.map(function (serie, index) {
@@ -252,6 +217,45 @@ echarts.use([
             }
             return palette[index % palette.length];
         });
+
+        // the last bucket is still filling up: draw it dotted, scaled up to a full bucket
+        var projecting = type !== 'area' && partialRatio > 0 && partialRatio < 1 && xValues.length > 1;
+        var lastIndex = xValues.length - 1;
+
+        if (type !== 'area') {
+            chartSeries = [];
+            series.forEach(function (serie, index) {
+                var points = xValues.map(function (x, pointIndex) {
+                    return [x, rawValues[index][pointIndex]];
+                });
+                chartSeries.push({
+                    name: serie.name,
+                    type: 'line',
+                    smooth: false,
+                    symbol: 'none',
+                    emphasis: {focus: 'series'},
+                    lineStyle: {width: 2},
+                    color: colors[index],
+                    data: projecting ? points.slice(0, lastIndex) : points,
+                });
+                if (projecting) {
+                    // same name so the legend toggles both together
+                    chartSeries.push({
+                        name: serie.name,
+                        type: 'line',
+                        smooth: false,
+                        symbol: 'none',
+                        emphasis: {focus: 'series'},
+                        lineStyle: {width: 2, type: 'dotted'},
+                        color: colors[index],
+                        data: [
+                            points[lastIndex - 1],
+                            [xValues[lastIndex], Math.round(rawValues[index][lastIndex] / partialRatio)],
+                        ],
+                    });
+                }
+            });
+        }
 
         var option = {
             animation: false,
@@ -271,16 +275,36 @@ echarts.use([
                         params = [params];
                     }
 
+                    // the projection series repeats the point before it, list each serie once
+                    var seen = {};
+                    params = params.filter(function (param) {
+                        var value = Array.isArray(param.value) ? param.value[1] : param.value;
+                        if (value === undefined || value === null || seen[param.seriesName]) {
+                            return false;
+                        }
+                        seen[param.seriesName] = true;
+                        return true;
+                    });
+
                     var title = isDaily ? format(params[0].axisValue) : params[0].axisValue;
                     var html = echarts.format.encodeHTML(String(title)) + '<br>';
                     html += params.map(function (param) {
                         var value = Array.isArray(param.value) ? param.value[1] : param.value;
+                        var rendered;
+                        if (projecting && param.dataIndex === 1 && param.seriesIndex % 2 === 1) {
+                            var serieIndex = (param.seriesIndex - 1) / 2;
+                            rendered = echarts.format.encodeHTML(partialLabel)
+                                .replace('%count%', '<strong>' + formatDigit(rawValues[serieIndex][lastIndex]) + '</strong>')
+                                .replace('%projected%', '<strong>' + formatDigit(value) + '</strong>');
+
+                            return param.marker + ' ' + echarts.format.encodeHTML(param.seriesName) + ': ' + rendered;
+                        }
                         if (type === 'area') {
                             value = (isFinite(value) ? value.toFixed(1) : value) + '%';
                         } else {
                             value = formatDigit(value);
                         }
-                        var rendered = valueLabel
+                        rendered = valueLabel
                             ? echarts.format.encodeHTML(valueLabel).replace('%count%', '<strong>' + value + '</strong>')
                             : '<strong>' + value + '</strong>';
 
@@ -376,7 +400,11 @@ echarts.use([
                     values: values[1].split(',')
                 };
             }),
-            {palette: DEFAULT_COLORS}
+            {
+                palette: DEFAULT_COLORS,
+                partialRatio: parseFloat(el.getAttribute('data-partial-ratio')) || 0,
+                partialLabel: el.getAttribute('data-partial-label'),
+            }
         );
     });
 
@@ -428,8 +456,6 @@ echarts.use([
             document.querySelectorAll('.package .stats-wrapper').forEach(function (el) {
                 el.style.display = el.getAttribute('data-stats-type') === statsType ? '' : 'none';
             });
-
-            initializeVersionListExpander();
         }
 
         // initializer for #<version-id> present on page load
@@ -475,8 +501,6 @@ echarts.use([
                 setOpenToggler(target);
             });
         });
-
-        initializeVersionListExpander();
     };
 
     window.initPhpStats = function (average, date, versionStatsUrl) {
@@ -555,8 +579,6 @@ echarts.use([
         document.querySelector('#ignore_platform')?.addEventListener('click', function () {
             switchToChart(openToggler()?.getAttribute('data-version-id'));
         });
-
-        initializeVersionListExpander();
     };
 
     window.initGlobalPhpStats = function (selector, res) {

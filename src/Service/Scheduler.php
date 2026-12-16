@@ -72,11 +72,45 @@ class Scheduler
     }
 
     /**
+     * Sets up or updates the hooks of all GitHub packages the user maintains
+     *
+     * @return Job<GitHubUserMigrateJob>
+     */
+    public function scheduleGitHubHookMigration(int $userId, ?\DateTimeImmutable $executeAfter = null): Job
+    {
+        return $this->createJob('githubuser:migrate', ['id' => $userId, 'old_scope' => '', 'new_scope' => ''], $userId, $executeAfter);
+    }
+
+    /**
      * @return Job<SecurityAdvisoryJob>
      */
     public function scheduleSecurityAdvisory(string $source, int $packageId, ?\DateTimeImmutable $executeAfter = null): Job
     {
         return $this->createJob('security:advisory', ['source' => $source], $packageId, $executeAfter);
+    }
+
+    /**
+     * @return Job<RepositorySecurityAdvisoryJob>
+     */
+    public function scheduleRepositorySecurityAdvisories(Package $package): Job
+    {
+        // one fetch covers every package of the repository, whichever of them scheduled it
+        $pendingJobId = $this->getEM()->getConnection()->fetchOne(
+            'SELECT j.id FROM job j JOIN package p ON p.id = j.packageId
+            WHERE (p.id = :package OR p.remoteId = :remoteId) AND j.status = :status AND j.type = :type LIMIT 1',
+            [
+                'package' => $package->getId(),
+                'remoteId' => $package->getRemoteId(),
+                'type' => 'security:repository-advisory',
+                'status' => Job::STATUS_QUEUED,
+            ]
+        );
+        if (\is_string($pendingJobId) && ($pendingJob = $this->getEM()->getRepository(Job::class)->find($pendingJobId)) !== null) {
+            /** @var Job<RepositorySecurityAdvisoryJob> $pendingJob */
+            return $pendingJob;
+        }
+
+        return $this->createJob('security:repository-advisory', ['id' => $package->getId()], $package->getId());
     }
 
     /**

@@ -14,6 +14,7 @@ namespace App\Entity;
 
 use App\Log\ActorLabel;
 use App\Package\Git\RepositoryNotFoundException;
+use App\Package\RemoteRepositoryIdentity;
 use App\Package\VcsRepositoryFactory;
 use App\Util\HttpDownloaderOptionsFactory;
 use App\Validator\Copyright;
@@ -132,6 +133,9 @@ class Package
 
     public const int MAX_MAINTAINERS = 10;
 
+    /** Stored as {@see $remoteOwnerId} for a repository that was deleted before its owner was known */
+    public const string REMOTE_OWNER_GONE = 'gone';
+
     public const string PACKAGE_NAME_REGEX = '[a-zA-Z0-9]++(?:[_.-]?[a-zA-Z0-9]++)*+/[a-zA-Z0-9]++(?:[_.-]?[a-zA-Z0-9]++)*+';
     public const string PACKAGE_NAME_OR_EXT_REGEX = '(?:[a-zA-Z0-9]++(?:[_.-]?[a-zA-Z0-9]++)*+/[a-zA-Z0-9]++(?:[_.-]?[a-zA-Z0-9]++)*+|ext-[A-Za-z0-9_.-]+)';
     // This is needed if you have `.{_format}` or similar following the regex, as the regex above will eat up the trailing format
@@ -201,6 +205,12 @@ class Package
     #[ORM\Column(type: 'datetime_immutable', nullable: true)]
     private ?\DateTimeImmutable $indexedAt = null;
 
+    /**
+     * The latest change to the GitHub repository's own advisories that was fetched, see GitHubRepositorySecurityAdvisoriesSource::getChangeKey()
+     */
+    #[ORM\Column(type: 'string', length: 100, nullable: true)]
+    private ?string $repositoryAdvisoriesChangeKey = null;
+
     #[ORM\Column(type: 'datetime_immutable', nullable: true)]
     private ?\DateTimeImmutable $dumpedAtV2 = null;
 
@@ -215,6 +225,13 @@ class Package
 
     #[ORM\Column(type: 'string', nullable: true)]
     private ?string $remoteId = null;
+
+    /**
+     * Host id of the account owning the repository behind {@see $remoteId}, as account names can be re-registered,
+     * or {@see self::REMOTE_OWNER_GONE}
+     */
+    #[ORM\Column(type: 'string', length: 64, nullable: true)]
+    public private(set) ?string $remoteOwnerId = null;
 
     /**
      * @var int one of self::AUTO_*
@@ -376,12 +393,7 @@ class Package
             $versions = $versionRepo;
         } else {
             $versions = [];
-            // Soft-deleted versions are kept in the DB for the UI to show grayed out but must not
-            // leak via the public JSON endpoint — the V2 dumper applies the same filter.
-            $partialVersions = array_values(array_filter(
-                $this->getVersions()->toArray(),
-                static fn (Version $v): bool => !$v->isSoftDeleted()
-            ));
+            $partialVersions = $this->getInstallableVersions();
             while ($partialVersions) {
                 $versionRepo->getEntityManager()->clear();
 
@@ -610,7 +622,7 @@ class Package
         $repoUrl = self::normalizeRepositoryUrl($repoUrl);
 
         $this->repository = $repoUrl;
-        $this->remoteId = null;
+        $this->setRemoteId(null);
         $this->unreachableSince = null;
 
         // prevent local filesystem URLs
@@ -658,9 +670,9 @@ class Package
             }
             if ($driver instanceof GitHubDriver) {
                 $this->repository = $driver->getRepositoryUrl();
-                if ($repoData = $driver->getRepoData()) {
-                    $this->remoteId = parse_url($this->repository, \PHP_URL_HOST).'/'.$repoData['id'];
-                }
+            }
+            if ($identity = RemoteRepositoryIdentity::fromDriver($driver)) {
+                $this->setRemoteId($identity->remoteId, $identity->ownerId);
             }
 
             // when a package URL is updated to a new one we should assume it is now valid and not gone anymore
@@ -673,6 +685,15 @@ class Package
             $e = VcsRepositoryFactory::unwrapDisabledGitFallback($e);
             $this->vcsDriverError = '['.$e::class.'] '.$e->getMessage();
         }
+    }
+
+    /**
+     * Follows the same repository to the URL its host now serves it at, unlike {@see setRepository()} keeping its remote id
+     */
+    public function moveRepositoryTo(string $url): void
+    {
+        $this->vcsDriver = null;
+        $this->repository = self::normalizeRepositoryUrl($url);
     }
 
     /**
@@ -720,6 +741,19 @@ class Package
         return $this->versions;
     }
 
+    /**
+     * The versions that belong in metadata and on the public JSON endpoint, see Version::isInstallable().
+     *
+     * @return list<Version>
+     */
+    public function getInstallableVersions(): array
+    {
+        return array_values(array_filter(
+            $this->versions->toArray(),
+            static fn (Version $v): bool => $v->isInstallable(),
+        ));
+    }
+
     public function getVersion(string $normalizedVersion): ?Version
     {
         if (null === $this->cachedVersions) {
@@ -750,6 +784,16 @@ class Package
     public function wasUpdatedInTheLast24Hours(): bool
     {
         return $this->updatedAt && $this->updatedAt > new \DateTimeImmutable('-24 hours');
+    }
+
+    public function getRepositoryAdvisoriesChangeKey(): ?string
+    {
+        return $this->repositoryAdvisoriesChangeKey;
+    }
+
+    public function setRepositoryAdvisoriesChangeKey(?string $changeKey): void
+    {
+        $this->repositoryAdvisoriesChangeKey = $changeKey;
     }
 
     public function setCrawledAt(?\DateTimeImmutable $crawledAt): void
@@ -896,9 +940,18 @@ class Package
         return \in_array($this->getType(), ['php-ext', 'php-ext-zend'], true);
     }
 
-    public function setRemoteId(?string $remoteId): void
+    /**
+     * Whether the repository was found deleted while backfilling remote ids, so a new one must not be adopted blindly
+     */
+    public function isRemoteRepositoryGone(): bool
+    {
+        return self::REMOTE_OWNER_GONE === $this->remoteOwnerId;
+    }
+
+    public function setRemoteId(?string $remoteId, ?string $ownerId = null): void
     {
         $this->remoteId = $remoteId;
+        $this->remoteOwnerId = null === $remoteId ? null : $ownerId;
     }
 
     public function getRemoteId(): ?string
@@ -976,10 +1029,13 @@ class Package
         }
     }
 
-    public function unfreeze(): void
+    /**
+     * @param string|null $confirmedRemoteId for a remote id mismatch, the id to keep instead of adopting whatever the next crawl finds
+     */
+    public function unfreeze(?string $confirmedRemoteId = null): void
     {
         if ($this->frozen === PackageFreezeReason::RemoteIdMismatch) {
-            $this->setRemoteId(null);
+            $this->setRemoteId($confirmedRemoteId);
         }
         $this->frozen = null;
         $this->setCrawledAt(null);

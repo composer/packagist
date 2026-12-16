@@ -46,7 +46,7 @@ class PackageAuditRecordTest extends KernelTestCase
         parent::tearDown();
     }
 
-    public function testPackageChangesGetRecorded(): void
+    public function testRepositoryIdsBecomingKnownGetRecorded(): void
     {
         $container = static::getContainer();
         $em = $container->get(ManagerRegistry::class)->getManager();
@@ -54,10 +54,60 @@ class PackageAuditRecordTest extends KernelTestCase
         $package = self::createPackage('composer/composer', 'https://github.com/composer/composer');
         $em->persist($package);
         $em->flush();
+        self::assertSame([], $this->getRecordedRemoteIds());
+
+        // the GitHub hook knows the repository id only
+        $package->setRemoteId('github.com/1');
+        $em->flush();
+        // the next crawl adds the owner
+        $package->setRemoteId('github.com/1', '10');
+        $em->flush();
+        // crawls finding the same ids
+        $package->setRemoteId('github.com/1', '10');
+        $em->flush();
+        self::assertSame([['github.com/1', null], ['github.com/1', '10']], $this->getRecordedRemoteIds());
+
+        // replacing a known id is a RemoteIdChanged, persisted by the Updater
+        $package->setRemoteId('github.com/2', '20');
+        $em->flush();
+        self::assertCount(2, $this->getRecordedRemoteIds());
+
+        // a URL edit clears the ids, the next crawl fills them in again
+        $package->setRemoteId(null);
+        $em->flush();
+        $package->setRemoteId('github.com/3', '30');
+        $em->flush();
+        self::assertSame([['github.com/1', null], ['github.com/1', '10'], ['github.com/3', '30']], $this->getRecordedRemoteIds());
+    }
+
+    /**
+     * @return list<array{string|null, string|null}>
+     */
+    private function getRecordedRemoteIds(): array
+    {
+        $rows = static::getContainer()->get(Connection::class)->fetchFirstColumn('SELECT attributes FROM audit_log WHERE type = ? ORDER BY id', [AuditLogEventType::RemoteIdsRecorded->value]);
+
+        return array_map(static function (mixed $json): array {
+            $attributes = json_decode((string) $json, true, flags: \JSON_THROW_ON_ERROR);
+
+            return [$attributes['remote_id'], $attributes['remote_owner_id']];
+        }, $rows);
+    }
+
+    public function testPackageChangesGetRecorded(): void
+    {
+        $container = static::getContainer();
+        $em = $container->get(ManagerRegistry::class)->getManager();
+
+        $package = self::createPackage('composer/composer', 'https://github.com/composer/composer');
+        $package->setRemoteId('github.com/1', '10');
+        $em->persist($package);
+        $em->flush();
 
         $logs = $container->get(Connection::class)->fetchAllAssociative('SELECT * FROM audit_log ORDER BY id DESC');
         self::assertCount(1, $logs);
         self::assertSame(AuditLogEventType::PackageCreated->value, $logs[0]['type']);
+        self::assertSame('{"name": "composer/composer", "actor": "unknown", "remote_id": "github.com/1", "repository": "https://github.com/composer/composer", "remote_owner_id": "10"}', $logs[0]['attributes']);
 
         // Change the repository property through reflection, to avoid the costly network-based initialization
         new \ReflectionProperty($package, 'repository')->setValue($package, 'https://github.com/composer/packagist');
@@ -67,7 +117,7 @@ class PackageAuditRecordTest extends KernelTestCase
         $logs = $container->get(Connection::class)->fetchAllAssociative('SELECT * FROM audit_log ORDER BY id DESC');
         self::assertCount(2, $logs);
         self::assertSame(AuditLogEventType::CanonicalUrlChanged->value, $logs[0]['type']);
-        self::assertSame('{"name": "composer/composer", "actor": "unknown", "repository_to": "https://github.com/composer/packagist", "repository_from": "https://github.com/composer/composer"}', $logs[0]['attributes']);
+        self::assertSame('{"name": "composer/composer", "actor": "unknown", "repository_to": "https://github.com/composer/packagist", "repository_from": "https://github.com/composer/composer", "remote_owner_id_to": "10", "remote_owner_id_from": "10"}', $logs[0]['attributes']);
 
         $em->remove($package);
         $em->flush();

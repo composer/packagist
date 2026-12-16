@@ -47,5 +47,7 @@ class AuditRecordListener
         $queue = $args->getObjectManager()->getRepository(PackageTransparencyLogQueue::class);
         \assert($queue instanceof PackageTransparencyLogQueueRepository);
         $queue->enqueue($record);
+
+        $this->auditRecordsManager->trackInserted($record);
     }
 }
