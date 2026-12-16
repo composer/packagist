@@ -95,10 +95,19 @@ class SecurityAdvisorySource
         return $this->aliases ?? [];
     }
 
-    public function update(RemoteSecurityAdvisory $advisory): void
+    /**
+     * @return bool whether anything changed
+     */
+    public function update(RemoteSecurityAdvisory $advisory): bool
     {
+        if ($this->remoteId === $advisory->id && $this->severity === $advisory->severity && $this->getAliases() === $advisory->aliases) {
+            return false;
+        }
+
         $this->remoteId = $advisory->id;
         $this->severity = $advisory->severity;
         $this->aliases = $advisory->aliases;
+
+        return true;
     }
 }

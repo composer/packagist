@@ -205,6 +205,33 @@ class SecurityAdvisoryTest extends TestCase
         $this->assertGreaterThan(new \DateTimeImmutable('2020-01-01'), $updatedAt->getValue($advisory));
     }
 
+    public function testSourceChangesBumpUpdatedAt(): void
+    {
+        $remote = $this->generateGitHubAdvisory(null, ['GHSA-1234-1234-1234']);
+        $advisory = new SecurityAdvisory($remote, GitHubSecurityAdvisoriesSource::SOURCE_NAME);
+        $source = $advisory->findSecurityAdvisorySource(GitHubSecurityAdvisoriesSource::SOURCE_NAME);
+        $this->assertNotNull($source);
+        $old = new \DateTimeImmutable('2020-01-01');
+
+        $this->setUpdatedAt($advisory, $old);
+        $advisory->refreshSource($source, $remote);
+        $advisory->updateAdvisory($remote);
+        $this->assertEquals($old, $advisory->getUpdatedAt(), 'an unchanged source keeps updatedAt');
+
+        $advisory->refreshSource($source, $this->generateGitHubAdvisory(null, ['GHSA-1234-1234-1234', 'CVE-2022-24894']));
+        $this->assertGreaterThan($old, $advisory->getUpdatedAt());
+
+        $this->setUpdatedAt($advisory, $old);
+        $advisory->addSource('symfony/framework-bundle/CVE-2022-24894.yaml', FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME, null);
+        $this->assertGreaterThan($old, $advisory->getUpdatedAt());
+
+        $this->setUpdatedAt($advisory, $old);
+        $advisory->removeSource('Unknown');
+        $this->assertEquals($old, $advisory->getUpdatedAt());
+        $advisory->removeSource(FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME);
+        $this->assertGreaterThan($old, $advisory->getUpdatedAt());
+    }
+
     public function testAbsorbSourcesKeepsFriendsOfPhpData(): void
     {
         $advisory = new SecurityAdvisory($this->generateFriendsOfPhpRemoteAdvisory('FriendsOfPHP title', 'https://example.org', 'CVE-2022-24894'), FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME);
