@@ -59,6 +59,7 @@ class GitHubLoginController extends Controller
      * Link to this controller to start the "connect" process
      */
     #[Route(path: '/login/github', name: 'login_github_start')]
+    #[IsGranted('PUBLIC_ACCESS')]
     public function login(ClientRegistry $clientRegistry): RedirectResponse
     {
         return $clientRegistry
@@ -139,6 +140,7 @@ class GitHubLoginController extends Controller
      * in config/packages/knpu_oauth2_client.yaml
      */
     #[Route(path: '/login/github/check', name: 'login_github_check', defaults: ['_format' => 'html'])]
+    #[IsGranted('PUBLIC_ACCESS')]
     public function loginCheck(ClientRegistry $clientRegistry): void
     {
     }

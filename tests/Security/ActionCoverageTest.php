@@ -25,16 +25,16 @@ use Symfony\Component\Security\Http\Attribute\IsGranted;
 class ActionCoverageTest extends KernelTestCase
 {
     /**
-     * Routes that need no signed-in website account, or authenticate otherwise.
+     * What a route grants to say it needs no signed-in website account. Only read on the method, as a
+     * class-wide one would also classify every route added to the class later.
      */
-    private const array PUBLIC = [
-        'webauthn_login_options',
-        'support_lost_second_factor', 'support_lost_totp_legacy',
-        // token links from the reset emails, they must keep working whatever the account state
-        'support_cancel_totp_request', 'support_cancel_2fa_request_legacy',
-        'login', 'login_github_start', 'login_github_check',
-        'register', 'register_check_email', 'register_resend', 'register_confirm_email',
-        'request_pwd_reset', 'request_pwd_check_email', 'do_pwd_reset',
+    private const array PUBLIC_ATTRIBUTES = ['PUBLIC_ACCESS', 'IS_AUTHENTICATED_2FA_IN_PROGRESS'];
+
+    /**
+     * Routes that authenticate otherwise. #[IsGranted('PUBLIC_ACCESS')] would load the session on
+     * these, as only access_control skips that for PUBLIC_ACCESS.
+     */
+    private const array AUTHENTICATED_OTHERWISE = [
         'track_download_batch', 'internal_update_metadata',
     ];
 
@@ -68,7 +68,7 @@ class ActionCoverageTest extends KernelTestCase
             if ($methods !== [] && array_diff($methods, ['GET', 'HEAD']) === []) {
                 continue;
             }
-            if (\in_array($name, [...self::PUBLIC, ...self::VIEWS, ...self::AUTHORIZED_IN_CONTROLLER], true)) {
+            if (\in_array($name, [...self::AUTHENTICATED_OTHERWISE, ...self::VIEWS, ...self::AUTHORIZED_IN_CONTROLLER], true) || $this->isPublic($controller)) {
                 continue;
             }
             if (!$this->authorizesAnAction($controller)) {
@@ -76,15 +76,16 @@ class ActionCoverageTest extends KernelTestCase
             }
         }
 
-        self::assertSame([], $unguarded, 'Authorize these routes with an action attribute (#[IsGranted] or denyAccessUnlessGranted), or classify them in '.self::class);
+        self::assertSame([], $unguarded, 'Authorize these routes with an action attribute (#[IsGranted] or denyAccessUnlessGranted), mark them #[IsGranted(\'PUBLIC_ACCESS\')], or classify them in '.self::class);
     }
 
     public function testClassifiedRoutesExistAndAreNotAuthorizedThroughAnAction(): void
     {
         $routes = $this->appRoutes();
-        foreach ([...self::PUBLIC, ...self::VIEWS] as $name) {
+        foreach ([...self::AUTHENTICATED_OTHERWISE, ...self::VIEWS] as $name) {
             self::assertArrayHasKey($name, $routes, $name.' no longer exists');
             self::assertFalse($this->authorizesAnAction($routes[$name][2]), $name.' is authorized through an action, remove it from the list');
+            self::assertFalse($this->isPublic($routes[$name][2]), $name.' is marked public, remove it from the list');
         }
         foreach (self::AUTHORIZED_IN_CONTROLLER as $name) {
             self::assertArrayHasKey($name, $routes, $name.' no longer exists');
@@ -107,6 +108,11 @@ class ActionCoverageTest extends KernelTestCase
         }
 
         return $routes;
+    }
+
+    private function isPublic(\ReflectionMethod $method): bool
+    {
+        return array_any($method->getAttributes(IsGranted::class), static fn (\ReflectionAttribute $attribute): bool => \in_array($attribute->newInstance()->attribute, self::PUBLIC_ATTRIBUTES, true));
     }
 
     private function authorizesAnAction(\ReflectionMethod $method): bool

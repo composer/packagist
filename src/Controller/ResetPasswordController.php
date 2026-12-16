@@ -28,6 +28,7 @@ use Symfony\Component\Mime\Address;
 use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Core\Exception\AuthenticationException;
+use Symfony\Component\Security\Http\Attribute\IsGranted;
 use Symfony\Component\Security\Http\Authentication\UserAuthenticatorInterface;
 
 class ResetPasswordController extends Controller
@@ -46,6 +47,7 @@ class ResetPasswordController extends Controller
      * Display & process form to request a password reset.
      */
     #[Route(path: '/reset-password', name: 'request_pwd_reset')]
+    #[IsGranted('PUBLIC_ACCESS')]
     public function request(Request $request, MailerInterface $mailer): Response
     {
         $form = $this->createForm(ResetPasswordRequestFormType::class);
@@ -67,6 +69,7 @@ class ResetPasswordController extends Controller
      * Confirmation page after a user has requested a password reset.
      */
     #[Route('/reset-password/check-email', name: 'request_pwd_check_email')]
+    #[IsGranted('PUBLIC_ACCESS')]
     public function checkEmail(): Response
     {
         return $this->render('reset_password/check_email.html.twig');
@@ -78,6 +81,7 @@ class ResetPasswordController extends Controller
      * @param BruteForceLoginFormAuthenticator<User> $authenticator
      */
     #[Route(path: '/reset-password/reset/{token}', name: 'do_pwd_reset')]
+    #[IsGranted('PUBLIC_ACCESS')]
     public function reset(Request $request, UserPasswordHasherInterface $passwordHasher, UserChecker $userChecker, UserAuthenticatorInterface $userAuthenticator, BruteForceLoginFormAuthenticator $authenticator, ?string $token = null): Response
     {
         if (null === $token) {
