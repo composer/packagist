@@ -197,9 +197,6 @@
     "monolog/monolog": {
         "version": "1.26.0"
     },
-    "myclabs/deep-copy": {
-        "version": "1.10.2"
-    },
     "nelmio/cors-bundle": {
         "version": "1.5",
         "recipe": {
