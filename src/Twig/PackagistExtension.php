@@ -184,7 +184,7 @@ class PackagistExtension
     public function deletionTitle(VersionSummary $version): ?string
     {
         return $version->getDeletionTitle(
-            $this->advancedAccountProtection->isGrantedOrConfirmable(PackageActions::AdminDeleteVersion->value, $version->getPackage())
+            $this->advancedAccountProtection->isGrantedOrConfirmable(PackageActions::AdminDeleteVersion, $version->getPackage())
         );
     }
 }
