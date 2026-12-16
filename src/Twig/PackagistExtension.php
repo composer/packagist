@@ -19,6 +19,7 @@ use App\Entity\VersionSummary;
 use App\Model\ProviderManager;
 use App\Security\AdvancedAccountProtection\AdvancedAccountProtection;
 use App\Security\RecaptchaHelper;
+use App\Security\Voter\OrganizationActions;
 use App\Security\Voter\PackageActions;
 use Composer\Pcre\Preg;
 use Composer\Repository\PlatformRepository;
@@ -159,6 +160,24 @@ class PackagistExtension
         $context = $this->recaptchaHelper->buildContext();
 
         return $this->recaptchaHelper->requiresRecaptcha($context);
+    }
+
+    /**
+     * @return value-of<PackageActions>
+     */
+    #[AsTwigFunction(name: 'package_action')]
+    public function packageAction(string $name): string
+    {
+        return PackageActions::from('package_'.$name)->value;
+    }
+
+    /**
+     * @return value-of<OrganizationActions>
+     */
+    #[AsTwigFunction(name: 'organization_action')]
+    public function organizationAction(string $name): string
+    {
+        return OrganizationActions::from('organization_'.$name)->value;
     }
 
     #[AsTwigFilter(name: 'version_deletion_title')]

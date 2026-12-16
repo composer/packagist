@@ -19,36 +19,36 @@ use App\Security\AdvancedAccountProtection\NotSensitive;
  */
 enum OrganizationActions: string
 {
-    case Edit = 'edit';
+    case Edit = 'organization_edit';
     #[NotSensitive]
-    case ViewAuditLog = 'view-audit-log';
+    case ViewAuditLog = 'organization_view_audit_log';
     // Groundwork for org deletion (not yet implemented).
-    case SoftDelete = 'soft-delete';
-    case Restore = 'restore';
+    case SoftDelete = 'organization_soft_delete';
+    case Restore = 'organization_restore';
 
     // Team & member management — owner-only.
     #[NotSensitive]
-    case ViewTeams = 'view-teams';
-    case CreateTeam = 'create-team';
-    case RenameTeam = 'rename-team';
-    case DeleteTeam = 'delete-team';
-    case AddTeamMember = 'add-team-member';
-    case RemoveTeamMember = 'remove-team-member';
+    case ViewTeams = 'organization_view_teams';
+    case CreateTeam = 'organization_create_team';
+    case RenameTeam = 'organization_rename_team';
+    case DeleteTeam = 'organization_delete_team';
+    case AddTeamMember = 'organization_add_team_member';
+    case RemoveTeamMember = 'organization_remove_team_member';
 
     #[NotSensitive]
-    case ViewMembers = 'view-members';
-    case RemoveMember = 'remove-member';
+    case ViewMembers = 'organization_view_members';
+    case RemoveMember = 'organization_remove_member';
 
     // Invitations, owner-only. Accepting and declining are invitee actions, see AccountActions.
     #[NotSensitive]
-    case ViewInvitations = 'view-invitations';
-    case InviteMember = 'invite-member';
-    case ResendInvitation = 'resend-invitation';
-    case RevokeInvitation = 'revoke-invitation';
+    case ViewInvitations = 'organization_view_invitations';
+    case InviteMember = 'organization_invite_member';
+    case ResendInvitation = 'organization_resend_invitation';
+    case RevokeInvitation = 'organization_revoke_invitation';
 
     #[NotSensitive]
-    case View = 'view';
+    case View = 'organization_view';
 
     // Any org member may leave on their own.
-    case Leave = 'leave';
+    case Leave = 'organization_leave';
 }

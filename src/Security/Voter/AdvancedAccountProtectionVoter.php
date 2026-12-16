@@ -79,10 +79,6 @@ class AdvancedAccountProtectionVoter implements CacheableVoterInterface
         return array_any($decision->votes ?? [], static fn (Vote $vote): bool => $vote->voter === self::class && $vote->result === self::ACCESS_DENIED);
     }
 
-    /**
-     * Values may repeat across enums ("edit" for packages and organizations). Such a value is
-     * sensitive if any of its cases is.
-     */
     public static function isSensitive(mixed $attribute): bool
     {
         if (!\is_string($attribute)) {
