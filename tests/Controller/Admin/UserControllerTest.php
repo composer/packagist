@@ -92,7 +92,7 @@ class UserControllerTest extends IntegrationTestCase
         $this->store($mod);
         $this->client->loginUser($mod);
 
-        foreach (['frozen=frozen', 'totp=on', 'github_linked=true', 'registered_from=2026-02-31', 'registered_to=01/2026'] as $query) {
+        foreach (['frozen=frozen', 'totp=on', 'github_linked=true', 'registered_from=2026-02-31', 'registered_to=01/2026', 'roles=beta'] as $query) {
             $this->client->request('GET', '/admin/users?'.$query);
             self::assertSame(400, $this->client->getResponse()->getStatusCode(), $query);
         }
@@ -191,6 +191,36 @@ class UserControllerTest extends IntegrationTestCase
         self::assertResponseIsSuccessful();
         self::assertStringContainsString('secured', $byGithubId);
         self::assertStringNotContainsString('plainacct', $byGithubId);
+    }
+
+    public function testRolesFilter(): void
+    {
+        $mod = self::createUser('mod6', 'mod6@example.org', roles: ['ROLE_DISABLE_USERS']);
+        $beta = self::createUser('betauser', 'betauser@example.org', roles: ['ROLE_BETA_USER']);
+        $admin = self::createUser('adminuser', 'adminuser@example.org', roles: ['ROLE_ADMIN']);
+        $superadmin = self::createUser('superuser', 'superuser@example.org', roles: ['ROLE_SUPERADMIN']);
+        $plain = self::createUser('plainuser', 'plainuser@example.org');
+        $removed = self::createUser('removeduser', 'removeduser@example.org', roles: ['ROLE_BETA_USER']);
+        $removed->removeRole('ROLE_BETA_USER');
+        $this->store($mod, $beta, $admin, $superadmin, $plain, $removed);
+
+        $this->client->loginUser($mod);
+
+        $nonDefault = $this->client->request('GET', '/admin/users?roles=non_default')->html();
+        self::assertResponseIsSuccessful();
+        foreach (['mod6', 'betauser', 'adminuser', 'superuser'] as $username) {
+            self::assertStringContainsString('<td><a href="/users/'.$username.'/">', $nonDefault);
+        }
+        self::assertStringNotContainsString('<td><a href="/users/plainuser/">', $nonDefault);
+        self::assertStringNotContainsString('<td><a href="/users/removeduser/">', $nonDefault);
+
+        $admins = $this->client->request('GET', '/admin/users?roles=admin')->html();
+        self::assertResponseIsSuccessful();
+        self::assertStringContainsString('>adminuser<', $admins);
+        self::assertStringContainsString('>superuser<', $admins);
+        foreach (['mod6', 'betauser', 'plainuser'] as $username) {
+            self::assertStringNotContainsString('<td><a href="/users/'.$username.'/">', $admins);
+        }
     }
 
     public function testRegistrationDateFilter(): void

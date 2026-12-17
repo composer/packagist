@@ -86,6 +86,16 @@
                         <small class="help-block">Accounts created on or before this date (UTC)</small>
                     </div>
                 </div>
+                <div class="col-lg-3 col-md-6">
+                    <div class="form-group">
+                        <label for="roles-filter">Roles</label>
+                        <select name="roles" id="roles-filter" class="form-select">
+                            <option value=""{{ selectedFilters.roles == '' ? ' selected' : '' }}>Any</option>
+                            <option value="non_default"{{ selectedFilters.roles == 'non_default' ? ' selected' : '' }}>Non-default</option>
+                            <option value="admin"{{ selectedFilters.roles == 'admin' ? ' selected' : '' }}>Admin</option>
+                        </select>
+                    </div>
+                </div>
             </div>
             <div class="row">
                 <div class="col-lg-12">
