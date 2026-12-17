@@ -432,15 +432,30 @@ class Updater
 
             // auto-recover versions still present upstream that had been auto-soft-deleted as missing.
             // Admin/maintainer-pulled rows (deletionReason in (admin, maintainer)) stay soft-deleted.
-            $recovered = (int) $em->getConnection()->executeStatement(
-                'UPDATE package_version
-                    SET updatedAt = :now, softDeletedAt = NULL, deletionReason = NULL, deletionReasonText = NULL, internalDeletionReasonText = NULL
+            $toRecover = $em->getConnection()->fetchAllAssociative(
+                'SELECT id, development FROM package_version
                     WHERE id IN (:ids)
                       AND softDeletedAt IS NOT NULL
                       AND (deletionReason IS NULL OR deletionReason = :autoReason)',
-                ['now' => date('Y-m-d H:i:s'), 'autoReason' => VersionDeletionReason::AutoDeletedMissing->value, 'ids' => $idsToMarkUpdated],
+                ['autoReason' => VersionDeletionReason::AutoDeletedMissing->value, 'ids' => $idsToMarkUpdated],
                 ['ids' => ArrayParameterType::INTEGER]
             );
+            $recovered = 0;
+            foreach ($toRecover as $row) {
+                // conditions repeated as the web soft-delete/recover actions don't take the update lock
+                $affected = (int) $em->getConnection()->executeStatement(
+                    'UPDATE package_version
+                        SET updatedAt = :now, softDeletedAt = NULL, deletionReason = NULL, deletionReasonText = NULL, internalDeletionReasonText = NULL
+                        WHERE id = :id
+                          AND softDeletedAt IS NOT NULL
+                          AND (deletionReason IS NULL OR deletionReason = :autoReason)',
+                    ['now' => date('Y-m-d H:i:s'), 'autoReason' => VersionDeletionReason::AutoDeletedMissing->value, 'id' => $row['id']]
+                );
+                if ($affected > 0) {
+                    $recovered++;
+                    $this->auditAutoDeletion($versionRepository, (int) $row['id'], (bool) $row['development'], recovered: true);
+                }
+            }
             if ($recovered > 0) {
                 // a soft-deleted version reappeared upstream and is back in the dump => dumpable change
                 $dumpableChanged = true;
@@ -485,13 +500,16 @@ class Updater
                 // 1-day grace window for dev rows and is meaningless noise for stable rows.
                 // Unflags the default branch too, as not every reader skips soft-deleted rows.
                 if (null === $version['softDeletedAt']) {
-                    $em->getConnection()->executeStatement(
-                        'UPDATE package_version SET softDeletedAt = :now, deletionReason = :reason, defaultBranch = 0 WHERE id = :id',
+                    $affected = (int) $em->getConnection()->executeStatement(
+                        'UPDATE package_version SET softDeletedAt = :now, deletionReason = :reason, defaultBranch = 0 WHERE id = :id AND softDeletedAt IS NULL',
                         ['now' => date('Y-m-d H:i:s'), 'reason' => VersionDeletionReason::AutoDeletedMissing->value, 'id' => $version['id']]
                     );
-                    // a version disappeared upstream and is now excluded from the dump => dumpable change
-                    $dumpableChanged = true;
-                    $committedWrites = true;
+                    if ($affected > 0) {
+                        $this->auditAutoDeletion($versionRepository, (int) $version['id'], $isDev, recovered: false);
+                        // a version disappeared upstream and is now excluded from the dump => dumpable change
+                        $dumpableChanged = true;
+                        $committedWrites = true;
+                    }
                 }
             }
 
@@ -756,6 +774,24 @@ class Updater
         ]);
 
         return $version;
+    }
+
+    /**
+     * Dev rows are left out: branch churn is routine, and the purge a day later is audited by VersionRepository::remove()
+     */
+    private function auditAutoDeletion(VersionRepository $versionRepository, int $versionId, bool $isDev, bool $recovered): void
+    {
+        if ($isDev) {
+            return;
+        }
+        $version = $versionRepository->find($versionId);
+        if (null === $version) {
+            return;
+        }
+
+        $this->getEM()->persist($recovered
+            ? AuditRecord::versionRecovered($version, VersionDeletionReason::AutoDeletedMissing, null)
+            : AuditRecord::versionSoftDeleted($version, VersionDeletionReason::AutoDeletedMissing, null, null, null));
     }
 
     /**
