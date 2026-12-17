@@ -327,6 +327,23 @@ class AdvancedAccountProtectionControllerTest extends IntegrationTestCase
         self::assertNotSame('api-token', $this->freshUser($user)->getApiToken());
     }
 
+    public function testRememberedUsersOfRequiredAccountsAreSentToTurnItOn(): void
+    {
+        $admin = $this->createAccount(protected: false, roles: ['ROLE_ADMIN']);
+        $this->signInWithRememberMeCookieOnly($admin);
+        $token = $this->rotateCsrfToken();
+        self::assertInstanceOf(RememberMeToken::class, self::getContainer()->get('security.token_storage')->getToken());
+
+        $this->client->request('POST', '/profile/token/rotate', ['token' => $token]);
+        self::assertResponseRedirects('/profile/security/advanced-account-protection');
+        self::assertSame('api-token', $this->freshUser($admin)->getApiToken());
+
+        $this->client->request('POST', '/profile/token/rotate', ['token' => $token], server: ['HTTP_ACCEPT' => 'application/json']);
+        self::assertResponseStatusCodeSame(403);
+        $body = json_decode((string) $this->client->getResponse()->getContent(), true);
+        self::assertSame('/profile/security/advanced-account-protection', $body['redirect']);
+    }
+
     public function testRememberedUsersOfUnprotectedAccountsAreNotAffected(): void
     {
         $user = $this->createAccount(protected: false);
