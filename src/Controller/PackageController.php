@@ -841,13 +841,13 @@ class PackageController extends Controller
             // is not free - createView() on the remove-maintainer form materialises an EntityType
             // choice list with a DB query - so visitors who cannot see a form must not pay for it.
             $maintainerCount = $package->getMaintainers()->count();
-            $data['addMaintainerForm'] = $maintainerCount < Package::MAX_MAINTAINERS && $advancedAccountProtection->isGrantedOrConfirmable(PackageActions::AddMaintainer->value, $package)
+            $data['addMaintainerForm'] = $maintainerCount < Package::MAX_MAINTAINERS && $advancedAccountProtection->isGrantedOrConfirmable(PackageActions::AddMaintainer, $package)
                 ? $this->createAddMaintainerForm($package)->createView() : null;
-            $data['removeMaintainerForm'] = $maintainerCount > 1 && $advancedAccountProtection->isGrantedOrConfirmable(PackageActions::RemoveMaintainer->value, $package)
+            $data['removeMaintainerForm'] = $maintainerCount > 1 && $advancedAccountProtection->isGrantedOrConfirmable(PackageActions::RemoveMaintainer, $package)
                 ? $this->createRemoveMaintainerForm($package)->createView() : null;
-            $data['transferPackageForm'] = $advancedAccountProtection->isGrantedOrConfirmable(PackageActions::TransferPackage->value, $package)
+            $data['transferPackageForm'] = $advancedAccountProtection->isGrantedOrConfirmable(PackageActions::TransferPackage, $package)
                 ? $this->createTransferPackageForm($package)->createView() : null;
-            $data['deleteForm'] = $advancedAccountProtection->isGrantedOrConfirmable(PackageActions::Delete->value, $package)
+            $data['deleteForm'] = $advancedAccountProtection->isGrantedOrConfirmable(PackageActions::Delete, $package)
                 ? $this->createDeletePackageForm($package)->createView() : null;
         } else {
             $data['hasVersionSecurityAdvisories'] = [];
@@ -861,12 +861,12 @@ class PackageController extends Controller
         // (delete, recover, admin-delete, hide) are gated independently by voter grants on the
         // template side; collapsing the token to one value avoids generating and shipping four
         // separate tokens to the page.
-        $data['canDeleteVersion'] = $advancedAccountProtection->isGrantedOrConfirmable(PackageActions::DeleteVersion->value, $package);
+        $data['canDeleteVersion'] = $advancedAccountProtection->isGrantedOrConfirmable(PackageActions::DeleteVersion, $package);
         // The admin-delete reason prompt is only meaningful when the actor is not a maintainer of
         // this package — for admin-maintainers, the basic delete flow already attributes the action
         // to them as a maintainer.
-        $data['canAdminDeleteVersion'] = !$package->isMaintainer($user) && $advancedAccountProtection->isGrantedOrConfirmable(PackageActions::AdminDeleteVersion->value, $package);
-        $data['canHideVersion'] = $advancedAccountProtection->isGrantedOrConfirmable(PackageActions::HideVersion->value, $package);
+        $data['canAdminDeleteVersion'] = !$package->isMaintainer($user) && $advancedAccountProtection->isGrantedOrConfirmable(PackageActions::AdminDeleteVersion, $package);
+        $data['canHideVersion'] = $advancedAccountProtection->isGrantedOrConfirmable(PackageActions::HideVersion, $package);
         if ($data['canDeleteVersion'] || $data['canAdminDeleteVersion'] || $data['canHideVersion']) {
             $data['manageVersionsCsrfToken'] = $csrfTokenManager->getToken('manage_versions');
         }

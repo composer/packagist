@@ -99,7 +99,7 @@ class ProfileController extends Controller
         if (!\count($packages) && ($this->isGranted('ROLE_ADMIN') || $loggedUser?->getId() === $user->getId())) {
             $data['deleteForm'] = $this->createFormBuilder([])->getForm()->createView();
         }
-        if ($advancedAccountProtection->isGrantedOrConfirmable(AdminActions::ChangeUserEmail->value, $user)) {
+        if ($advancedAccountProtection->isGrantedOrConfirmable(AdminActions::ChangeUserEmail, $user)) {
             $data['adminEmailForm'] = $this->createAdminEmailForm($user)->createView();
         }
         if ($this->isGranted('ROLE_ADMIN') && $user->getGithubId()) {

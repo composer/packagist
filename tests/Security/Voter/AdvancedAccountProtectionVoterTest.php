@@ -16,7 +16,6 @@ use App\Entity\Organization;
 use App\Entity\Package;
 use App\Entity\User;
 use App\Security\AdvancedAccountProtection\AdvancedAccountProtection;
-use App\Security\AdvancedAccountProtection\NotSensitive;
 use App\Security\Api\ApiToken;
 use App\Security\Api\ApiType;
 use App\Security\Voter\AccountActions;
@@ -90,14 +89,15 @@ class AdvancedAccountProtectionVoterTest extends TestCase
         self::assertSame(VoterInterface::ACCESS_ABSTAIN, $this->voter()->vote($this->token(), null, [AccountActions::EnableAdvancedAccountProtection->value]));
     }
 
-    public function testActionsSharingAValueAgreeOnWhetherTheyAreSensitive(): void
+    public function testActionValuesAreUniqueAndPrefixedByTheirEnum(): void
     {
-        $sensitivity = [];
+        $seen = [];
         foreach (AdvancedAccountProtectionVoter::ACTION_ENUMS as $enum) {
+            $prefix = strtolower(substr(new \ReflectionClass($enum)->getShortName(), 0, -\strlen('Actions'))).'_';
             foreach ($enum::cases() as $case) {
-                $sensitive = new \ReflectionEnumBackedCase($enum, $case->name)->getAttributes(NotSensitive::class) === [];
-                self::assertSame($sensitivity[$case->value] ?? $sensitive, $sensitive, \sprintf('"%s" is sensitive in one enum and not in another', $case->value));
-                $sensitivity[$case->value] = $sensitive;
+                self::assertStringStartsWith($prefix, $case->value);
+                self::assertArrayNotHasKey($case->value, $seen, \sprintf('"%s" is used by %s and %s', $case->value, $seen[$case->value] ?? '', $enum));
+                $seen[$case->value] = $enum;
             }
         }
     }

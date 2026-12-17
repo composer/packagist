@@ -86,8 +86,12 @@ class AdvancedAccountProtection implements ResetInterface
      * with isGranted().
      */
     #[AsTwigFunction(name: 'is_granted_or_confirmable')]
-    public function isGrantedOrConfirmable(mixed $attribute, mixed $subject = null): bool
+    public function isGrantedOrConfirmable(\BackedEnum|string $attribute, mixed $subject = null): bool
     {
+        if ($attribute instanceof \BackedEnum) {
+            $attribute = $attribute->value;
+        }
+
         $decision = new AccessDecision();
         if ($this->security->isGranted($attribute, $subject, $decision)) {
             return true;
