@@ -13,16 +13,25 @@
 namespace App\Security\AdvancedAccountProtection\Rule;
 
 use App\Entity\User;
+use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\Security\Core\Role\RoleHierarchyInterface;
 
 class ElevatedRoleRule implements ProtectionRule
 {
-    public function __construct(private RoleHierarchyInterface $roles)
-    {
+    public function __construct(
+        private RoleHierarchyInterface $roles,
+        #[Autowire('%env(bool:default::APP_DEV_SKIP_ADMIN_AAP)%')] private bool $skipInDev = false,
+        #[Autowire('%kernel.environment%')] private string $environment = 'prod',
+    ) {
     }
 
     public function requiresProtection(User $user): bool
     {
+        // Lets admin features be tried locally without hardware keys; never honoured outside dev
+        if ($this->skipInDev && $this->environment === 'dev') {
+            return false;
+        }
+
         $roles = $this->roles->getReachableRoleNames($user->getRoles());
 
         // While in beta, only accounts that can see Advanced Account Protection are required to use it
