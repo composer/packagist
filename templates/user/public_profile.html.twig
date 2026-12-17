@@ -84,6 +84,24 @@
                         <span class="badge bg-secondary">No</span>
                     {% endif %}
                 </dd>
+
+                <dt>Beta Access:</dt>
+                <dd>
+                    {% set hasBetaRole = user.hasRole('ROLE_BETA_USER') %}
+                    {% if is_granted_for_user(user, 'ROLE_BETA_USER') %}
+                        <span class="badge bg-success" data-test="beta-access-badge">Yes</span>
+                        {% if not hasBetaRole %}<span class="text-muted">(through their other roles)</span>{% endif %}
+                    {% else %}
+                        <span class="badge bg-secondary" data-test="beta-access-badge">No</span>
+                    {% endif %}
+                    {% if is_granted_or_confirmable('admin_manage_beta_access') and (hasBetaRole or not is_granted_for_user(user, 'ROLE_BETA_USER')) %}
+                        <form class="d-inline" action="{{ path('admin_user_beta_access', {name: user.username}) }}" method="POST" data-test="beta-access-form">
+                            <input type="hidden" name="_token" value="{{ csrf_token('beta_access') }}">
+                            <input type="hidden" name="grant" value="{{ hasBetaRole ? '0' : '1' }}">
+                            <button type="submit" class="btn btn-link btn-sm p-0 align-baseline">{{ hasBetaRole ? 'Remove' : 'Grant' }}</button>
+                        </form>
+                    {% endif %}
+                </dd>
             </dl>
         </div>
 

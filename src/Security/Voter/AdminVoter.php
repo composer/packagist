@@ -34,7 +34,7 @@ class AdminVoter extends Voter
     {
         $roles = match (AdminActions::from($attribute)) {
             AdminActions::FreezeUser => ['ROLE_DISABLE_USERS'],
-            AdminActions::ChangeUserEmail => ['ROLE_ADMIN'],
+            AdminActions::ChangeUserEmail, AdminActions::ManageBetaAccess => ['ROLE_ADMIN'],
             AdminActions::FreezePackage, AdminActions::MarkPackageNotSpam => ['ROLE_DISABLE_PACKAGES'],
             AdminActions::ManageFilterLists => ['ROLE_ADMIN_FILTER_LISTS'],
             AdminActions::ManageSecurityAdvisories => ['ROLE_ADMIN_SECURITY_ADVISORIES'],

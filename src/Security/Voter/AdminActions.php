@@ -19,6 +19,7 @@ enum AdminActions: string
 {
     case FreezeUser = 'admin_freeze_user';
     case ChangeUserEmail = 'admin_change_user_email';
+    case ManageBetaAccess = 'admin_manage_beta_access';
     case FreezePackage = 'admin_freeze_package';
     case MarkPackageNotSpam = 'admin_mark_package_not_spam';
     case ManageFilterLists = 'admin_manage_filter_lists';

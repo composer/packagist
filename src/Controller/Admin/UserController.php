@@ -23,6 +23,7 @@ use App\QueryFilter\User\GithubIdFilter;
 use App\QueryFilter\User\GithubLinkedFilter;
 use App\QueryFilter\User\RegisteredAfterFilter;
 use App\QueryFilter\User\RegisteredBeforeFilter;
+use App\QueryFilter\User\RolesFilter;
 use App\QueryFilter\User\TotpFilter;
 use App\QueryFilter\User\UserSearchFilter;
 use Pagerfanta\Doctrine\ORM\QueryAdapter;
@@ -62,6 +63,7 @@ class UserController extends Controller
             TotpFilter::fromQuery($req->query),
             GithubIdFilter::fromQuery($req->query),
             GithubLinkedFilter::fromQuery($req->query),
+            RolesFilter::fromQuery($req->query),
         ];
 
         $frozenView = $frozenFilter->narrowsToFrozen();
