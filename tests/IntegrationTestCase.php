@@ -131,6 +131,29 @@ class IntegrationTestCase extends WebTestCase
         );
     }
 
+    /**
+     * Signs in with Advanced Account Protection turned on and a recent confirmation, which accounts
+     * with an elevated role need for every sensitive action.
+     */
+    protected function loginWithAdvancedAccountProtection(User $user): void
+    {
+        $em = self::getEM();
+        if (!$em->contains($user)) {
+            $user = $em->find(User::class, $user->getId()) ?? throw new \LogicException('Store the user before signing in.');
+        }
+
+        if (!$user->hasVerifiedHardwareKey()) {
+            $this->addHardwareKey($user);
+        }
+        if (!$user->hasAdvancedAccountProtection()) {
+            $user->enableAdvancedAccountProtection(new \DateTimeImmutable());
+        }
+        $this->store($user);
+
+        $this->client->loginUser($user);
+        $this->proveRecentConfirmation($user);
+    }
+
     protected function addHardwareKey(User $user, string $name = 'Hardware key'): WebAuthnCredential
     {
         $credential = new WebAuthnCredential($user, CredentialRecord::create(

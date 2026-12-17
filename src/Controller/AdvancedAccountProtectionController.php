@@ -42,8 +42,10 @@ class AdvancedAccountProtectionController extends Controller
     {
         return $this->render('user/advanced_account_protection.html.twig', [
             'user' => $user,
+            'required_by' => $this->advancedAccountProtection->requiringRules($user),
             'authenticators' => $this->advancedAccountProtection->getQualifyingAuthenticators($user),
             'can_enable' => $this->advancedAccountProtection->canEnable($user),
+            'can_disable' => $this->advancedAccountProtection->canDisable($user),
             'can_add_hardware_key_without_confirmation' => $this->canAddHardwareKeyWithoutConfirmation($user),
         ]);
     }

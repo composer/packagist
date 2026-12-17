@@ -33,6 +33,15 @@ class UserControllerTest extends IntegrationTestCase
         $this->client->loginUser($user);
 
         $crawler = $this->client->request('GET', \sprintf('/users/%s/totp/enable', $user->getUsername()));
+        if ($admin) {
+            // Elevated accounts must turn on Advanced Account Protection, which replaces authenticator apps
+            $this->assertResponseRedirects('/profile/security/advanced-account-protection');
+            self::getEM()->clear();
+            self::assertFalse(self::getEM()->getRepository(User::class)->find($user->getId())?->isTotpAuthenticationEnabled());
+
+            return;
+        }
+
         $form = $crawler->selectButton('Enable authenticator app')->form();
         $form->setValues([
             'enable_totp_auth[code]' => 123456,
@@ -81,7 +90,11 @@ class UserControllerTest extends IntegrationTestCase
 
         $actor = $deletedByAdmin ? $admin : $bob;
         $actorName = $actor->getUsernameCanonical();
-        $this->client->loginUser($actor);
+        if ($deletedByAdmin) {
+            $this->loginWithAdvancedAccountProtection($actor);
+        } else {
+            $this->client->loginUser($actor);
+        }
         $crawler = $this->client->request('GET', '/users/bob/');
         $form = $crawler->selectButton('Delete Account Permanently')->form();
 
@@ -106,7 +119,7 @@ class UserControllerTest extends IntegrationTestCase
         $this->store($admin, $bob);
         $userId = $bob->getId();
 
-        $this->client->loginUser($admin);
+        $this->loginWithAdvancedAccountProtection($admin);
 
         // Freeze
         $crawler = $this->client->request('GET', '/users/bob/');

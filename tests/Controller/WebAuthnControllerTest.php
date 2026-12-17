@@ -962,6 +962,8 @@ class WebAuthnControllerTest extends IntegrationTestCase
         $this->register();
         $user = $this->freshUser();
         $user->setBackupCode('keep1234');
+        // Elevated accounts must use Advanced Account Protection, which has no authenticator apps
+        $user->setRoles(['ROLE_BETA_USER']);
         self::getEM()->flush();
 
         $this->client->request('GET', '/users/keys/totp/enable');
@@ -1012,6 +1014,7 @@ class WebAuthnControllerTest extends IntegrationTestCase
         $this->register();
         $user = $this->freshUser();
         $user->setTotpSecret('JBSWY3DPEHPK3PXP');
+        $user->setRoles(['ROLE_BETA_USER']);
         self::getEM()->flush();
         $this->client->loginUser($user);
         $this->client->request('GET', '/users/keys/totp/disable');
@@ -1040,6 +1043,7 @@ class WebAuthnControllerTest extends IntegrationTestCase
         $user = $this->freshUser();
         $user->setTotpSecret('JBSWY3DPEHPK3PXP');
         $user->setBackupCode('keep1234');
+        $user->setRoles(['ROLE_BETA_USER']);
         self::getEM()->flush();
         $this->client->loginUser($user);
         $this->client->request('GET', '/users/keys/totp/disable');
@@ -1051,6 +1055,8 @@ class WebAuthnControllerTest extends IntegrationTestCase
         self::assertFalse($this->freshUser()->isTotpAuthenticationEnabled());
         self::assertTrue($this->freshUser()->hasSecondFactorAuthenticationEnabled());
         self::assertTrue($this->freshUser()->isBackupCode('keep1234'));
+        $this->freshUser()->addRole('ROLE_ADMIN');
+        self::getEM()->flush();
         $this->beginLogin();
         $this->finishLoginWithKey();
         $this->client->request('GET', '/profile/security/keys');
@@ -1425,6 +1431,8 @@ class WebAuthnControllerTest extends IntegrationTestCase
         $this->client->request('GET', '/profile/security/keys');
         self::assertResponseIsSuccessful();
         self::assertSelectorExists('form[data-webauthn="register"]');
+        $this->freshUser()->setRoles(['ROLE_BETA_USER']);
+        self::getEM()->flush();
         $crawler = $this->client->request('GET', '/users/keys/totp/disable');
         self::assertResponseIsSuccessful();
         $this->client->submit($crawler->selectButton('Remove authenticator app')->form());
@@ -1577,14 +1585,14 @@ class WebAuthnControllerTest extends IntegrationTestCase
             $user = $this->freshUser();
             $user->addRole('ROLE_DISABLE_2FA');
             self::getEM()->flush();
-            $this->client->loginUser($user);
+            $this->loginWithAdvancedAccountProtection($user);
             $crawler = $this->client->request('GET', $path);
             $this->client->submit($crawler->selectButton('Remove all second factors and resolve')->form());
             self::assertResponseStatusCodeSame(403);
             self::assertTrue($this->freshUser()->hasVerifiedHardwareKey());
         }
 
-        $this->client->loginUser($admin);
+        $this->loginWithAdvancedAccountProtection($admin);
         $crawler = $this->client->request('GET', $path);
         self::assertSelectorTextContains('body', 'Passkey or security key added');
         self::assertSelectorTextContains('.alert-danger', 'a passkey or security key was added, in the last 7 days.');

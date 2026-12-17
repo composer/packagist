@@ -59,15 +59,26 @@ class AdvancedAccountProtectionVoter implements CacheableVoterInterface
         }
 
         $sensitive = array_find($attributes, self::isSensitive(...));
-        if (!\is_string($sensitive) || !$this->advancedAccountProtection->requiresConfirmation($user)) {
+        if (!\is_string($sensitive)) {
             return self::ACCESS_ABSTAIN;
         }
 
-        $vote?->addReason(AdvancedAccountProtection::CONFIRMATION_REQUIRED);
-        // Without it, the firewall sends remember-me users to the login form instead of the confirmation
-        $vote?->requestReAuthentication($sensitive);
+        if ($this->advancedAccountProtection->requiresConfirmation($user)) {
+            $vote?->addReason(AdvancedAccountProtection::CONFIRMATION_REQUIRED);
+            // Without it, the firewall sends remember-me users to the login form instead of the confirmation
+            $vote?->requestReAuthentication($sensitive);
 
-        return self::ACCESS_DENIED;
+            return self::ACCESS_DENIED;
+        }
+
+        if ($this->advancedAccountProtection->mustEnable($user)) {
+            $vote?->addReason(AdvancedAccountProtection::MUST_ENABLE);
+            $vote?->requestReAuthentication($sensitive);
+
+            return self::ACCESS_DENIED;
+        }
+
+        return self::ACCESS_ABSTAIN;
     }
 
     /**

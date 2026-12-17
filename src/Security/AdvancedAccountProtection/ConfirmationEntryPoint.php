@@ -40,6 +40,7 @@ class ConfirmationEntryPoint implements ReAuthenticationEntryPointInterface
         private UrlGeneratorInterface $urls,
         private UriSigner $uriSigner,
         private BruteForceLoginFormAuthenticator $login,
+        private AdvancedAccountProtection $advancedAccountProtection,
     ) {
     }
 
@@ -50,9 +51,15 @@ class ConfirmationEntryPoint implements ReAuthenticationEntryPointInterface
             return $this->login->start($request);
         }
 
-        $returnTo = $this->signedReturnPath($request);
-        $target = $this->urls->generate('advanced_account_protection_confirm', $returnTo === null ? [] : ['return_to' => $returnTo]);
-        $message = AdvancedAccountProtection::CONFIRMATION_REQUIRED;
+        $user = $token->getUser();
+        if ($user instanceof User && $this->advancedAccountProtection->mustEnable($user)) {
+            $target = $this->urls->generate('advanced_account_protection');
+            $message = AdvancedAccountProtection::MUST_ENABLE;
+        } else {
+            $returnTo = $this->signedReturnPath($request);
+            $target = $this->urls->generate('advanced_account_protection_confirm', $returnTo === null ? [] : ['return_to' => $returnTo]);
+            $message = AdvancedAccountProtection::CONFIRMATION_REQUIRED;
+        }
 
         $session = $request->hasSession() ? $request->getSession() : null;
         if ($session instanceof FlashBagAwareSessionInterface) {

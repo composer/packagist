@@ -41,7 +41,7 @@ enum AccountActions: string
     // Confirming is how the recent confirmation is obtained in the first place
     #[NotSensitive]
     case ConfirmIdentity = 'account_confirm_identity';
-    // Turning it on requires a recent confirmation of its own
+    // Turning it on requires a recent confirmation of its own, and a rule may refuse every sensitive action until it is on
     #[NotSensitive]
     case EnableAdvancedAccountProtection = 'account_enable_advanced_account_protection';
     #[NotSensitive]

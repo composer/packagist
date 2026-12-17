@@ -13,6 +13,7 @@
 namespace App\Tests\Security\AdvancedAccountProtection;
 
 use App\Entity\User;
+use App\Security\AdvancedAccountProtection\AdvancedAccountProtection;
 use App\Security\AdvancedAccountProtection\ConfirmationEntryPoint;
 use App\Security\BruteForceLoginFormAuthenticator;
 use App\Security\Voter\AccountActions;
@@ -35,6 +36,14 @@ class ConfirmationEntryPointTest extends TestCase
         self::assertSame('/profile/security/confirm', $response->getTargetUrl());
     }
 
+    public function testSensitiveActionsOfAccountsThatMustTurnItOnGoToItsPage(): void
+    {
+        $response = $this->entryPoint(mustEnable: true)->startReAuthentication($this->request(AccountActions::RotateApiToken->value), $this->token());
+
+        self::assertInstanceOf(RedirectResponse::class, $response);
+        self::assertSame('/profile/security/advanced-account-protection', $response->getTargetUrl());
+    }
+
     #[TestWith(['IS_AUTHENTICATED_FULLY'])]
     #[TestWith([AccountActions::ConfirmIdentity->value])]
     public function testOtherReAuthenticationsGoToTheLoginForm(string $attribute): void
@@ -45,14 +54,20 @@ class ConfirmationEntryPointTest extends TestCase
         self::assertSame('/login/', $response->getTargetUrl());
     }
 
-    private function entryPoint(): ConfirmationEntryPoint
+    private function entryPoint(bool $mustEnable = false): ConfirmationEntryPoint
     {
         $urls = $this->createStub(UrlGeneratorInterface::class);
-        $urls->method('generate')->willReturn('/profile/security/confirm');
+        $urls->method('generate')->willReturnCallback(static fn (string $route): string => match ($route) {
+            'advanced_account_protection' => '/profile/security/advanced-account-protection',
+            'advanced_account_protection_confirm' => '/profile/security/confirm',
+        });
         $login = $this->createStub(BruteForceLoginFormAuthenticator::class);
         $login->method('start')->willReturn(new RedirectResponse('/login/'));
 
-        return new ConfirmationEntryPoint($urls, new UriSigner('secret'), $login);
+        $advancedAccountProtection = $this->createStub(AdvancedAccountProtection::class);
+        $advancedAccountProtection->method('mustEnable')->willReturn($mustEnable);
+
+        return new ConfirmationEntryPoint($urls, new UriSigner('secret'), $login, $advancedAccountProtection);
     }
 
     private function request(string $attribute): Request
