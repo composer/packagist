@@ -441,7 +441,7 @@ class UpdaterWorkerTest extends IntegrationTestCase
             new NullLogger(),
             $doctrine,
             $updater,
-            new Locker($doctrine),
+            self::getService(Locker::class),
             self::getService(Scheduler::class),
             self::getService(PackageManager::class),
             self::getService(DownloadManager::class),

@@ -778,7 +778,7 @@ class V2DumperTest extends IntegrationTestCase
 
         // GET_LOCK is re-entrant within a session, so the update has to hold it from another connection
         $updater = DriverManager::getConnection(self::getEM()->getConnection()->getParams());
-        self::assertSame(1, (int) $updater->fetchOne('SELECT GET_LOCK(:name, 0)', ['name' => 'package_update_'.$packageId]));
+        self::assertSame(1, (int) $updater->fetchOne('SELECT GET_LOCK(:name, 0)', ['name' => self::getService(Locker::class)->lockName('package_update_'.$packageId)]));
 
         try {
             $result = $this->dumper->dump([$packageId]);
@@ -787,7 +787,7 @@ class V2DumperTest extends IntegrationTestCase
             self::assertSame(0, $uploads);
             self::assertFileDoesNotExist($this->buildDir.'/p2/acme/package.json');
         } finally {
-            $updater->fetchOne('SELECT RELEASE_LOCK(:name)', ['name' => 'package_update_'.$packageId]);
+            $updater->fetchOne('SELECT RELEASE_LOCK(:name)', ['name' => self::getService(Locker::class)->lockName('package_update_'.$packageId)]);
             $updater->close();
         }
 
@@ -806,7 +806,7 @@ class V2DumperTest extends IntegrationTestCase
 
         $updater = DriverManager::getConnection(self::getEM()->getConnection()->getParams());
         try {
-            self::assertSame(1, (int) $updater->fetchOne('SELECT GET_LOCK(:name, 0)', ['name' => 'package_update_'.$packageId]), 'an update must be able to run once the package is dumped');
+            self::assertSame(1, (int) $updater->fetchOne('SELECT GET_LOCK(:name, 0)', ['name' => self::getService(Locker::class)->lockName('package_update_'.$packageId)]), 'an update must be able to run once the package is dumped');
         } finally {
             $updater->close();
         }

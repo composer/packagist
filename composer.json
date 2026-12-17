@@ -89,6 +89,7 @@
         "web-token/jwt-library": "^4.1"
     },
     "require-dev": {
+        "brianium/paratest": "^7.31",
         "doctrine/doctrine-fixtures-bundle": "^4",
         "phpstan/phpstan": "^2",
         "phpstan/phpstan-deprecation-rules": "^2",
@@ -162,6 +163,7 @@
             "@auto-scripts"
         ],
         "test": "vendor/bin/phpunit",
+        "test-parallel": "vendor/bin/paratest --processes=4",
         "phpstan": "vendor/bin/phpstan analyse -vv"
     },
     "extra": {
