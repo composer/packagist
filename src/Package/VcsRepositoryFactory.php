@@ -12,6 +12,7 @@
 
 namespace App\Package;
 
+use App\Util\HttpDownloaderOptionsFactory;
 use Composer\Config;
 use Composer\Downloader\TransportException;
 use Composer\Factory;
@@ -63,6 +64,22 @@ final class VcsRepositoryFactory
         'gh-pages',
         'gitattributes',
     ];
+
+    /**
+     * @internal lets tests serve repository probes without the network, reset by IntegrationTestCase
+     *
+     * @var ?\Closure(IOInterface, Config): HttpDownloader
+     */
+    public static ?\Closure $httpDownloaderFactory = null;
+
+    public static function createHttpDownloader(IOInterface $io, Config $config): HttpDownloader
+    {
+        if (self::$httpDownloaderFactory !== null) {
+            return (self::$httpDownloaderFactory)($io, $config);
+        }
+
+        return new HttpDownloader($io, $config, HttpDownloaderOptionsFactory::getOptions());
+    }
 
     public static function createConfig(): Config
     {
