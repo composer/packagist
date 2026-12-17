@@ -38,7 +38,7 @@ use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Http\Attribute\CurrentUser;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 
-#[IsGranted('ROLE_FILTER_LIST_ADMIN')]
+#[IsGranted('ROLE_ADMIN_FILTER_LISTS')]
 class FilterListController extends Controller
 {
     public function __construct(
