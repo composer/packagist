@@ -111,7 +111,7 @@ class WebAuthnControllerTest extends IntegrationTestCase
 
         $crawler = $this->client->request('GET', '/profile/security');
         self::assertSelectorTextContains('[aria-labelledby="passkeys-heading"] .badge', 'Enabled');
-        self::assertSelectorExists('.security-tabs a[href="/profile/security/keys"]');
+        self::assertSelectorExists('nav[aria-label="Account settings"] a[href="/profile/security/keys"]');
         self::assertSame('/profile/security/keys', $crawler->selectLink('View passkeys and security keys')->attr('href'));
     }
 
@@ -1404,7 +1404,7 @@ class WebAuthnControllerTest extends IntegrationTestCase
         $this->finishLoginWithKey();
         $crawler = $this->client->request('GET', '/profile/security/keys');
         self::assertResponseIsSuccessful();
-        self::assertSelectorExists('.security-tabs a[href="/profile/security/keys"]');
+        self::assertSelectorExists('nav[aria-label="Account settings"] a[href="/profile/security/keys"]');
         self::assertSelectorNotExists('form[data-webauthn="register"]');
         $crawler = $this->client->click($crawler->selectLink('Remove')->link());
         self::assertResponseIsSuccessful();

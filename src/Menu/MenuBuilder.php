@@ -272,10 +272,6 @@ class MenuBuilder
             'route' => 'security_overview',
             'extras' => ['safe_label' => true, 'translation_domain' => false],
         ]);
-        $security->addChild($this->translator->trans('menu.security_overview'), [
-            'route' => 'security_overview',
-            'extras' => ['translation_domain' => false],
-        ]);
         $security->addChild($this->translator->trans('menu.change_password'), [
             'route' => 'change_password',
             'extras' => ['translation_domain' => false],

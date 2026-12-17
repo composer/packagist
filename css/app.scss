@@ -212,7 +212,8 @@ body {
   right: -85px;
   top: -43px;
 }
-@media (min-width: 1200px) {
+// from lg the claim fits on one line, so the band is too short for the larger logos
+@media (min-width: 992px) {
   .logo {
     width: 80px;
     left: -90px;
@@ -454,6 +455,20 @@ strong {
     padding: 18px 25px 19px !important;
 }
 
+// without the hamburger menu, the items only fit on one row with tighter padding until lg
+@media (min-width: 768px) and (max-width: 991.98px) {
+    .navbar .nav > li > a,
+    .navbar .nav > .active > a,
+    .navbar .nav > li.nav-user > .nav-user-account > .username-link {
+        padding-left: 12px;
+        padding-right: 12px;
+    }
+    .nav .nav-user-signin {
+        padding-left: 12px !important;
+        padding-right: 12px !important;
+    }
+}
+
 .navbar .nav > .active > a, .navbar .nav > .active > a:hover, .navbar .nav > .active > a:focus {
     box-shadow: none;
     color: #fff;
@@ -498,11 +513,35 @@ strong {
     display: none;
 }
 
-.navbar .nav > .nav-user > section:hover > .nav-user-menu,
-.navbar .nav > .nav-user > section:hover > .signin-box,
-.navbar .nav > .nav-user > section:focus-within > .nav-user-menu,
+/* touch screens have no hover, so the account menu also opens from its toggle (js/app.js) */
+.navbar .nav > .nav-user > section.open > .nav-user-menu,
 .navbar .nav > .nav-user > section:focus-within > .signin-box {
     display: block;
+}
+
+@media (hover: hover) {
+    .navbar .nav > .nav-user > section:hover > .nav-user-menu,
+    .navbar .nav > .nav-user > section:hover > .signin-box {
+        display: block;
+    }
+}
+
+.navbar .nav > .nav-user > .nav-user-account {
+    padding: 0;
+}
+
+.navbar .nav > .nav-user > .nav-user-account > .username-link {
+    display: block;
+    padding: 18px 25px 19px;
+    border: 0;
+    background: none;
+    color: #fff;
+    font: inherit;
+}
+
+.navbar .nav > .nav-user > .nav-user-account > .username-link:focus-visible {
+    background: var(--color-brand-orange);
+    outline: 0;
 }
 
 @media (max-width: 767px) {
@@ -560,8 +599,12 @@ strong {
     right: 0;
     position: absolute;
 }
+// the header is fixed, so a menu taller than a landscape phone has to scroll itself
 .nav-user .nav-user-menu {
-    width: 220px;
+    width: 290px;
+    max-height: calc(100vh - 58px);
+    max-height: calc(100dvh - 58px);
+    overflow-y: auto;
 }
 
 .nav-user .nav-user-menu ul {
@@ -592,6 +635,64 @@ strong {
 
 .nav-user .nav-user-menu hr {
     margin: 7px 0 5px;
+}
+
+// the toggle sits in the list's right gutter, so every row's icon stays in line
+.nav-user .nav-user-menu > ul {
+    padding-right: 40px;
+}
+
+.nav-user .nav-user-menu li:has(> .submenu-toggle) {
+    position: relative;
+}
+
+.nav-user .nav-user-menu .submenu-toggle {
+    position: absolute;
+    top: 0;
+    right: -34px;
+    width: 30px;
+    height: 31px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: rgba(255, 255, 255, 0.7);
+}
+
+.nav-user .nav-user-menu .submenu-toggle:hover {
+    color: var(--color-brand-orange);
+}
+
+.nav-user .nav-user-menu .submenu-toggle::before {
+    content: "\F286";
+    display: inline-block;
+    font-family: bootstrap-icons;
+    font-size: 12px;
+    transition: transform 0.15s;
+}
+
+.nav-user .nav-user-menu .submenu-toggle.collapsed::before {
+    transform: rotate(180deg);
+}
+
+.nav-user .nav-user-menu li > ul {
+    margin: 2px 0 6px 2px;
+    padding: 0 0 0 14px;
+    list-style: none;
+    border-left: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+.nav-user .nav-user-menu li > ul > li {
+    padding: 0;
+    font-size: 14px;
+    line-height: 29px;
+}
+
+.navbar .nav-user .nav-user-menu li > ul > li > a {
+    color: rgba(255, 255, 255, 0.8);
+}
+
+.nav-user .nav-user-menu li > ul > li.current > a {
+    color: var(--color-brand-orange);
 }
 
 .nav-user .signin-box {
@@ -703,6 +804,45 @@ strong {
     }
     .mobile-account-menu hr {
         margin: 4px 0;
+    }
+    .mobile-account-menu li:has(> .submenu-toggle) {
+        display: grid;
+        grid-template-columns: 1fr 56px;
+    }
+    .mobile-account-menu .submenu-toggle {
+        border: 0;
+        border-left: 1px solid rgba(255, 255, 255, 0.12);
+        background: none;
+        color: #fff;
+    }
+    .mobile-account-menu .submenu-toggle::before {
+        content: "\F286";
+        display: inline-block;
+        font-family: bootstrap-icons;
+        transition: transform 0.15s;
+    }
+    .mobile-account-menu .submenu-toggle.collapsed::before {
+        transform: rotate(180deg);
+    }
+    // The guide line sits under the parent's icon, so the pages line up with the parent's label
+    .mobile-account-menu li > ul {
+        grid-column: 1 / -1;
+        margin: 0 0 6px 51px;
+        padding: 0;
+        list-style: none;
+        border-left: 1px solid rgba(255, 255, 255, 0.25);
+    }
+    .mobile-account-menu li > ul > li > a {
+        padding: 7px 16px;
+        font-size: 14px;
+        color: rgba(255, 255, 255, 0.8);
+    }
+    .mobile-account-menu li > ul > li.current > a {
+        margin-left: -2px;
+        padding-left: 15px;
+        border-left: 3px solid var(--color-brand-orange);
+        color: #fff;
+        font-weight: 600;
     }
     .mobile-account-menu [class^="icon-"], .mobile-account-menu [class*=" icon-"] {
         margin-right: 8px;
@@ -1384,6 +1524,35 @@ input:focus:user-invalid, textarea:focus:user-invalid, select:focus:user-invalid
   margin-bottom: 0;
 }
 
+.nav-tabs.flex-column li > ul {
+    margin: 0;
+    padding: 6px 0 10px;
+    list-style: none;
+    background: #fff;
+}
+
+// Beats `.nav-tabs li.active a`, which would otherwise also match the links under an active parent item
+.nav-tabs.flex-column li > ul > li > a {
+    padding: 7px 20px 7px 34px;
+    border-left: 3px solid transparent;
+    border-radius: 0;
+    background: transparent;
+    color: #515966;
+    font-weight: 400;
+}
+
+.nav-tabs.flex-column li > ul > li > a:hover {
+    background: var(--color-light-grey);
+    color: var(--color-brand-dark);
+}
+
+.nav-tabs.flex-column li > ul > li.active > a {
+    border-left-color: var(--color-brand-orange);
+    background: #fdf3e7;
+    color: var(--color-brand-dark);
+    font-weight: 600;
+}
+
 .account-form {
     width: 100%;
     max-width: 36rem;
@@ -1410,42 +1579,6 @@ input:focus:user-invalid, textarea:focus:user-invalid, select:focus:user-invalid
 .security-settings {
     min-width: 0;
     overflow-wrap: anywhere;
-}
-
-@media (max-width: 1199.98px) {
-    .security-tabs.nav-tabs {
-        display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 2px;
-    }
-
-    .security-tabs.nav-tabs > li {
-        min-width: 0;
-    }
-
-    .security-tabs.nav-tabs > li > a {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        min-height: 52px;
-        height: 100%;
-        padding: 10px 12px;
-        border-radius: 0;
-        text-align: center;
-    }
-
-    .security-tabs.nav-tabs > li:last-child {
-        grid-column: 1 / -1;
-    }
-}
-@media (min-width: 576px) and (max-width: 1199.98px) {
-    .security-tabs.nav-tabs {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-    }
-
-    .security-tabs.nav-tabs > li:last-child {
-        grid-column: auto;
-    }
 }
 
 .btn {

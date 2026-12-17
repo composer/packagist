@@ -17,22 +17,10 @@
     <div class="row">
         {% if isActualUser %}
             <nav class="col-lg-3 d-none d-lg-block" aria-label="Account settings">
-                {{ knp_menu_render('profile_menu', {currentClass: 'active', ancestorClass: 'active', depth: 1, allow_safe_labels: true}) }}
+                {{ knp_menu_render('profile_menu', {template: 'menu/nested.html.twig', currentClass: 'active', ancestorClass: 'active', depth: 2, allow_safe_labels: true}) }}
             </nav>
         {% endif %}
         <section class="security-settings {{ isActualUser ? 'col-lg-9' : 'col-12' }}">
-            {% if isActualUser %}
-                {% set securityMenu = knp_menu_get('profile_menu', ['menu.security'|trans]) %}
-                <nav aria-label="Security settings">
-                    <ul class="nav nav-tabs security-tabs flex-wrap mb-4">
-                    {% for tab in securityMenu.children %}
-                        <li{% if tab is knp_menu_current %} class="active"{% endif %}>
-                            <a href="{{ tab.uri }}"{% if tab is knp_menu_current %} aria-current="page"{% endif %}>{{ tab.label }}</a>
-                        </li>
-                    {% endfor %}
-                    </ul>
-                </nav>
-            {% endif %}
             {% block security_content %}{% endblock %}
         </section>
     </div>
