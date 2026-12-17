@@ -941,7 +941,7 @@ class Package
     }
 
     /**
-     * Whether the repository was found deleted while backfilling remote ids, so a new one must not be adopted blindly
+     * Whether the repository was found deleted before its owner was known, so a new one must not be adopted blindly
      */
     public function isRemoteRepositoryGone(): bool
     {
