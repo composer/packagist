@@ -17,6 +17,7 @@ use App\Entity\User;
 use App\Security\UserNotifier;
 use App\Security\Voter\AccountActions;
 use App\Service\Scheduler;
+use GuzzleHttp\Exception\GuzzleException;
 use KnpU\OAuth2ClientBundle\Client\ClientRegistry;
 use KnpU\OAuth2ClientBundle\Client\Provider\GithubClient;
 use KnpU\OAuth2ClientBundle\Exception\InvalidStateException;
@@ -128,6 +129,8 @@ class GitHubLoginController extends Controller
             $this->addFlash('success', 'You have connected your GitHub account ('.$githubNickname.') to your Packagist.org account.');
         } catch (IdentityProviderException|InvalidStateException $e) {
             $this->addFlash('error', 'Failed OAuth Login: '.$e->getMessage());
+        } catch (\UnexpectedValueException|GuzzleException) {
+            $this->addFlash('error', 'GitHub did not respond as expected, please try connecting your account again in a moment.');
         }
 
         return $this->redirectToRoute('edit_profile');
