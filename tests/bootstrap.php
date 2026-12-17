@@ -19,6 +19,11 @@ if (method_exists(Dotenv::class, 'bootEnv')) {
     new Dotenv()->bootEnv(dirname(__DIR__).'/.env');
 }
 
+// Without debug the container is not rebuilt when code changes, so start each run from a cold cache
+if (!$_SERVER['APP_DEBUG']) {
+    executeCommand('rm -rf '.escapeshellarg(dirname(__DIR__).'/var/cache/test'));
+}
+
 // hack for PHPUnit 11, see https://github.com/symfony/symfony/issues/53812
 set_exception_handler([new ErrorHandler(), 'handleException']);
 
