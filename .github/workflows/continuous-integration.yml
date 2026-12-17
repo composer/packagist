@@ -21,6 +21,17 @@ jobs:
 
     runs-on: ubuntu-24.04-arm
 
+    services:
+      redis:
+        image: redis:6-alpine@sha256:3f9c6e23ed6bea3b41d0ef709fc164c1a0b7c00d5a21a60e0e9c33ada5496881
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 1s
+          --health-timeout 1s
+          --health-retries 30
+
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,17 +45,16 @@ jobs:
           tools: composer
           ini-values: apc.enable_cli=1
 
+      # Started without waiting, it comes up while the dependencies install
       - name: "Start MySQL"
-        run: sudo systemctl start mysql.service
+        run: sudo systemctl start --no-block mysql.service
 
       - uses: ramsey/composer-install@65e4f84970763564f46a70b8a54b90d033b3bdda # 4.0.0
         with:
             composer-options: "--ansi --no-interaction --no-progress --prefer-dist"
 
-      - name: Start Redis
-        uses: supercharge/redis-github-action@bc274cb7238cd63a45029db04ee48c07a72609fd # 1.8.1
-        with:
-          redis-version: 6
+      - name: "Wait for MySQL"
+        run: timeout 60 sh -c 'until mysqladmin --host=127.0.0.1 --user=root --password=root ping --silent; do sleep 0.5; done'
 
       - name: "Run tests"
         run: "composer test"
