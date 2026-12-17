@@ -30,7 +30,7 @@ class UserControllerTest extends IntegrationTestCase
         self::assertSame(403, $this->client->getResponse()->getStatusCode());
     }
 
-    public function testListsUsersWithPackageCountAndProfileLink(): void
+    public function testListsUsersWithProfileLink(): void
     {
         $mod = self::createUser('mod', 'mod@example.org', roles: ['ROLE_DISABLE_USERS']);
         $active = self::createUser('activeuser', 'active@example.org');
@@ -48,6 +48,34 @@ class UserControllerTest extends IntegrationTestCase
         $row = $crawler->filter('tr:contains("activeuser")');
         self::assertCount(1, $row->filter('time.js-date[data-date-short]'), 'account creation date is short');
         self::assertSame('2026-03-04 05:06:07 UTC', $row->filter('time.js-date[datetime="2026-03-04T05:06:07Z"]')->text());
+    }
+
+    public function testShowsMfaMethodsAndAdvancedAccountProtection(): void
+    {
+        $mod = self::createUser('mod7', 'mod7@example.org', roles: ['ROLE_DISABLE_USERS']);
+        $totp = self::createUser('totponly', 'totponly@example.org');
+        $totp->setTotpSecret('SECRET');
+        $keys = self::createUser('keysuser', 'keysuser@example.org');
+        $keys->enableAdvancedAccountProtection(new \DateTimeImmutable());
+        $revoked = self::createUser('revokeduser', 'revokeduser@example.org');
+        $none = self::createUser('nomfauser', 'nomfauser@example.org');
+        $this->store($mod, $totp, $keys, $revoked, $none);
+        $this->addPasskey($keys);
+        $this->addHardwareKey($keys);
+        $this->addPasskey($revoked)->revoke();
+        self::getEM()->flush();
+
+        $this->client->loginUser($mod);
+        $crawler = $this->client->request('GET', '/admin/users');
+        self::assertResponseIsSuccessful();
+
+        $cells = static fn (string $username, string $column): string => $crawler->filter('tr:contains("'.$username.'") td.'.$column)->text();
+        self::assertSame('TOTP', $cells('totponly', 'mfa-methods'));
+        self::assertSame('No', $cells('totponly', 'aap'));
+        self::assertSame('Passkey HW', $cells('keysuser', 'mfa-methods'));
+        self::assertSame('Yes', $cells('keysuser', 'aap'));
+        self::assertSame('No', $cells('revokeduser', 'mfa-methods'));
+        self::assertSame('No', $cells('nomfauser', 'mfa-methods'));
     }
 
     public function testSearchFiltersByUsernameOrEmail(): void

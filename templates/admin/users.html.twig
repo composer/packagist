@@ -122,9 +122,9 @@
                             <th>Email</th>
                             <th>Roles</th>
                             <th>Status</th>
-                            <th>2FA</th>
+                            <th>MFA</th>
+                            <th>AAP</th>
                             <th>GitHub ID</th>
-                            <th>Packages</th>
                             <th>Registered</th>
                             <th>Last login</th>
                             {% if showFreezeContext %}
@@ -138,8 +138,7 @@
                         </tr>
                     </thead>
                     <tbody>
-                        {% for row in users %}
-                            {% set user = row[0] %}
+                        {% for user in users %}
                             {% set extraRoles = user.roles|filter(r => r != 'ROLE_USER') %}
                             {% set ctx = freezeContext[user.id]|default(null) %}
                             <tr>
@@ -155,15 +154,21 @@
                                         <span class="badge bg-success">Active</span>
                                     {% endif %}
                                 </td>
-                                <td>
-                                    {% if user.hasSecondFactorAuthenticationEnabled %}
+                                <td class="mfa-methods">
+                                    {% for method in mfaMethods[user.id] %}
+                                        <span class="badge bg-success">{{ method }}</span>
+                                    {% else %}
+                                        <span class="badge bg-secondary">No</span>
+                                    {% endfor %}
+                                </td>
+                                <td class="aap">
+                                    {% if user.hasAdvancedAccountProtection %}
                                         <span class="badge bg-success">Yes</span>
                                     {% else %}
                                         <span class="badge bg-secondary">No</span>
                                     {% endif %}
                                 </td>
                                 <td>{{ user.githubId ?: '—' }}</td>
-                                <td>{{ row.packageCount }}</td>
                                 <td>{{ packagist.date(user.createdAt, 'Y-m-d', true) }}</td>
                                 <td>{{ user.lastLogin ? packagist.date(user.lastLogin, 'Y-m-d H:i:s') : 'Never' }}</td>
                                 {% if showFreezeContext %}

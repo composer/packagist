@@ -15,6 +15,7 @@ namespace App\Tests\Entity;
 use App\Entity\User;
 use App\Entity\UserFreezeReason;
 use App\Entity\UserRepository;
+use App\Security\WebAuthn\CredentialType;
 use App\Tests\IntegrationTestCase;
 
 class UserRepositoryTest extends IntegrationTestCase
@@ -38,24 +39,27 @@ class UserRepositoryTest extends IntegrationTestCase
         self::assertContains(['githubId'], $indexedColumns, 'fos_user needs an index on githubId');
     }
 
-    public function testGetUsersQueryBuilderIncludesPackageCount(): void
+    public function testGetWebAuthnCredentialTypesListsActiveCredentialsOfTheGivenUsers(): void
     {
-        $maintainer = self::createUser('withpkgs', 'withpkgs@example.org');
-        $loner = self::createUser('nopkgs', 'nopkgs@example.org');
-        $this->store($maintainer, $loner);
-        $this->store(
-            self::createPackage('acme/one', 'https://example.org/acme/one', maintainers: [$maintainer]),
-            self::createPackage('acme/two', 'https://example.org/acme/two', maintainers: [$maintainer]),
-        );
+        $both = self::createUser('bothkeys', 'bothkeys@example.org');
+        $revoked = self::createUser('revokedkey', 'revokedkey@example.org');
+        $other = self::createUser('otherkeys', 'otherkeys@example.org');
+        $this->store($both, $revoked, $other);
+        $this->addPasskey($both);
+        $this->addPasskey($both, 'Second passkey');
+        $this->addHardwareKey($both);
+        $this->addHardwareKey($revoked)->revoke();
+        $this->addPasskey($other);
+        self::getEM()->flush();
 
-        $rows = $this->userRepository->getUsersQueryBuilder()->getQuery()->getResult();
-        $countsByName = [];
-        foreach ($rows as $row) {
-            $countsByName[$row[0]->getUsername()] = (int) $row['packageCount'];
+        $types = $this->userRepository->getWebAuthnCredentialTypes([$both->getId(), $revoked->getId()]);
+        $types = array_map(static fn (array $list): array => array_map(static fn (CredentialType $type): string => $type->value, $list), $types);
+        foreach ($types as &$list) {
+            sort($list);
         }
 
-        self::assertSame(2, $countsByName['withpkgs']);
-        self::assertSame(0, $countsByName['nopkgs']);
+        self::assertSame([$both->getId() => ['hardware', 'regular']], $types);
+        self::assertSame([], $this->userRepository->getWebAuthnCredentialTypes([]));
     }
 
     public function testGetUsersQueryBuilderOrdersByFrozenAtWhenRequested(): void
@@ -69,7 +73,7 @@ class UserRepositoryTest extends IntegrationTestCase
         $this->store($older, $newer);
 
         $rows = $this->userRepository->getUsersQueryBuilder(orderByFrozenAt: true)->getQuery()->getResult();
-        $names = array_map(static fn (array $row): string => $row[0]->getUsername(), $rows);
+        $names = array_map(static fn (User $user): string => $user->getUsername(), $rows);
 
         self::assertSame(['newerfreeze', 'olderfreeze'], $names);
     }
