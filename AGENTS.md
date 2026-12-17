@@ -124,8 +124,9 @@ Check `composer.json` for exact versions.
 ## Testing
 - Run `composer phpstan` for PHPStan and `composer test -- --filter <test suite>` to run tests
 - Run the full suite with `composer test-parallel` (4 ParaTest workers, each with its own
-  `packagist_test<N>` database and Redis databases). Prefix with `QUICK=1` to reuse the existing
-  test schemas, unless entity mappings or migrations changed. Workers share no state except the
+  `packagist_test<N>` database and Redis databases). The bootstrap only rebuilds a test schema
+  when entity mappings or migrations changed, otherwise it empties the tables; `QUICK=1` skips
+  even that. Workers share no state except the
   MySQL server: use `Locker` (it namespaces lock names per worker), not raw `GET_LOCK` names
 - Tests run with `APP_DEBUG=0`, and the bootstrap clears the test cache at the start of each run
 - Tests that need the app extend `App\Tests\IntegrationTestCase`; others extend
