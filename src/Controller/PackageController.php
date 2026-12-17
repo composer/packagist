@@ -1403,8 +1403,6 @@ class PackageController extends Controller
         if ($form->isSubmitted() && $form->isValid()) {
             // Force updating of packages once the package is viewed after the redirect.
             $package->setCrawledAt(null);
-            // Reset remoteId as if the URL changes we expect possibly a different id and that's ok
-            $package->setRemoteId(null);
 
             $em = $this->getEM();
             $em->persist($package);
