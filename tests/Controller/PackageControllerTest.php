@@ -2468,10 +2468,15 @@ class PackageControllerTest extends IntegrationTestCase
         self::assertCount(1, $crawler->filter('a[href="https://github.com/acme/forms/security/advisories/GHSA-1234-1234-1234"]:contains("GHSA-1234-1234-1234")'));
     }
 
-    public function testMaintainersCanFetchRepositoryAdvisories(): void
+    #[TestWith([null, [1]])]
+    #[TestWith([42, [1, 42]])]
+    public function testMaintainersCanFetchRepositoryAdvisories(?int $monorepoId, array $expectedRepositories): void
     {
         $maintainer = self::createUser('maintainer', 'maintainer@example.org');
         $package = self::createPackage('acme/forms', 'https://github.com/acme/forms', 'github.com/1', [$maintainer]);
+        if (null !== $monorepoId) {
+            $package->setAdvisoryMonorepo('acme/framework', $monorepoId);
+        }
         $this->store($maintainer, $package);
 
         $this->client->loginUser($maintainer);
@@ -2493,7 +2498,7 @@ class PackageControllerTest extends IntegrationTestCase
         }
 
         $jobs = $this->getEM()->getRepository(Job::class)->findBy(['type' => 'security:repository-advisory']);
-        self::assertCount(1, $jobs);
+        self::assertEqualsCanonicalizing($expectedRepositories, array_map(static fn (Job $job) => $job->getPayload()['repositoryId'], $jobs));
         self::assertSame($package->getId(), $jobs[0]->getPackageId());
     }
 

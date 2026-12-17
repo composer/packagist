@@ -218,18 +218,23 @@ class ApiControllerTest extends IntegrationTestCase
         $this->assertTrue($package->isRemoteRepositoryGone());
     }
 
-    public function testGitHubRepositoryAdvisoryHookSchedulesAFetch(): void
+    #[TestWith([false], 'direct repository')]
+    #[TestWith([true], 'monorepo without a package')]
+    public function testGitHubRepositoryAdvisoryHookSchedulesAFetch(bool $split): void
     {
-        $package = self::createPackage('acme/widget', 'https://github.com/acme/widget', 'github.com/4242');
+        $package = self::createPackage('acme/widget', 'https://github.com/acme/widget', $split ? 'github.com/1' : 'github.com/4242');
+        if ($split) {
+            $package->setAdvisoryMonorepo('acme/framework', 4242);
+        }
         $this->store($package);
 
         $scheduler = $this->createMock(Scheduler::class);
-        $scheduler->expects($this->once())->method('scheduleRepositorySecurityAdvisories')->with($package)->willReturn(new Job('advisory-job', 'security:repository-advisory', []));
+        $scheduler->expects($this->once())->method('scheduleRepositorySecurityAdvisories')->with($package, 4242)->willReturn(new Job('advisory-job', 'security:repository-advisory', []));
         $scheduler->expects($this->never())->method('scheduleUpdate');
         static::$kernel->getContainer()->set('doctrine.orm.entity_manager', self::getEM());
         static::$kernel->getContainer()->set(Scheduler::class, $scheduler);
 
-        $this->sendRepositoryAdvisoryEvent(['action' => 'published', 'repository' => ['id' => 4242, 'url' => 'https://github.com/acme/widget']], self::githubWebhookSecret());
+        $this->sendRepositoryAdvisoryEvent(['action' => 'published', 'repository' => ['id' => 4242]], self::githubWebhookSecret());
         $this->assertEquals(Response::HTTP_ACCEPTED, $this->client->getResponse()->getStatusCode(), $this->client->getResponse()->getContent());
         $this->assertSame(['advisory-job'], json_decode((string) $this->client->getResponse()->getContent(), true)['jobs']);
     }

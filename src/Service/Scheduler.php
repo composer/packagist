@@ -16,6 +16,7 @@ use App\Entity\Job;
 use App\Entity\Package;
 use App\FilterList\FilterLists;
 use App\FilterList\FilterSources;
+use App\SecurityAdvisory\GitHubRepositorySecurityAdvisoriesSource;
 use App\Util\DoctrineTrait;
 use Doctrine\Persistence\ManagerRegistry;
 use Predis\Client as RedisClient;
@@ -92,15 +93,16 @@ class Scheduler
     /**
      * @return Job<RepositorySecurityAdvisoryJob>
      */
-    public function scheduleRepositorySecurityAdvisories(Package $package): Job
+    public function scheduleRepositorySecurityAdvisories(Package $package, ?int $repositoryId = null): Job
     {
-        // one fetch covers every package of the repository, whichever of them scheduled it
+        $repositoryId ??= GitHubRepositorySecurityAdvisoriesSource::getRepositoryId($package->getRemoteId());
+        // A split can queue two different fetches. All splits and the monorepo share the latter.
         $pendingJobId = $this->getEM()->getConnection()->fetchOne(
-            'SELECT j.id FROM job j JOIN package p ON p.id = j.packageId
-            WHERE (p.id = :package OR p.remoteId = :remoteId) AND j.status = :status AND j.type = :type LIMIT 1',
+            "SELECT id FROM job WHERE status = :status AND type = :type
+            AND (payload->>'$.repositoryId' = :repositoryId OR (:repositoryId IS NULL AND packageId = :package AND payload->'$.repositoryId' IS NULL)) LIMIT 1",
             [
                 'package' => $package->getId(),
-                'remoteId' => $package->getRemoteId(),
+                'repositoryId' => $repositoryId,
                 'type' => 'security:repository-advisory',
                 'status' => Job::STATUS_QUEUED,
             ]
@@ -110,7 +112,12 @@ class Scheduler
             return $pendingJob;
         }
 
-        return $this->createJob('security:repository-advisory', ['id' => $package->getId()], $package->getId());
+        $payload = ['id' => $package->getId()];
+        if (null !== $repositoryId) {
+            $payload['repositoryId'] = $repositoryId;
+        }
+
+        return $this->createJob('security:repository-advisory', $payload, $package->getId());
     }
 
     /**
