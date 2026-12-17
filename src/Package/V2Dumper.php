@@ -34,6 +34,7 @@ use Doctrine\Persistence\ManagerRegistry;
 use Graze\DogStatsD\Client as StatsDClient;
 use Monolog\Logger;
 use Predis\Client;
+use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Finder\Finder;
@@ -82,6 +83,7 @@ class V2Dumper
         private readonly HttpClientInterface&ResetInterface $httpClient,
         private readonly FilterListDumperProvider $filterListDumperProvider,
         private readonly Locker $locker,
+        private readonly ClockInterface $clock,
     ) {
         $webDir = realpath($webDir);
         Assert::string($webDir);
@@ -323,7 +325,7 @@ class V2Dumper
                     }
                     // instrumentation only: count lock-timeout retries to detect package-table write contention
                     $this->statsd->increment('packagist.metadata_dump.dbupdate_retry', 1, 1, ['worker' => (string) $workerId]);
-                    sleep(2);
+                    $this->clock->sleep(2);
                 }
             }
         }
@@ -530,7 +532,7 @@ class V2Dumper
                 // safe-guard to avoid going beyond the current second in the very unlikely
                 // case we'd dump more than 1000 packages in one second
                 if ($counter > 9950) {
-                    sleep(1);
+                    $this->clock->sleep(1);
                 }
                 $filemtime += $counter;
             }
@@ -748,7 +750,7 @@ class V2Dumper
         } catch (TransportExceptionInterface $e) {
             // the http client already retried this, so only try once more on a fresh connection pool
             $this->logger->debug('Retrying due to failure', ['exception' => $e]);
-            sleep(1);
+            $this->clock->sleep(1);
             $this->httpClient->reset();
         }
 
@@ -768,7 +770,7 @@ class V2Dumper
                     throw $e;
                 }
                 $this->logger->debug('Retrying due to failure', ['file' => $relativePath, 'exception' => $e]);
-                sleep(1);
+                $this->clock->sleep(1);
                 $this->httpClient->reset();
             }
         } while ($retries-- > 0);
@@ -784,7 +786,7 @@ class V2Dumper
             if ($retries === 0) {
                 throw new \RuntimeException('Failed to purge cache for '.$relativePath);
             }
-            sleep(1);
+            $this->clock->sleep(1);
             $this->httpClient->reset();
         } while ($retries-- > 0);
     }
@@ -834,7 +836,7 @@ class V2Dumper
         }
 
         // the CDN acks a purge before it has processed it, so re-checking right away mostly reads the stale file
-        sleep(self::CDN_PURGE_SETTLE_SECONDS);
+        $this->clock->sleep(self::CDN_PURGE_SETTLE_SECONDS);
 
         $remaining = \count($repurged);
         foreach ($repurged as $relativePath => $localContent) {
@@ -889,7 +891,7 @@ class V2Dumper
                 if ($retries === 0) {
                     throw $e;
                 }
-                sleep(1);
+                $this->clock->sleep(1);
                 $this->httpClient->reset();
             }
         } while ($retries-- > 0);
