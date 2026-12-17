@@ -24,11 +24,10 @@ use League\OAuth2\Client\Provider\Exception\IdentityProviderException;
 use League\OAuth2\Client\Provider\GithubResourceOwner;
 use League\OAuth2\Client\Token\AccessToken;
 use Symfony\Component\HttpFoundation\RedirectResponse;
-use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
-use Symfony\Component\Security\Csrf\CsrfTokenManagerInterface;
 use Symfony\Component\Security\Http\Attribute\CurrentUser;
+use Symfony\Component\Security\Http\Attribute\IsCsrfTokenValid;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 
 class GitHubLoginController extends Controller
@@ -146,13 +145,10 @@ class GitHubLoginController extends Controller
     }
 
     #[IsGranted(AccountActions::DisconnectGitHub->value)]
+    #[IsCsrfTokenValid('unlink_github', tokenKey: 'token')]
     #[Route(path: '/oauth/github/disconnect', name: 'user_github_disconnect', methods: ['POST'])]
-    public function disconnect(Request $req, CsrfTokenManagerInterface $csrfTokenManager, UserNotifier $userNotifier, #[CurrentUser] User $user): RedirectResponse
+    public function disconnect(UserNotifier $userNotifier, #[CurrentUser] User $user): RedirectResponse
     {
-        if (!$this->isCsrfTokenValid('unlink_github', $req->request->getString('token'))) {
-            throw $this->createAccessDeniedException('Invalid CSRF token');
-        }
-
         if ($user->getGithubId()) {
             $this->disconnectUser($user);
             $this->getEM()->persist($user);

@@ -739,7 +739,7 @@ class FilterListControllerTest extends IntegrationTestCase
             'token' => 'bogus',
         ]);
 
-        static::assertSame(400, $this->client->getResponse()->getStatusCode());
+        static::assertSame(403, $this->client->getResponse()->getStatusCode());
     }
 
     public function testEnableRequiresCsrfToken(): void
@@ -754,7 +754,7 @@ class FilterListControllerTest extends IntegrationTestCase
             'token' => 'bogus',
         ]);
 
-        static::assertSame(400, $this->client->getResponse()->getStatusCode());
+        static::assertSame(403, $this->client->getResponse()->getStatusCode());
     }
 
     public function testDisableAlreadyDisabledIsIdempotent(): void
@@ -997,7 +997,7 @@ class FilterListControllerTest extends IntegrationTestCase
             'publicIds' => [$entry->getPublicId()],
         ]);
 
-        static::assertSame(400, $this->client->getResponse()->getStatusCode());
+        static::assertSame(403, $this->client->getResponse()->getStatusCode());
     }
 
     public function testBulkRejectsUnknownAction(): void

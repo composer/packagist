@@ -38,6 +38,7 @@ use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInt
 use Symfony\Component\Security\Core\Exception\BadCredentialsException;
 use Symfony\Component\Security\Core\Exception\CustomUserMessageAuthenticationException;
 use Symfony\Component\Security\Http\Attribute\CurrentUser;
+use Symfony\Component\Security\Http\Attribute\IsCsrfTokenValid;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 use Symfony\Contracts\Translation\TranslatorInterface;
 use Webauthn\Exception\CertificateRevocationListException;
@@ -93,11 +94,10 @@ class WebAuthnController extends Controller
 
     #[IsGranted(WebAuthnVoter::ENROLL)]
     #[IsGranted(AccountActions::ManagePasskeys->value)]
+    #[IsCsrfTokenValid('webauthn')]
     #[Route('/profile/security/keys/options', name: 'user_webauthn_register_options', methods: ['POST'])]
     public function registrationOptions(Request $request, #[CurrentUser] User $user): JsonResponse
     {
-        $this->checkCsrf($request);
-
         if (!$this->canManageKeys($user)) {
             throw $this->createAccessDeniedException();
         }
@@ -125,11 +125,10 @@ class WebAuthnController extends Controller
 
     #[IsGranted(WebAuthnVoter::ENROLL)]
     #[IsGranted(AccountActions::ManagePasskeys->value)]
+    #[IsCsrfTokenValid('webauthn')]
     #[Route('/profile/security/keys/register', name: 'user_webauthn_register', methods: ['POST'])]
     public function register(Request $request, #[CurrentUser] User $user): Response
     {
-        $this->checkCsrf($request);
-
         if (!$this->canManageKeys($user)) {
             throw $this->createAccessDeniedException();
         }
@@ -174,11 +173,10 @@ class WebAuthnController extends Controller
     }
 
     #[IsGranted(AccountActions::ManagePasskeys->value)]
+    #[IsCsrfTokenValid('webauthn')]
     #[Route('/profile/security/keys/{id}/edit', name: 'user_webauthn_edit', methods: ['POST'])]
     public function edit(Request $request, #[CurrentUser] User $user, string $id): Response
     {
-        $this->checkCsrf($request);
-
         if (!$this->canManageKeys($user)) {
             $this->addFlash('info', 'Confirm your identity again before changing your keys. Your change has not been applied.');
 
@@ -209,11 +207,10 @@ class WebAuthnController extends Controller
     }
 
     #[IsGranted(AccountActions::ConfirmIdentity->value)]
+    #[IsCsrfTokenValid('webauthn')]
     #[Route('/profile/security/keys/verify/options', name: 'user_webauthn_verify_options', methods: ['POST'])]
     public function verificationOptions(Request $request, #[CurrentUser] User $user): JsonResponse
     {
-        $this->checkCsrf($request);
-
         try {
             return JsonResponse::fromJsonString($this->webAuthn->startAuthentication($user, $request->query->getBoolean('hardware')), headers: ['Cache-Control' => 'no-store']);
         } catch (BadCredentialsException $e) {
@@ -222,10 +219,10 @@ class WebAuthnController extends Controller
     }
 
     #[IsGranted(AccountActions::ConfirmIdentity->value)]
+    #[IsCsrfTokenValid('webauthn')]
     #[Route('/profile/security/keys/verify', name: 'user_webauthn_verify', methods: ['POST'])]
     public function verify(Request $request, #[CurrentUser] User $user, SecondFactorProofStore $proofs): Response
     {
-        $this->checkCsrf($request);
         $returnUrl = $this->resolveSignedReturnUrl($request, 'user_webauthn_manage');
 
         try {
@@ -259,10 +256,9 @@ class WebAuthnController extends Controller
 
     #[Route('/2fa/webauthn/options', name: 'webauthn_login_options', methods: ['POST'])]
     #[IsGranted('IS_AUTHENTICATED_2FA_IN_PROGRESS')]
-    public function loginOptions(Request $request, TokenStorageInterface $tokens): JsonResponse
+    #[IsCsrfTokenValid('webauthn')]
+    public function loginOptions(TokenStorageInterface $tokens): JsonResponse
     {
-        $this->checkCsrf($request);
-
         $token = $tokens->getToken();
 
         if (!$token instanceof TwoFactorTokenInterface || !$token->getUser() instanceof User
@@ -319,12 +315,5 @@ class WebAuthnController extends Controller
         $this->logger->error('Hardware security key enrollment blocked: '.$e->getMessage(), ['exception' => $e]);
 
         return $this->json(['error' => $this->translator->trans('webauthn.error.metadata_unavailable')], Response::HTTP_SERVICE_UNAVAILABLE);
-    }
-
-    private function checkCsrf(Request $request): void
-    {
-        if (!$this->isCsrfTokenValid('webauthn', $request->request->getString('_token'))) {
-            throw $this->createAccessDeniedException();
-        }
     }
 }

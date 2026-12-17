@@ -52,6 +52,7 @@ use Symfony\Component\HttpKernel\Exception\ServiceUnavailableHttpException;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Core\Exception\BadCredentialsException;
 use Symfony\Component\Security\Http\Attribute\CurrentUser;
+use Symfony\Component\Security\Http\Attribute\IsCsrfTokenValid;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 
 /**
@@ -208,10 +209,10 @@ class SupportController extends Controller
     }
 
     #[IsGranted(AdminActions::HandleSupportRequests->value)]
+    #[IsCsrfTokenValid(self::CSRF_TOKEN_ID, tokenKey: 'token')]
     #[Route(path: '/admin/support/{publicId}/note', name: 'admin_support_request_note', methods: ['POST'])]
     public function addNote(Request $req, string $publicId, #[CurrentUser] User $actor): RedirectResponse
     {
-        $this->assertCsrf($req);
         $request = $this->findRequest($publicId);
 
         $contents = trim($req->request->getString('contents'));
@@ -234,10 +235,10 @@ class SupportController extends Controller
     }
 
     #[IsGranted(AdminActions::HandleSupportRequests->value)]
+    #[IsCsrfTokenValid(self::CSRF_TOKEN_ID, tokenKey: 'token')]
     #[Route(path: '/admin/support/{publicId}/reply', name: 'admin_support_request_reply', methods: ['POST'])]
     public function reply(Request $req, string $publicId, #[CurrentUser] User $actor): RedirectResponse
     {
-        $this->assertCsrf($req);
         $request = $this->findRequest($publicId);
 
         $contents = trim($req->request->getString('contents'));
@@ -262,10 +263,10 @@ class SupportController extends Controller
     }
 
     #[IsGranted(AdminActions::HandleSupportRequests->value)]
+    #[IsCsrfTokenValid(self::CSRF_TOKEN_ID, tokenKey: 'token')]
     #[Route(path: '/admin/support/{publicId}/status', name: 'admin_support_request_status', methods: ['POST'])]
     public function changeStatus(Request $req, string $publicId, #[CurrentUser] User $actor): RedirectResponse
     {
-        $this->assertCsrf($req);
         $request = $this->findRequest($publicId);
 
         $status = SupportRequestStatus::tryFrom($req->request->getString('status'));
@@ -295,11 +296,10 @@ class SupportController extends Controller
      * nuanced, such as keeping an existing maintainer on.
      */
     #[IsGranted(AdminActions::HandleSupportRequests->value)]
+    #[IsCsrfTokenValid(self::CSRF_TOKEN_ID, tokenKey: 'token')]
     #[Route(path: '/admin/support/{publicId}/transfer-package', name: 'admin_support_request_transfer_package', methods: ['POST'])]
     public function transferPackage(Request $req, string $publicId, #[CurrentUser] User $actor, PackageManager $packageManager): RedirectResponse
     {
-        $this->assertCsrf($req);
-
         $request = $this->findRequest($publicId);
         $redirect = $this->redirectToRoute('admin_support_request', ['publicId' => $publicId]);
 
@@ -359,12 +359,11 @@ class SupportController extends Controller
 
     /** Role-gated like the package page's unfreeze route, as there is no PackageActions case for it. */
     #[IsGranted(AdminActions::HandleSupportRequests->value)]
+    #[IsGranted('ROLE_DISABLE_PACKAGES')]
+    #[IsCsrfTokenValid(self::CSRF_TOKEN_ID, tokenKey: 'token')]
     #[Route(path: '/admin/support/{publicId}/unfreeze-package', name: 'admin_support_request_unfreeze_package', methods: ['POST'])]
     public function unfreezePackage(Request $req, string $publicId, #[CurrentUser] User $actor, PackageManager $packageManager): RedirectResponse
     {
-        $this->denyAccessUnlessGranted('ROLE_DISABLE_PACKAGES');
-        $this->assertCsrf($req);
-
         $request = $this->findRequest($publicId);
         $redirect = $this->redirectToRoute('admin_support_request', ['publicId' => $publicId]);
 
@@ -425,11 +424,10 @@ class SupportController extends Controller
 
     /** Irreversible, so everything is re-checked here rather than trusted from filing time. */
     #[IsGranted(AdminActions::HandleSupportRequests->value)]
+    #[IsCsrfTokenValid(self::CSRF_TOKEN_ID, tokenKey: 'token')]
     #[Route(path: '/admin/support/{publicId}/delete-package', name: 'admin_support_request_delete_package', methods: ['POST'])]
     public function deletePackage(Request $req, string $publicId, #[CurrentUser] User $actor, PackageManager $packageManager): RedirectResponse
     {
-        $this->assertCsrf($req);
-
         $request = $this->findRequest($publicId);
         $redirect = $this->redirectToRoute('admin_support_request', ['publicId' => $publicId]);
 
@@ -484,17 +482,16 @@ class SupportController extends Controller
      * Disables all second factors, tells the requester it was granted, and closes the task in
      * one POST.
      */
-    // Keep existing admin forms usable across deployment
     #[IsGranted(AdminActions::HandleSupportRequests->value)]
+    // Seeing the queue is not enough; this is the capability that actually hands out access.
+    // Declared before the token check so a missing role reports as denied rather than as a bad token.
+    #[IsGranted('ROLE_DISABLE_2FA')]
+    #[IsCsrfTokenValid(self::CSRF_TOKEN_ID, tokenKey: 'token')]
+    // Keep existing admin forms usable across deployment
     #[Route(path: '/admin/support/{publicId}/grant-totp-reset', name: 'admin_support_request_grant_totp_reset_legacy', methods: ['POST'])]
     #[Route(path: '/admin/support/{publicId}/grant-second-factor-reset', name: 'admin_support_request_grant_second_factor_reset', methods: ['POST'])]
     public function grantSecondFactorReset(Request $req, string $publicId, #[CurrentUser] User $actor, SecondFactorManager $secondFactors): RedirectResponse
     {
-        // Seeing the queue is not enough; this is the capability that actually hands out access.
-        // Checked before the token so a missing role reports as denied rather than as a bad token.
-        $this->denyAccessUnlessGranted('ROLE_DISABLE_2FA');
-        $this->assertCsrf($req);
-
         $request = $this->findRequest($publicId);
         $redirect = $this->redirectToRoute('admin_support_request', ['publicId' => $publicId]);
 
@@ -586,13 +583,12 @@ class SupportController extends Controller
      * cascades), then confirms it to the user by mail.
      */
     #[IsGranted(AdminActions::HandleSupportRequests->value)]
+    // The same role the profile page's delete button requires for someone else's account
+    #[IsGranted('ROLE_ADMIN')]
+    #[IsCsrfTokenValid(self::CSRF_TOKEN_ID, tokenKey: 'token')]
     #[Route(path: '/admin/support/{publicId}/delete-account', name: 'admin_support_request_delete_account', methods: ['POST'])]
     public function deleteAccount(Request $req, string $publicId): RedirectResponse
     {
-        // The same role the profile page's delete button requires for someone else's account.
-        $this->denyAccessUnlessGranted('ROLE_ADMIN');
-        $this->assertCsrf($req);
-
         $request = $this->findRequest($publicId);
         $redirect = $this->redirectToRoute('admin_support_request', ['publicId' => $publicId]);
 
@@ -841,12 +837,5 @@ class SupportController extends Controller
         }
 
         return $enum::tryFrom($value) ?? throw new BadRequestHttpException('Unknown '.$key);
-    }
-
-    private function assertCsrf(Request $req): void
-    {
-        if (!$this->isCsrfTokenValid(self::CSRF_TOKEN_ID, $req->request->getString('token'))) {
-            throw new BadRequestHttpException('Invalid CSRF token');
-        }
     }
 }

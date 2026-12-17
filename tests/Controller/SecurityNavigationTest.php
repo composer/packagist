@@ -254,6 +254,10 @@ class SecurityNavigationTest extends IntegrationTestCase
         self::assertStringStartsWith('Authenticator app - ', $crawler->filter('title')->text());
         self::assertTrue($this->user->isTotpAuthenticationEnabled());
         self::assertSame('/profile/security/authenticator', $crawler->selectLink('Keep authenticator app')->attr('href'));
+        $this->client->request('POST', '/users/alice/totp/disable', ['token' => 'invalid']);
+        self::assertResponseStatusCodeSame(403);
+        self::getEM()->clear();
+        self::assertTrue(self::getEM()->find(User::class, $this->user->getId())?->isTotpAuthenticationEnabled());
         $this->client->submit($crawler->selectButton('Remove authenticator app')->form());
         self::assertResponseRedirects('/users/alice/totp/');
         $this->client->followRedirect();

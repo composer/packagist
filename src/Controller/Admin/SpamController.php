@@ -26,9 +26,9 @@ use Pagerfanta\Pagerfanta;
 use Symfony\Component\HttpFoundation\RedirectResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
-use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Csrf\CsrfTokenManagerInterface;
+use Symfony\Component\Security\Http\Attribute\IsCsrfTokenValid;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 
 #[IsGranted('ROLE_DISABLE_PACKAGES')]
@@ -113,14 +113,12 @@ class SpamController extends Controller
     }
 
     #[IsGranted(AdminActions::MarkPackageNotSpam->value)]
+    #[IsCsrfTokenValid('mark_safe', tokenKey: 'token')]
     #[Route(path: '/admin/spam/nospam', name: 'mark_nospam', defaults: ['_format' => 'html'], methods: ['POST'])]
     public function markSafeAction(Request $req): RedirectResponse
     {
         /** @var string[] $vendors */
         $vendors = array_filter($req->request->all('vendor'), static fn ($vendor) => $vendor !== '' && $vendor !== null);
-        if (!$this->isCsrfTokenValid('mark_safe', $req->request->getString('token'))) {
-            throw new BadRequestHttpException('Invalid CSRF token');
-        }
 
         $repo = $this->getEM()->getRepository(Vendor::class);
         foreach ($vendors as $vendor) {

@@ -53,6 +53,7 @@ use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInterface;
 use Symfony\Component\Security\Core\Exception\BadCredentialsException;
 use Symfony\Component\Security\Http\Attribute\CurrentUser;
+use Symfony\Component\Security\Http\Attribute\IsCsrfTokenValid;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 use Symfony\Component\Security\Http\Event\LogoutEvent;
 use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
@@ -354,11 +355,11 @@ class UserController extends Controller
     }
 
     #[IsGranted(AccountActions::RegenerateBackupCode->value)]
+    #[IsCsrfTokenValid('regenerate_backup_code')]
     #[Route('/profile/security/backup-code', name: 'user_regenerate_backup_code', methods: ['POST'])]
     public function regenerateBackupCode(Request $request, #[CurrentUser] User $user, SecondFactorManager $secondFactors): Response
     {
-        if (!$this->isCsrfTokenValid('regenerate_backup_code', $request->request->getString('_token'))
-            || !$secondFactors->canUseBackupCodes($user) || !$user->hasSecondFactorAuthenticationEnabled()) {
+        if (!$secondFactors->canUseBackupCodes($user) || !$user->hasSecondFactorAuthenticationEnabled()) {
             throw $this->createAccessDeniedException();
         }
 
@@ -503,6 +504,7 @@ class UserController extends Controller
     }
 
     #[IsGranted(AccountActions::DisableTotp->value, 'user')]
+    #[IsCsrfTokenValid('disable_totp', tokenKey: 'token', methods: ['POST'])]
     #[Route(path: '/users/{name}/totp/disable', name: 'user_totp_disable', methods: ['GET', 'POST'])]
     public function disableTotpAuthAction(Request $req, #[VarName('name')] User $user, #[CurrentUser] User $loggedUser, TotpAuthManager $authManager): Response
     {
@@ -520,10 +522,6 @@ class UserController extends Controller
         }
 
         if ($req->isMethod('POST')) {
-            if (!$this->isCsrfTokenValid('disable_totp', $req->request->getString('token'))) {
-                throw $this->createAccessDeniedException('Invalid CSRF token.');
-            }
-
             try {
                 $authManager->disableTotpAuthentication($user, $loggedUser, $user->getId() === $loggedUser->getId() ? 'Manually disabled' : 'Disabled on request from user');
             } catch (BadCredentialsException|ServiceUnavailableHttpException $e) {

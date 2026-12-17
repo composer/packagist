@@ -622,6 +622,29 @@ class AdvancedAccountProtectionControllerTest extends IntegrationTestCase
         self::assertContains('Advanced Account Protection turned off for your Packagist.org account', $subjects);
     }
 
+    public function testTurningItOnOrOffRefusesAnInvalidCsrfToken(): void
+    {
+        $user = $this->createAccount(protected: false);
+        $this->client->loginUser($user);
+        $this->prove($user);
+
+        foreach (['invalid', null] as $token) {
+            $this->client->request('POST', '/profile/security/advanced-account-protection/enable', $token === null ? [] : ['_token' => $token]);
+            self::assertResponseStatusCodeSame(403);
+        }
+        self::assertFalse($this->freshUser($user)->hasAdvancedAccountProtection());
+
+        $protected = $this->createAccount(protected: true, username: 'other');
+        $this->client->loginUser($protected);
+        $this->prove($protected);
+
+        foreach (['invalid', null] as $token) {
+            $this->client->request('POST', '/profile/security/advanced-account-protection/disable', $token === null ? [] : ['_token' => $token]);
+            self::assertResponseStatusCodeSame(403);
+        }
+        self::assertTrue($this->freshUser($protected)->hasAdvancedAccountProtection());
+    }
+
     public function testKeysCanBeRemovedDownToTheLastOne(): void
     {
         $user = $this->createAccount(protected: true);

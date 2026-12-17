@@ -45,6 +45,7 @@ use Symfony\Component\HttpKernel\KernelEvents;
 use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
 use Symfony\Component\Security\Core\Authentication\Token\RememberMeToken;
 use Symfony\Component\Security\Core\Exception\BadCredentialsException;
+use Symfony\Component\Security\Csrf\TokenStorage\SessionTokenStorage;
 use Webauthn\MetadataService\Statement\StatusReport;
 
 class WebAuthnControllerTest extends IntegrationTestCase
@@ -1244,8 +1245,20 @@ class WebAuthnControllerTest extends IntegrationTestCase
         self::assertInstanceOf(RememberMeToken::class, self::getContainer()->get('security.token_storage')->getToken());
         self::assertSelectorNotExists('form[data-webauthn="register"]');
         self::assertSelectorTextContains('a[href="/login/"]', 'Sign in again to add your first key');
+
+        // Signing back in from the remember-me cookie clears the session's CSRF tokens, so the stale one sends the user to log in
         $this->client->request('POST', $path, [
             '_token' => $this->csrf, 'name' => 'My key', 'kind' => $kind, 'credential' => $credential,
+        ]);
+        self::assertResponseRedirects('/login/');
+
+        // The page renders no enrollment form, so plant a valid token to reach the session strength check
+        $session = $this->client->getSession();
+        self::assertNotNull($session);
+        $session->set(SessionTokenStorage::SESSION_NAMESPACE.'/webauthn', 'remembered-session-token');
+        $session->save();
+        $this->client->request('POST', $path, [
+            '_token' => 'remembered-session-token', 'name' => 'My key', 'kind' => $kind, 'credential' => $credential,
         ]);
         self::assertResponseRedirects('/login/');
         self::getEM()->clear();

@@ -38,6 +38,7 @@ use Doctrine\DBAL\Connection;
 use PHPUnit\Framework\Attributes\TestWith;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\HttpKernel\KernelEvents;
+use Symfony\Component\Security\Csrf\TokenStorage\SessionTokenStorage;
 
 class SupportControllerTest extends IntegrationTestCase
 {
@@ -414,7 +415,7 @@ class SupportControllerTest extends IntegrationTestCase
         $this->client->loginUser($admin);
         $this->client->request('POST', '/admin/support/'.$request->publicId.'/status', ['status' => 'closed']);
 
-        self::assertSame(400, $this->client->getResponse()->getStatusCode());
+        self::assertSame(403, $this->client->getResponse()->getStatusCode());
         self::assertSame(SupportRequestStatus::Open, $this->reload($request)->status);
     }
 
@@ -819,7 +820,7 @@ class SupportControllerTest extends IntegrationTestCase
         $this->store($moderator);
 
         $this->client->loginUser($moderator);
-        $this->client->request('POST', '/admin/support/'.$request->publicId.'/delete-account', ['token' => 'irrelevant']);
+        $this->client->request('POST', '/admin/support/'.$request->publicId.'/delete-account', ['token' => $this->plantCsrfToken()]);
 
         self::assertSame(403, $this->client->getResponse()->getStatusCode());
         self::getEM()->clear();
@@ -991,7 +992,7 @@ class SupportControllerTest extends IntegrationTestCase
         $this->store($intruder);
 
         $this->client->loginUser($intruder);
-        $this->client->request('POST', '/admin/support/'.$request->publicId.'/unfreeze-package', ['package' => 'frosty/one']);
+        $this->client->request('POST', '/admin/support/'.$request->publicId.'/unfreeze-package', ['package' => 'frosty/one', 'token' => $this->plantCsrfToken()]);
 
         $this->assertResponseStatusCodeSame(403);
     }
@@ -1199,6 +1200,19 @@ class SupportControllerTest extends IntegrationTestCase
      * Reads the token out of the rendered form, the way a browser does. The token storage is
      * session-backed, so it cannot be minted outside a request.
      */
+    /**
+     * A valid token for users the request page shows no form to, so only their role can refuse the action.
+     */
+    private function plantCsrfToken(): string
+    {
+        $session = $this->client->getSession();
+        self::assertNotNull($session);
+        $session->set(SessionTokenStorage::SESSION_NAMESPACE.'/admin_support', 'planted-token');
+        $session->save();
+
+        return 'planted-token';
+    }
+
     private function csrfTokenFor(SupportRequest $request): string
     {
         $crawler = $this->client->request('GET', '/admin/support/'.$request->publicId);

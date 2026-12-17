@@ -265,4 +265,27 @@ class ProfileControllerTest extends IntegrationTestCase
         $this->assertNotEquals($token, $user->getApiToken());
         $this->assertNotEquals($safeToken, $user->getSafeApiToken());
     }
+
+    public function testTokenRotateWithInvalidCsrfTokenKeepsTokensAndShowsError(): void
+    {
+        $user = self::createUser();
+        $this->store($user);
+
+        $token = $user->getApiToken();
+        $safeToken = $user->getSafeApiToken();
+
+        $this->client->loginUser($user);
+        $this->client->request('POST', '/profile/token/rotate', ['token' => 'invalid']);
+        $this->assertResponseRedirects('/profile/');
+
+        $this->client->followRedirect();
+        $this->assertSelectorTextContains('.alert', 'Invalid csrf token, try again.');
+
+        $em = self::getEM();
+        $em->clear();
+        $user = $em->getRepository(User::class)->find($user->getId());
+        $this->assertNotNull($user);
+        $this->assertSame($token, $user->getApiToken());
+        $this->assertSame($safeToken, $user->getSafeApiToken());
+    }
 }
