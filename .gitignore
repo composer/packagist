@@ -5,6 +5,8 @@
 /salt.sh
 /node_modules/
 web/packages*.json
+/web/security-advisories.json
+/web/security-advisories.json.gz
 web/providers-*.json
 /web/p
 /web/p2

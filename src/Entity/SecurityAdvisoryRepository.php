@@ -233,6 +233,26 @@ class SecurityAdvisoryRepository extends ServiceEntityRepository
     }
 
     /**
+     * @return array<string, array<string, string>> Package name => advisory ID => affected versions
+     */
+    public function getAdvisorySummary(): array
+    {
+        $rows = $this->getEntityManager()->getConnection()->iterateAssociative(
+            'SELECT packageName, packagistAdvisoryId, affectedVersions
+             FROM security_advisory
+             WHERE blockedReason IS NULL
+             ORDER BY id DESC'
+        );
+
+        $summary = [];
+        foreach ($rows as $row) {
+            $summary[$row['packageName']][$row['packagistAdvisoryId']] = $row['affectedVersions'];
+        }
+
+        return $summary;
+    }
+
+    /**
      * @param string[] $packageNames
      *
      * @return array<string, array<array{advisoryId: string, affectedVersions: string}>>

@@ -107,6 +107,75 @@ class V2DumperTest extends IntegrationTestCase
         $this->assertSame(1606210610, filemtime($packagesJson.'.gz'));
     }
 
+    public function testAdvisorySummaryReflectsBlocksAndWithdrawals(): void
+    {
+        $first = $this->createSummaryAdvisory('GHSA-test-1234-5678', '<1.0');
+        $second = $this->createSummaryAdvisory('GHSA-test-1234-5679', '>=2.0,<2.1');
+        $this->store($first, $second);
+
+        $this->dumper->dumpRoot();
+        $root = json_decode((string) file_get_contents($this->webDir.'/packages.json'), true);
+        self::assertStringEndsWith('/security-advisories.json', $root['security-advisories']['summary-url']);
+        $path = $this->webDir.'/security-advisories.json';
+        $json = (string) file_get_contents($path);
+        self::assertSame($json, gzdecode((string) file_get_contents($path.'.gz')));
+        self::assertEquals(['advisories' => ['acme/package' => [
+            $first->getPackagistAdvisoryId() => '<1.0',
+            $second->getPackagistAdvisoryId() => '>=2.0,<2.1',
+        ]]], json_decode($json, true));
+
+        $first->block('Incorrect version constraint');
+        $this->getEM()->remove($second);
+        $this->getEM()->flush();
+        $this->dumper->dumpRoot();
+        self::assertSame('{"advisories":{}}', file_get_contents($path));
+
+        $first->unblock();
+        $this->getEM()->flush();
+        $this->dumper->dumpRoot();
+        self::assertSame(['advisories' => ['acme/package' => [
+            $first->getPackagistAdvisoryId() => '<1.0',
+        ]]], json_decode((string) file_get_contents($path), true));
+    }
+
+    private function createSummaryAdvisory(string $id, string $constraint): SecurityAdvisory
+    {
+        return new SecurityAdvisory(new RemoteSecurityAdvisory(
+            $id, 'Test advisory', 'acme/package', $constraint, 'https://example.com/advisory', null,
+            new \DateTimeImmutable('2024-01-01'), 'https://packagist.org', [], 'test-source', null,
+        ), 'test-source');
+    }
+
+    public function testFailedSummaryPurgeIsRetriedBeforeAdvertisingTheSummary(): void
+    {
+        $cdn = $this->createStub(CdnClient::class);
+        $uploads = [];
+        $cdn->method('uploadMetadata')->willReturnCallback(static function (string $path) use (&$uploads): int {
+            $uploads[] = $path;
+
+            return 16062106090001;
+        });
+        $cdn->method('purgeMetadataCache')->willReturnCallback(static function (string $path) use (&$uploads): bool {
+            if ($path === 'security-advisories.json' && \count($uploads) === 1) {
+                throw new \RuntimeException('Purge failed');
+            }
+
+            return true;
+        });
+        $this->rebuildDumper($cdn);
+        $this->dumper->dumpRoot();
+        $root = json_decode((string) file_get_contents($this->webDir.'/packages.json'), true);
+        self::assertArrayNotHasKey('summary-url', $root['security-advisories']);
+        self::assertTrue($root['security-advisories']['metadata']);
+        self::assertArrayHasKey('api-url', $root['security-advisories']);
+
+        $this->dumper->dumpRoot();
+        $root = json_decode((string) file_get_contents($this->webDir.'/packages.json'), true);
+        self::assertArrayHasKey('summary-url', $root['security-advisories']);
+        $this->dumper->dumpRoot();
+        self::assertSame(['security-advisories.json', 'packages.json', 'security-advisories.json', 'packages.json'], $uploads);
+    }
+
     public function testDumpPackageMetadata(): void
     {
         $package = self::createPackage('acme/package', 'https://example.com/acme/package');
