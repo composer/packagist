@@ -19,8 +19,8 @@ use App\Service\Locker;
 use App\Service\Spam\FeatureExtractor;
 use App\Service\Spam\SpamClassifier;
 use App\Tests\IntegrationTestCase;
+use DataDog\DogStatsd;
 use Doctrine\Persistence\ManagerRegistry;
-use Graze\DogStatsD\Client;
 use Psr\Log\NullLogger;
 use Symfony\Component\Console\Tester\CommandTester;
 
@@ -37,7 +37,7 @@ class TriageSpamQueueCommandTest extends IntegrationTestCase
             new SpamClassifier(new FeatureExtractor(), new NullLogger(), $modelFile),
             $container->get(Locker::class),
             new NullLogger(),
-            $container->get(Client::class),
+            $container->get(DogStatsd::class),
         );
 
         return new CommandTester($command);

@@ -186,7 +186,7 @@ class IndexPackagesCommandTest extends IntegrationTestCase
             self::getService(DownloadManager::class),
             self::getService(FavoriteManager::class),
             (string) self::getContainer()->getParameter('kernel.cache_dir'),
-            self::getService(\Graze\DogStatsD\Client::class),
+            self::getService(\DataDog\DogStatsd::class),
         );
         // the command reads the -v option, which only exists once the application definition is merged
         new Application()->addCommand($command);

@@ -54,7 +54,7 @@ class IndexPackagesCommand extends Command
         private DownloadManager $downloadManager,
         private FavoriteManager $favoriteManager,
         private string $cacheDir,
-        private \Graze\DogStatsD\Client $statsd,
+        private \DataDog\DogStatsd $statsd,
     ) {
         parent::__construct();
     }
@@ -102,7 +102,7 @@ class IndexPackagesCommand extends Command
             }
             $packages = [['id' => $packageEntity->getId()]];
         } elseif ($indexAll) {
-            $this->statsd->increment('nightly_job.start', 1, 1, ['job' => 'index-packages']);
+            $this->statsd->increment('nightly_job.start', tags: ['job' => 'index-packages']);
 
             $packages = $this->getEM()->getConnection()->fetchAllAssociative('SELECT id FROM package ORDER BY id ASC');
         } else {
@@ -178,7 +178,7 @@ class IndexPackagesCommand extends Command
 
         $this->locker->unlockCommand(__CLASS__);
         if ($indexAll) {
-            $this->statsd->increment('nightly_job.end', 1, 1, ['job' => 'index-packages']);
+            $this->statsd->increment('nightly_job.end', tags: ['job' => 'index-packages']);
         }
 
         return Command::SUCCESS;

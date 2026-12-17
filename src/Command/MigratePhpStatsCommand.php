@@ -36,7 +36,7 @@ class MigratePhpStatsCommand extends Command
         private Locker $locker,
         private ManagerRegistry $doctrine,
         private Client $redis,
-        private \Graze\DogStatsD\Client $statsd,
+        private \DataDog\DogStatsd $statsd,
     ) {
         parent::__construct();
     }
@@ -55,7 +55,7 @@ class MigratePhpStatsCommand extends Command
 
         $signal = SignalHandler::create(null, $this->logger);
 
-        $this->statsd->increment('nightly_job.start', 1, 1, ['job' => 'migrate-php-stats']);
+        $this->statsd->increment('nightly_job.start', tags: ['job' => 'migrate-php-stats']);
 
         try {
             // might be a large-ish dataset coming through here
@@ -120,7 +120,7 @@ class MigratePhpStatsCommand extends Command
             }
         } finally {
             $this->locker->unlockCommand(__CLASS__);
-            $this->statsd->increment('nightly_job.end', 1, 1, ['job' => 'migrate-php-stats']);
+            $this->statsd->increment('nightly_job.end', tags: ['job' => 'migrate-php-stats']);
         }
 
         return Command::SUCCESS;

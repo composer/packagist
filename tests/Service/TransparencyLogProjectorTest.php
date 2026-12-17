@@ -27,10 +27,10 @@ use App\Log\TransparencyLogEventType;
 use App\Log\TransparencyLogScrubber;
 use App\Service\TransparencyLogProjector;
 use App\Tests\IntegrationTestCase;
+use DataDog\DogStatsd as StatsDClient;
 use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\Connection;
 use Doctrine\Persistence\ManagerRegistry;
-use Graze\DogStatsD\Client as StatsDClient;
 use PHPUnit\Framework\Attributes\TestWith;
 use Psr\Log\AbstractLogger;
 use Psr\Log\LoggerInterface;
@@ -913,11 +913,9 @@ class TransparencyLogProjectorTest extends IntegrationTestCase
             /** @var list<string> */
             public array $messages = [];
 
-            protected function sendMessages(array $messages)
+            public function flush($message): void
             {
-                array_push($this->messages, ...$messages);
-
-                return $this;
+                $this->messages[] = $message;
             }
         };
     }

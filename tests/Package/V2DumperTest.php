@@ -29,9 +29,9 @@ use App\Service\CdnClient;
 use App\Service\Locker;
 use App\Service\ReplicaClient;
 use App\Tests\IntegrationTestCase;
+use DataDog\DogStatsd as StatsDClient;
 use Doctrine\DBAL\DriverManager;
 use Doctrine\Persistence\ManagerRegistry;
-use Graze\DogStatsD\Client as StatsDClient;
 use Monolog\Handler\TestHandler;
 use Monolog\Logger;
 use Monolog\LogRecord;
@@ -991,10 +991,8 @@ class V2DumperTest extends IntegrationTestCase
     private function recordingStatsd(array &$increments): StatsDClient
     {
         $statsd = $this->createStub(StatsDClient::class);
-        $statsd->method('increment')->willReturnCallback(static function (string $metric, int $delta = 1, float $rate = 1.0, array $tags = []) use (&$increments, $statsd): StatsDClient {
-            $increments[] = [$metric, $tags];
-
-            return $statsd;
+        $statsd->method('increment')->willReturnCallback(static function (string $metric, float $sampleRate = 1.0, ?array $tags = null) use (&$increments): void {
+            $increments[] = [$metric, $tags ?? []];
         });
 
         return $statsd;

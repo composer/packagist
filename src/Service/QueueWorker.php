@@ -16,9 +16,9 @@ use App\Entity\Job;
 use App\Logger\LogIdProcessor;
 use App\Util\DoctrineTrait;
 use Composer\Util\Http\ResponseWarnings;
+use DataDog\DogStatsd as StatsDClient;
 use Doctrine\DBAL\Exception\RetryableException;
 use Doctrine\Persistence\ManagerRegistry;
-use Graze\DogStatsD\Client as StatsDClient;
 use Monolog\Level;
 use Monolog\Logger;
 use Predis\Client as Redis;
@@ -120,7 +120,7 @@ class QueueWorker
 
         $expectedStart = $job->getExecuteAfter() ?: $job->getCreatedAt();
         $start = microtime(true);
-        $this->statsd->timing('worker.queue.waittime', round(($start - $expectedStart->getTimestamp()) * 1000, 4), [
+        $this->statsd->timing('worker.queue.waittime', round(($start - $expectedStart->getTimestamp()) * 1000, 4), tags: [
             'jobType' => $job->getType(),
         ]);
 
@@ -136,7 +136,7 @@ class QueueWorker
         } catch (\Throwable $e) {
             if ($e instanceof \TypeError) {
                 $this->logger->error('TypeError: '.$e->getMessage(), ['exception' => $e]);
-                $this->statsd->increment('worker.queue.processed', 1, 1, [
+                $this->statsd->increment('worker.queue.processed', tags: [
                     'jobType' => $job->getType(),
                     'status' => 'type_errored',
                 ]);
@@ -149,12 +149,12 @@ class QueueWorker
             ];
         }
 
-        $this->statsd->increment('worker.queue.processed', 1, 1, [
+        $this->statsd->increment('worker.queue.processed', tags: [
             'jobType' => $job->getType(),
             'status' => $result['status'],
         ]);
 
-        $this->statsd->timing('worker.queue.processtime', round((microtime(true) - $start) * 1000, 4), [
+        $this->statsd->timing('worker.queue.processtime', round((microtime(true) - $start) * 1000, 4), tags: [
             'jobType' => $job->getType(),
         ]);
 
