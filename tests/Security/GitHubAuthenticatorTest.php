@@ -64,6 +64,21 @@ class GitHubAuthenticatorTest extends TestCase
         $badge->getUser();
     }
 
+    public function testErrorResponseWhileLoadingUserFailsAuthentication(): void
+    {
+        $client = $this->createStub(GithubClient::class);
+        $client->method('getAccessToken')->willReturn(new AccessToken(['access_token' => 'gho_token']));
+        $client->method('fetchUserFromToken')->willThrowException(new IdentityProviderException('Bad Gateway', 502, '<html>'));
+
+        $passport = $this->createAuthenticator($client)->authenticate(new Request());
+        $badge = $passport->getBadge(UserBadge::class);
+        $this->assertInstanceOf(UserBadge::class, $badge);
+
+        $this->expectException(IdentityProviderAuthenticationException::class);
+        $this->expectExceptionMessage('Bad Gateway');
+        $badge->getUser();
+    }
+
     public function testIdentityProviderErrorKeepsItsOwnMessage(): void
     {
         $client = $this->createStub(GithubClient::class);

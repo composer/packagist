@@ -20,6 +20,8 @@ use GuzzleHttp\Exception\GuzzleException;
 use KnpU\OAuth2ClientBundle\Client\ClientRegistry;
 use KnpU\OAuth2ClientBundle\Client\Provider\GithubClient;
 use KnpU\OAuth2ClientBundle\Security\Authenticator\OAuth2Authenticator;
+use KnpU\OAuth2ClientBundle\Security\Exception\IdentityProviderAuthenticationException;
+use League\OAuth2\Client\Provider\Exception\IdentityProviderException;
 use League\OAuth2\Client\Provider\GithubResourceOwner;
 use Symfony\Component\HttpClient\NoPrivateNetworkHttpClient;
 use Symfony\Component\HttpFoundation\Request;
@@ -193,6 +195,9 @@ class GitHubAuthenticator extends OAuth2Authenticator
         } catch (\UnexpectedValueException|GuzzleException|TransportExceptionInterface $e) {
             // league/oauth2-client throws UnexpectedValueException when GitHub answers with a non-JSON error page
             throw new GitHubUnavailableException($e);
+        } catch (IdentityProviderException $e) {
+            // fetchAccessToken() already converts these, but the calls made from the user loader do not
+            throw new IdentityProviderAuthenticationException($e);
         }
     }
 
