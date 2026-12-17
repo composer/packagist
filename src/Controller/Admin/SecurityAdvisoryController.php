@@ -28,7 +28,7 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 
-#[IsGranted('ROLE_SECURITY_ADVISORY_ADMIN')]
+#[IsGranted('ROLE_ADMIN_SECURITY_ADVISORIES')]
 class SecurityAdvisoryController extends Controller
 {
     public const CSRF_TOKEN_ID = 'admin_security_advisory';

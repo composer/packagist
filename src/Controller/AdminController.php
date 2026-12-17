@@ -32,7 +32,7 @@ class AdminController extends Controller
      *
      * @var list<string>
      */
-    public const ADMIN_ROLES = ['ROLE_ADMIN', 'ROLE_ADMIN_FILTER_LISTS', 'ROLE_SECURITY_ADVISORY_ADMIN', 'ROLE_DISABLE_PACKAGES', 'ROLE_DISABLE_USERS', 'ROLE_ADMIN_ORGS', 'ROLE_AUDITOR', 'ROLE_EDIT_PACKAGES', 'ROLE_DISABLE_2FA', 'ROLE_DELETE_PACKAGES'];
+    public const ADMIN_ROLES = ['ROLE_ADMIN', 'ROLE_ADMIN_FILTER_LISTS', 'ROLE_ADMIN_SECURITY_ADVISORIES', 'ROLE_DISABLE_PACKAGES', 'ROLE_DISABLE_USERS', 'ROLE_ADMIN_ORGS', 'ROLE_AUDITOR', 'ROLE_EDIT_PACKAGES', 'ROLE_DISABLE_2FA', 'ROLE_DELETE_PACKAGES'];
 
     #[Route(path: '/admin/', name: 'admin_index', methods: ['GET'])]
     public function index(AuditRecordRepository $auditRecordRepository, AuditLogDisplayFactory $displayFactory): Response

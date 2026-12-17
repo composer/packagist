@@ -22,7 +22,7 @@ class SecurityAdvisoryControllerTest extends IntegrationTestCase
 {
     public function testListsOnlyBlockedAdvisories(): void
     {
-        $admin = self::createUser('advisoryadmin', 'advisoryadmin@example.org', roles: ['ROLE_SECURITY_ADVISORY_ADMIN']);
+        $admin = self::createUser('advisoryadmin', 'advisoryadmin@example.org', roles: ['ROLE_ADMIN_SECURITY_ADVISORIES']);
         $automatic = $this->advisory('GHSA-aaaa-aaaa-aaaa', 'acme/forms', '<=1.5.0');
         $byAdmin = $this->advisory('GHSA-bbbb-bbbb-bbbb', 'acme/tables', '<1.5.0');
         $byAdmin->block('Disputed by the maintainers');
@@ -47,7 +47,7 @@ class SecurityAdvisoryControllerTest extends IntegrationTestCase
     // js/search.js reads q, query, type and tags off any page's URL and shows package search results
     public function testFilterNamesDoNotCollideWithTheGlobalSearch(): void
     {
-        $admin = self::createUser('advisoryadmin', 'advisoryadmin@example.org', roles: ['ROLE_SECURITY_ADVISORY_ADMIN']);
+        $admin = self::createUser('advisoryadmin', 'advisoryadmin@example.org', roles: ['ROLE_ADMIN_SECURITY_ADVISORIES']);
         $this->store($admin);
 
         $this->client->loginUser($admin);
@@ -64,7 +64,7 @@ class SecurityAdvisoryControllerTest extends IntegrationTestCase
 
     public function testUnblockingFromTheListReturnsToIt(): void
     {
-        $admin = self::createUser('advisoryadmin', 'advisoryadmin@example.org', roles: ['ROLE_SECURITY_ADVISORY_ADMIN']);
+        $admin = self::createUser('advisoryadmin', 'advisoryadmin@example.org', roles: ['ROLE_ADMIN_SECURITY_ADVISORIES']);
         $advisory = $this->advisory('GHSA-bbbb-bbbb-bbbb', 'acme/tables', '<1.5.0');
         $advisory->block('Disputed by the maintainers');
         $this->store($admin, $advisory);
@@ -80,7 +80,7 @@ class SecurityAdvisoryControllerTest extends IntegrationTestCase
 
     public function testBlockingAndUnblockingNeedAConfirmationOnAProtectedAccount(): void
     {
-        $admin = self::createUser('advisoryadmin', 'advisoryadmin@example.org', roles: ['ROLE_SECURITY_ADVISORY_ADMIN']);
+        $admin = self::createUser('advisoryadmin', 'advisoryadmin@example.org', roles: ['ROLE_ADMIN_SECURITY_ADVISORIES']);
         $blocked = $this->advisory('GHSA-bbbb-bbbb-bbbb', 'acme/tables', '<1.5.0');
         $blocked->block('Disputed by the maintainers');
         $published = $this->advisory('GHSA-cccc-cccc-cccc', 'acme/forms', '<1.5.0');

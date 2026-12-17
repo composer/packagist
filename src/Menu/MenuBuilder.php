@@ -79,7 +79,7 @@ class MenuBuilder
                 'extras' => ['safe_label' => true, 'translation_domain' => false],
             ]);
         }
-        if ($this->security->isGranted('ROLE_SECURITY_ADVISORY_ADMIN')) {
+        if ($this->security->isGranted('ROLE_ADMIN_SECURITY_ADVISORIES')) {
             $menu->addChild('Blocked advisories', [
                 'label' => '<span class="icon-shield"></span>Blocked advisories',
                 'route' => 'admin_security_advisories',
