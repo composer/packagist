@@ -114,7 +114,7 @@ class RemoteSecurityAdvisory
     /**
      * Composer reads "<2.0.0" in advisories as "<2.0.0-stable", which includes 2.0.0's pre-releases
      */
-    private static function includePreReleases(string $affectedVersions): string
+    public static function includePreReleases(string $affectedVersions): string
     {
         return Preg::replace('{(?<![<>=!])<\s*(v?\d+(?:\.\d+)*)(?![\w.@+*-])}', '<$1-stable', $affectedVersions);
     }

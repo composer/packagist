@@ -179,3 +179,25 @@ bin/console packagist:webauthn:refresh-metadata
 ```
 
 Run a daily CRON job `bin/console packagist:webauthn:refresh-metadata` to keep the metadata current.
+
+### Experimental advisory index
+
+To compare candidate packages against a full p2 audit, pass
+`--advisory-index` to `packagist:dump-v2` on worker 0. The default root dump
+omits the index. The experiment adds two fields to `security-advisories` in
+`packages.json` after publishing the file.
+
+- `bounds-url` points to a JSON object with a Unix `generated-at` timestamp
+  rounded down to five minutes and a `bounds` map keyed by package name.
+  Each entry gives the greatest affected upper bound across published
+  advisories, including its `<` or `<=` operator. `*` requires a full check.
+- `bounds-sha256` covers the compact JSON encoding of the sorted `bounds`
+  map with unescaped slashes and Unicode. Renewing the timestamp alone
+  leaves the hash unchanged.
+
+If the snapshot exceeds 4,096 packages or 128 KiB before compression,
+the dumper omits both fields. It never advertises a truncated map.
+
+Use this for measurements only. Revalidate both files and discard mismatched
+or expired snapshots. Even a matching pair may predate a newer p2 file.
+Keep the full audit as the source of results when testing a client.

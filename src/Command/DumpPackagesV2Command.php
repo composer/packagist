@@ -56,6 +56,7 @@ class DumpPackagesV2Command extends Command
         $this
             ->setDefinition([
                 new InputOption('force', null, InputOption::VALUE_NONE, 'Force a dump of all packages'),
+                new InputOption('advisory-index', null, InputOption::VALUE_NONE, 'Publish the experimental advisory bounds index for comparison with p2 metadata'),
                 new InputOption('gc', null, InputOption::VALUE_NONE, 'Runs garbage collection of old files'),
                 new InputOption('worker-id', null, InputOption::VALUE_REQUIRED, 'Worker ID for parallel operation (0-based)', 0),
                 new InputOption('num-workers', null, InputOption::VALUE_REQUIRED, 'Total number of parallel workers', 1),
@@ -124,7 +125,7 @@ class DumpPackagesV2Command extends Command
         $iterations = $force ? 1 : 120;
         try {
             if ($workerId === 0) {
-                $this->dumper->dumpRoot($verbose);
+                $this->dumper->dumpRoot($verbose, (bool) $input->getOption('advisory-index'));
             }
 
             while ($iterations--) {

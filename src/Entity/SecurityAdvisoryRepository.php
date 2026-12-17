@@ -232,6 +232,14 @@ class SecurityAdvisoryRepository extends ServiceEntityRepository
         return $advisories;
     }
 
+    /** @return iterable<array{packageName: string, affectedVersions: string}> */
+    public function iteratePublishedConstraints(): iterable
+    {
+        return $this->getEntityManager()->getConnection()->iterateAssociative(
+            'SELECT packageName, affectedVersions FROM security_advisory WHERE blockedReason IS NULL'
+        );
+    }
+
     /**
      * @param string[] $packageNames
      *

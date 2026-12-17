@@ -5,6 +5,8 @@
 /salt.sh
 /node_modules/
 web/packages*.json
+/web/advisory-bounds.json
+/web/advisory-bounds.json.gz
 web/providers-*.json
 /web/p
 /web/p2

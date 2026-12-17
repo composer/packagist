@@ -22,6 +22,7 @@ use App\FilterList\Dump\FilterListSummaryDumper;
 use App\FilterList\FilterLists;
 use App\Log\AuditLogEventType;
 use App\Model\ProviderManager;
+use App\SecurityAdvisory\AdvisoryIndex;
 use App\Service\CdnClient;
 use App\Service\Locker;
 use App\Service\ReplicaClient;
@@ -88,17 +89,16 @@ class V2Dumper
         $this->webDir = $webDir;
     }
 
-    public function dumpRoot(bool $verbose = false): void
+    public function dumpRoot(bool $verbose = false, bool $advisoryIndex = false): void
     {
-        // prepare root file
-        $rootFile = $this->webDir.'/packages.json';
+        $repoUrl = str_replace('https://', 'https://repo.', $this->router->generate('home', [], UrlGeneratorInterface::ABSOLUTE_URL));
         $rootFileContents = [
             'packages' => [],
         ];
 
         $rootFileContents['notify-batch'] = $this->router->generate('track_download_batch', [], UrlGeneratorInterface::ABSOLUTE_URL);
         $rootFileContents['providers-url'] = $this->router->generate('home', []).'p/%package%$%hash%.json';
-        $rootFileContents['metadata-url'] = str_replace('https://', 'https://repo.', $this->router->generate('home', [], UrlGeneratorInterface::ABSOLUTE_URL)).'p2/%package%.json';
+        $rootFileContents['metadata-url'] = $repoUrl.'p2/%package%.json';
         $rootFileContents['metadata-changes-url'] = $this->router->generate('metadata_changes', [], UrlGeneratorInterface::ABSOLUTE_URL);
         $rootFileContents['search'] = $this->router->generate('search_api', [], UrlGeneratorInterface::ABSOLUTE_URL).'?q=%query%&type=%type%';
         $rootFileContents['list'] = $this->router->generate('list', [], UrlGeneratorInterface::ABSOLUTE_URL);
@@ -106,6 +106,12 @@ class V2Dumper
             'metadata' => true, // whether advisories are part of the metadata v2 files
             'api-url' => $this->router->generate('api_security_advisories', [], UrlGeneratorInterface::ABSOLUTE_URL),
         ];
+
+        if ($advisoryIndex && null !== ($hash = $this->dumpAdvisoryIndex())) {
+            $rootFileContents['security-advisories']['bounds-url'] = $repoUrl.AdvisoryIndex::PATH;
+            $rootFileContents['security-advisories']['bounds-sha256'] = $hash;
+        }
+
         $rootFileContents['providers-api'] = str_replace('VND/PKG', '%package%', $this->router->generate('view_providers', ['name' => 'VND/PKG', '_format' => 'json'], UrlGeneratorInterface::ABSOLUTE_URL));
         $rootFileContents['warning'] = 'You are using an outdated version of Composer, which is missing security fixes. Upgrade to the latest Composer 2.x (or the latest 2.2 LTS if you are stuck on PHP 5.3-7.1) by running `composer self-update`. See https://getcomposer.org/download/';
         $rootFileContents['warning-versions'] = '<2.2.30 || >=2.3 <2.10';
@@ -113,13 +119,13 @@ class V2Dumper
         $rootFileContents['filter'] = [
             'metadata' => true,
             'lists' => FilterLists::packagesJsonListConfig(),
-            'summary-url' => str_replace('https://', 'https://repo.', $this->router->generate('home', [], UrlGeneratorInterface::ABSOLUTE_URL)).FilterListSummaryDumper::SUMMARY_PATH,
+            'summary-url' => $repoUrl.FilterListSummaryDumper::SUMMARY_PATH,
         ];
 
         if ($verbose) {
             echo 'Dumping root'.\PHP_EOL;
         }
-        $this->dumpRootFile($rootFile, json_encode($rootFileContents, \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE | \JSON_THROW_ON_ERROR));
+        $this->dumpRootFile('packages.json', json_encode($rootFileContents, \JSON_UNESCAPED_SLASHES | \JSON_UNESCAPED_UNICODE | \JSON_THROW_ON_ERROR));
         $this->statsd->increment('packagist.metadata_dump_root');
     }
 
@@ -363,20 +369,41 @@ class V2Dumper
         $this->redis->zremrangebyscore('metadata-deletes', 0, $time - 1);
     }
 
-    private function dumpRootFile(string $file, string $json): void
+    private function dumpAdvisoryIndex(): ?string
     {
+        try {
+            $rows = $this->getEM()->getRepository(SecurityAdvisory::class)->iteratePublishedConstraints();
+            $index = AdvisoryIndex::build($rows, time());
+            if ($index !== null) {
+                $this->dumpRootFile(AdvisoryIndex::PATH, $index['json']);
+
+                return $index['sha256'];
+            }
+        } catch (\Throwable $e) {
+            // A failed purge must be retried even when the next dump would produce the same bytes.
+            $this->filesystem->remove([$this->webDir.'/'.AdvisoryIndex::PATH, $this->webDir.'/'.AdvisoryIndex::PATH.'.gz']);
+            $this->logger->error('Failed to publish the advisory index', ['exception' => $e]);
+        }
+
+        return null;
+    }
+
+    /** @param non-empty-string $relativePath */
+    private function dumpRootFile(string $relativePath, string $json): void
+    {
+        $file = $this->webDir.'/'.$relativePath;
         if (file_exists($file) && file_get_contents($file) === $json) {
             return;
         }
 
-        $filemtime = (int) ceil($this->writeCdn('packages.json', $json) / 10000);
+        $filemtime = (int) ceil($this->writeCdn($relativePath, $json) / 10000);
 
         $this->writeFileAtomic($file, $json, $filemtime);
         $encoded = gzencode($json, 8);
         \assert(\is_string($encoded));
         $this->writeFileAtomic($file.'.gz', $encoded, $filemtime);
 
-        $this->purgeCdn('packages.json');
+        $this->purgeCdn($relativePath);
     }
 
     private function writeFileAtomic(string $path, string $contents, ?int $mtime = null): void

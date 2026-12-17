@@ -181,6 +181,58 @@ class V2DumperTest extends IntegrationTestCase
         $this->assertSame('>=1.0.0,<2.0.0', $entry['affectedVersions']);
     }
 
+    public function testAdvisoryIndexPublicationAndWithdrawal(): void
+    {
+        $remote = new RemoteSecurityAdvisory(
+            'GHSA-test-1234-5678', 'Test advisory', 'acme/package', '<2.0.0',
+            'https://example.com/advisory', null, new \DateTimeImmutable('2024-01-01'),
+            'https://packagist.org', [], 'test-source', null,
+        );
+        $advisory = new SecurityAdvisory($remote, 'test-source');
+        $this->store($advisory);
+
+        $cdn = $this->createStub(CdnClient::class);
+        $cdn->method('uploadMetadata')->willReturn(16062106090001);
+        $fail = true;
+        $cdn->method('purgeMetadataCache')->willReturnCallback(static function (string $path) use (&$fail): bool {
+            if ($fail && $path === 'advisory-bounds.json') {
+                $fail = false;
+                throw new \RuntimeException('Purge failed');
+            }
+
+            return true;
+        });
+        $this->rebuildDumper($cdn);
+        $dump = function (): array {
+            $this->dumper->dumpRoot(advisoryIndex: true);
+
+            return json_decode((string) file_get_contents($this->webDir.'/packages.json'), true)['security-advisories'];
+        };
+        $this->dumper->dumpRoot();
+        self::assertFileDoesNotExist($this->webDir.'/advisory-bounds.json');
+        $fallback = $dump();
+        self::assertArrayNotHasKey('bounds-url', $fallback);
+        self::assertTrue($fallback['metadata']);
+        self::assertArrayHasKey('api-url', $fallback);
+
+        $config = $dump();
+        self::assertStringEndsWith('/advisory-bounds.json', $config['bounds-url']);
+        self::assertSame(hash('sha256', '{"acme/package":"<2.0.0.0"}'), $config['bounds-sha256']);
+        $path = $this->webDir.'/advisory-bounds.json';
+        self::assertSame(file_get_contents($path), gzdecode((string) file_get_contents($path.'.gz')));
+        self::assertSame(['acme/package' => '<2.0.0.0'], json_decode((string) file_get_contents($path), true)['bounds']);
+
+        $advisory->block('Incorrect version constraint');
+        $this->getEM()->flush();
+        self::assertSame($fallback, $dump());
+        $advisory->unblock();
+        $this->getEM()->flush();
+        self::assertSame($config, $dump());
+        $this->getEM()->remove($advisory);
+        $this->getEM()->flush();
+        self::assertSame($fallback, $dump());
+    }
+
     public function testDumpFilterEntries(): void
     {
         $package = self::createPackage('acme/package', 'https://example.com/acme/package');
