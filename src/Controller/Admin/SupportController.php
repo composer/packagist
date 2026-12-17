@@ -25,6 +25,7 @@ use App\Model\FavoriteManager;
 use App\Model\MaintainerChangeException;
 use App\Model\PackageManager;
 use App\Security\SecondFactorManager;
+use App\Security\Voter\AdminActions;
 use App\Security\Voter\PackageActions;
 use App\Support\Attributes\LostTotpAttributes;
 use App\Support\Attributes\PackageDeletionAttributes;
@@ -51,6 +52,7 @@ use Symfony\Component\HttpKernel\Exception\ServiceUnavailableHttpException;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Core\Exception\BadCredentialsException;
 use Symfony\Component\Security\Http\Attribute\CurrentUser;
+use Symfony\Component\Security\Http\Attribute\IsGranted;
 
 /**
  * The support task queue.
@@ -205,6 +207,7 @@ class SupportController extends Controller
         return $this->render('admin/support/show.html.twig', $context);
     }
 
+    #[IsGranted(AdminActions::HandleSupportRequests->value)]
     #[Route(path: '/admin/support/{publicId}/note', name: 'admin_support_request_note', methods: ['POST'])]
     public function addNote(Request $req, string $publicId, #[CurrentUser] User $actor): RedirectResponse
     {
@@ -230,6 +233,7 @@ class SupportController extends Controller
         return $this->redirectToRoute('admin_support_request', ['publicId' => $publicId]);
     }
 
+    #[IsGranted(AdminActions::HandleSupportRequests->value)]
     #[Route(path: '/admin/support/{publicId}/reply', name: 'admin_support_request_reply', methods: ['POST'])]
     public function reply(Request $req, string $publicId, #[CurrentUser] User $actor): RedirectResponse
     {
@@ -257,6 +261,7 @@ class SupportController extends Controller
         return $this->redirectToRoute('admin_support_request', ['publicId' => $publicId]);
     }
 
+    #[IsGranted(AdminActions::HandleSupportRequests->value)]
     #[Route(path: '/admin/support/{publicId}/status', name: 'admin_support_request_status', methods: ['POST'])]
     public function changeStatus(Request $req, string $publicId, #[CurrentUser] User $actor): RedirectResponse
     {
@@ -289,6 +294,7 @@ class SupportController extends Controller
      * what a transfer request asks for. The package page's own form stays the route for anything more
      * nuanced, such as keeping an existing maintainer on.
      */
+    #[IsGranted(AdminActions::HandleSupportRequests->value)]
     #[Route(path: '/admin/support/{publicId}/transfer-package', name: 'admin_support_request_transfer_package', methods: ['POST'])]
     public function transferPackage(Request $req, string $publicId, #[CurrentUser] User $actor, PackageManager $packageManager): RedirectResponse
     {
@@ -352,6 +358,7 @@ class SupportController extends Controller
     }
 
     /** Role-gated like the package page's unfreeze route, as there is no PackageActions case for it. */
+    #[IsGranted(AdminActions::HandleSupportRequests->value)]
     #[Route(path: '/admin/support/{publicId}/unfreeze-package', name: 'admin_support_request_unfreeze_package', methods: ['POST'])]
     public function unfreezePackage(Request $req, string $publicId, #[CurrentUser] User $actor, PackageManager $packageManager): RedirectResponse
     {
@@ -417,6 +424,7 @@ class SupportController extends Controller
     }
 
     /** Irreversible, so everything is re-checked here rather than trusted from filing time. */
+    #[IsGranted(AdminActions::HandleSupportRequests->value)]
     #[Route(path: '/admin/support/{publicId}/delete-package', name: 'admin_support_request_delete_package', methods: ['POST'])]
     public function deletePackage(Request $req, string $publicId, #[CurrentUser] User $actor, PackageManager $packageManager): RedirectResponse
     {
@@ -477,6 +485,7 @@ class SupportController extends Controller
      * one POST.
      */
     // Keep existing admin forms usable across deployment
+    #[IsGranted(AdminActions::HandleSupportRequests->value)]
     #[Route(path: '/admin/support/{publicId}/grant-totp-reset', name: 'admin_support_request_grant_totp_reset_legacy', methods: ['POST'])]
     #[Route(path: '/admin/support/{publicId}/grant-second-factor-reset', name: 'admin_support_request_grant_second_factor_reset', methods: ['POST'])]
     public function grantSecondFactorReset(Request $req, string $publicId, #[CurrentUser] User $actor, SecondFactorManager $secondFactors): RedirectResponse
@@ -576,6 +585,7 @@ class SupportController extends Controller
      * Deletes the requester's account, which also removes this request (support_request.userId
      * cascades), then confirms it to the user by mail.
      */
+    #[IsGranted(AdminActions::HandleSupportRequests->value)]
     #[Route(path: '/admin/support/{publicId}/delete-account', name: 'admin_support_request_delete_account', methods: ['POST'])]
     public function deleteAccount(Request $req, string $publicId): RedirectResponse
     {

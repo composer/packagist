@@ -72,6 +72,10 @@ class SecondFactorManager implements BackupCodeManagerInterface
     #[AsTwigFunction(name: 'can_use_backup_codes')]
     public function canUseBackupCodes(User $user): bool
     {
+        if ($user->hasAdvancedAccountProtection()) {
+            return false;
+        }
+
         // The two-factor challenge token does not carry the account's admin roles
         return !\in_array('ROLE_ADMIN', $this->roles->getReachableRoleNames($user->getRoles()), true);
     }
@@ -137,7 +141,8 @@ class SecondFactorManager implements BackupCodeManagerInterface
     {
         $this->userNotifier->notifyChange(
             $user->getEmail(),
-            reason: 'Support approved a reset and disabled all configured second factors. If you did not request this, contact support immediately.',
+            reason: 'Support approved a reset and disabled all configured second factors. If you did not request this, contact support immediately.'
+                .($user->hasAdvancedAccountProtection() ? ' Advanced Account Protection stays on: add a verified hardware security key to perform sensitive actions again.' : ''),
             subject: 'Two-factor authentication reset on your Packagist.org account',
             username: $user->getUsername(),
         );

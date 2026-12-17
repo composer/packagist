@@ -32,6 +32,7 @@ use App\Form\Type\PackageTransferSupportType;
 use App\Form\Type\PackageUnfreezeSupportType;
 use App\Form\Type\PackageUrlChangeSupportType;
 use App\Form\Type\VendorClaimSupportType;
+use App\Security\Voter\AccountActions;
 use App\Support\Attributes\AccountDeletionAttributes;
 use App\Support\Attributes\LostTotpAttributes;
 use App\Support\Attributes\PackageDeletionAttributes;
@@ -90,6 +91,7 @@ class SupportController extends Controller
     // Keep the previous recovery URL working for existing links
     #[Route(path: '/totp/lost', name: 'support_lost_totp_legacy', methods: ['GET', 'POST'])]
     #[Route(path: '/2fa/lost', name: 'support_lost_second_factor', methods: ['GET', 'POST'])]
+    #[IsGranted('IS_AUTHENTICATED_2FA_IN_PROGRESS')]
     public function lostSecondFactor(Request $req, TokenStorageInterface $tokenStorage, SupportRiskAssessor $riskAssessor): Response
     {
         $user = $this->userFromTwoFactorToken($tokenStorage);
@@ -155,6 +157,7 @@ class SupportController extends Controller
     // Keep cancellation links in emails sent before the TOTP route rename working.
     // TODO: Revisit removing this route in January 2027 once those links are no longer needed.
     #[Route(path: '/contact/cancel-2fa-request/{publicId}', name: 'support_cancel_2fa_request_legacy', methods: ['GET', 'POST'])]
+    #[IsGranted('PUBLIC_ACCESS')]
     public function cancelTotpResetRequest(Request $req, string $publicId): Response
     {
         // The token travels in the query on the GET and in the body on the POST, so read both.
@@ -231,7 +234,7 @@ class SupportController extends Controller
         ]);
     }
 
-    #[IsGranted('ROLE_USER')]
+    #[IsGranted(AccountActions::ContactSupport->value)]
     #[Route(path: '/contact/package-transfer', name: 'support_package_transfer', methods: ['GET', 'POST'])]
     public function packageTransfer(Request $req, #[CurrentUser] User $user): Response
     {
@@ -253,7 +256,7 @@ class SupportController extends Controller
         ]);
     }
 
-    #[IsGranted('ROLE_USER')]
+    #[IsGranted(AccountActions::ContactSupport->value)]
     #[Route(path: '/contact/vendor-claim', name: 'support_vendor_claim', methods: ['GET', 'POST'])]
     public function vendorClaim(Request $req, #[CurrentUser] User $user, PackageRepository $packageRepo): Response
     {
@@ -287,7 +290,7 @@ class SupportController extends Controller
         ]);
     }
 
-    #[IsGranted('ROLE_USER')]
+    #[IsGranted(AccountActions::ContactSupport->value)]
     #[Route(path: '/contact/delete-account', name: 'support_delete_account', methods: ['GET', 'POST'])]
     public function deleteAccount(Request $req, #[CurrentUser] User $user): Response
     {
@@ -321,7 +324,7 @@ class SupportController extends Controller
         ]);
     }
 
-    #[IsGranted('ROLE_USER')]
+    #[IsGranted(AccountActions::ContactSupport->value)]
     #[Route(path: '/contact/unfreeze-package', name: 'support_unfreeze_package', methods: ['GET', 'POST'])]
     public function unfreezePackage(Request $req, #[CurrentUser] User $user, PackageRepository $packageRepo): Response
     {
@@ -367,7 +370,7 @@ class SupportController extends Controller
         ]);
     }
 
-    #[IsGranted('ROLE_USER')]
+    #[IsGranted(AccountActions::ContactSupport->value)]
     #[Route(path: '/contact/package-url-change', name: 'support_package_url_change', methods: ['GET', 'POST'])]
     public function packageUrlChange(Request $req, #[CurrentUser] User $user): Response
     {
@@ -415,7 +418,7 @@ class SupportController extends Controller
         ]);
     }
 
-    #[IsGranted('ROLE_USER')]
+    #[IsGranted(AccountActions::ContactSupport->value)]
     #[Route(path: '/contact/delete-packages', name: 'support_delete_packages', methods: ['GET', 'POST'])]
     public function deletePackages(Request $req, #[CurrentUser] User $user): Response
     {

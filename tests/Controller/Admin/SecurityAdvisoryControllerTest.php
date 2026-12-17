@@ -78,6 +78,40 @@ class SecurityAdvisoryControllerTest extends IntegrationTestCase
         self::assertCount(0, $crawler->filter('tr[data-advisory]'));
     }
 
+    public function testBlockingAndUnblockingNeedAConfirmationOnAProtectedAccount(): void
+    {
+        $admin = self::createUser('advisoryadmin', 'advisoryadmin@example.org', roles: ['ROLE_SECURITY_ADVISORY_ADMIN']);
+        $blocked = $this->advisory('GHSA-bbbb-bbbb-bbbb', 'acme/tables', '<1.5.0');
+        $blocked->block('Disputed by the maintainers');
+        $published = $this->advisory('GHSA-cccc-cccc-cccc', 'acme/forms', '<1.5.0');
+        $this->store($admin, $blocked, $published);
+        $this->addHardwareKey($admin, 'Key');
+        $admin->enableAdvancedAccountProtection(new \DateTimeImmutable());
+        $this->store($admin);
+
+        $this->client->loginUser($admin);
+        $crawler = $this->client->request('GET', '/admin/security-advisories/');
+        self::assertResponseIsSuccessful();
+        $unblock = $crawler->filter('tr[data-advisory] form')->form();
+
+        $this->client->submit($unblock);
+        self::assertResponseRedirects();
+        self::assertStringStartsWith('/profile/security/confirm', (string) $this->client->getResponse()->headers->get('Location'));
+        $this->client->request('POST', '/admin/security-advisories/'.$published->getPackagistAdvisoryId().'/block', ['reason' => 'Disputed']);
+        self::assertResponseRedirects();
+        self::assertStringStartsWith('/profile/security/confirm', (string) $this->client->getResponse()->headers->get('Location'));
+
+        self::getEM()->clear();
+        self::assertTrue($this->reloadAdvisory($blocked)->isBlocked());
+        self::assertFalse($this->reloadAdvisory($published)->isBlocked());
+
+        $this->proveRecentConfirmation($admin);
+        $this->client->submit($unblock);
+        self::assertResponseRedirects('/admin/security-advisories/');
+        self::getEM()->clear();
+        self::assertFalse($this->reloadAdvisory($blocked)->isBlocked());
+    }
+
     public function testDeniedWithoutTheSecurityAdvisoryAdminRole(): void
     {
         $mod = self::createUser('pkgmod', 'pkgmod@example.org', roles: ['ROLE_DISABLE_PACKAGES']);
@@ -99,6 +133,14 @@ class SecurityAdvisoryControllerTest extends IntegrationTestCase
         sort($ids);
 
         return $ids;
+    }
+
+    private function reloadAdvisory(SecurityAdvisory $advisory): SecurityAdvisory
+    {
+        $reloaded = self::getEM()->getRepository(SecurityAdvisory::class)->find($advisory->getId());
+        self::assertNotNull($reloaded);
+
+        return $reloaded;
     }
 
     private function advisory(string $id, string $packageName, string $affectedVersions): SecurityAdvisory

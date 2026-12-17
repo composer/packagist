@@ -209,6 +209,8 @@ class SupportRiskAssessor
             AuditLogEventType::GitHubDisconnectedFromUser,
             AuditLogEventType::TotpAuthenticationActivated,
             AuditLogEventType::TotpAuthenticationDeactivated,
+            AuditLogEventType::AdvancedAccountProtectionEnabled,
+            AuditLogEventType::AdvancedAccountProtectionDisabled,
             AuditLogEventType::WebAuthnCredentialAdded,
             AuditLogEventType::WebAuthnCredentialDeleted,
             AuditLogEventType::UserFrozen,

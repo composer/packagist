@@ -26,6 +26,7 @@ use App\Form\Model\FilterListEntryBulkRequest;
 use App\Form\Model\FilterListEntryRequest;
 use App\Form\Type\FilterListEntryBulkType;
 use App\Form\Type\FilterListEntryType;
+use App\Security\Voter\AdminActions;
 use Pagerfanta\Doctrine\ORM\QueryAdapter;
 use Pagerfanta\Pagerfanta;
 use Symfony\Component\HttpFoundation\RedirectResponse;
@@ -105,6 +106,7 @@ class FilterListController extends Controller
         ]);
     }
 
+    #[IsGranted(AdminActions::ManageFilterLists->value)]
     #[Route(path: '/admin/filter-lists/new', name: 'admin_filter_list_new', methods: ['GET', 'POST'])]
     public function new(Request $request): Response
     {
@@ -138,6 +140,7 @@ class FilterListController extends Controller
         ]);
     }
 
+    #[IsGranted(AdminActions::ManageFilterLists->value)]
     #[Route(path: '/admin/filter-lists/{publicId}/edit', name: 'admin_filter_list_edit', methods: ['GET', 'POST'])]
     public function edit(Request $request, string $publicId, AuditRecordRepository $auditRecordRepository, AuditLogDisplayFactory $auditLogDisplayFactory, #[CurrentUser] User $user): Response
     {
@@ -182,6 +185,7 @@ class FilterListController extends Controller
         ]);
     }
 
+    #[IsGranted(AdminActions::ManageFilterLists->value)]
     #[Route(path: '/admin/filter-lists/{publicId}/disable', name: 'admin_filter_list_disable', methods: ['POST'])]
     public function disable(Request $request, string $publicId, #[CurrentUser] User $user): RedirectResponse
     {
@@ -206,6 +210,7 @@ class FilterListController extends Controller
         return $this->redirectToRoute('admin_filter_lists');
     }
 
+    #[IsGranted(AdminActions::ManageFilterLists->value)]
     #[Route(path: '/admin/filter-lists/{publicId}/enable', name: 'admin_filter_list_enable', methods: ['POST'])]
     public function enable(Request $request, string $publicId, #[CurrentUser] User $user): RedirectResponse
     {
@@ -230,6 +235,7 @@ class FilterListController extends Controller
         return $this->redirectToRoute('admin_filter_lists');
     }
 
+    #[IsGranted(AdminActions::ManageFilterLists->value)]
     #[Route(path: '/admin/filter-lists/bulk', name: 'admin_filter_list_bulk', methods: ['POST'])]
     public function bulk(Request $request, #[CurrentUser] User $user): RedirectResponse
     {

@@ -36,6 +36,19 @@ Check `composer.json` for exact versions.
   without a user, 403 from `ApiAccessDeniedHandler` otherwise
 - Inactive accounts are rejected by `App\Security\UserChecker`, as on the website
 
+## Authorization
+- Authorize what users do through action attributes, not roles: the `*Actions` enums listed in
+  `AdvancedAccountProtectionVoter::ACTION_ENUMS` (`PackageActions`, `OrganizationActions`, `AccountActions`,
+  `AdminActions`), via `#[IsGranted(...->value)]` or `denyAccessUnlessGranted()`. `ActionCoverageTest` fails for a route that
+  can change something without one
+- Every action is a sensitive action under Advanced Account Protection (a recent confirmation with a
+  qualifying authenticator is required, see `AdvancedAccountProtection::getQualifyingAuthenticators()`)
+  unless its enum case is marked `#[NotSensitive]`. `AdvancedAccountProtectionVoter` vetoes those, which is
+  why the access decision strategy is unanimous
+- To decide whether to show an action, use `is_granted_or_confirmable()` (Twig) or
+  `AdvancedAccountProtection::isGrantedOrConfirmable()`, so actions that only need a recent
+  confirmation stay on the page
+
 ## Conventions
 
 - Prefer modern PHP features:

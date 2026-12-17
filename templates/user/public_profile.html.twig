@@ -90,12 +90,14 @@
         <div class="col-lg-6">
             <h4>Update Email Address</h4>
             <p class="help-block">Current email: {{ user.email }}</p>
+            {% if adminEmailForm is defined %}
             {{ form_start(adminEmailForm) }}
                 <div class="form-group">
                     {{ form_widget(adminEmailForm.email, {'attr': {'class': 'form-control', 'placeholder': 'New email address'}}) }}
                 </div>
                 <button type="submit" class="btn btn-primary">Update Email</button>
             {{ form_end(adminEmailForm) }}
+            {% endif %}
         </div>
     </div>
 {% endif %}

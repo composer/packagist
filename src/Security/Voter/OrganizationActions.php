@@ -12,18 +12,22 @@
 
 namespace App\Security\Voter;
 
+use App\Security\AdvancedAccountProtection\NotSensitive;
+
 /**
  * Organization actions guarded by {@see OrganizationVoter}.
  */
 enum OrganizationActions: string
 {
     case Edit = 'edit';
+    #[NotSensitive]
     case ViewAuditLog = 'view-audit-log';
     // Groundwork for org deletion (not yet implemented).
     case SoftDelete = 'soft-delete';
     case Restore = 'restore';
 
     // Team & member management — owner-only.
+    #[NotSensitive]
     case ViewTeams = 'view-teams';
     case CreateTeam = 'create-team';
     case RenameTeam = 'rename-team';
@@ -31,15 +35,18 @@ enum OrganizationActions: string
     case AddTeamMember = 'add-team-member';
     case RemoveTeamMember = 'remove-team-member';
 
+    #[NotSensitive]
     case ViewMembers = 'view-members';
     case RemoveMember = 'remove-member';
 
-    // Invitations, owner-only. Accepting and declining are invitee actions, not governed by this voter.
+    // Invitations, owner-only. Accepting and declining are invitee actions, see AccountActions.
+    #[NotSensitive]
     case ViewInvitations = 'view-invitations';
     case InviteMember = 'invite-member';
     case ResendInvitation = 'resend-invitation';
     case RevokeInvitation = 'revoke-invitation';
 
+    #[NotSensitive]
     case View = 'view';
 
     // Any org member may leave on their own.

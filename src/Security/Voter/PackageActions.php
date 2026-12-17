@@ -12,6 +12,8 @@
 
 namespace App\Security\Voter;
 
+use App\Security\AdvancedAccountProtection\NotSensitive;
+
 enum PackageActions: string
 {
     case Create = 'create';
@@ -22,10 +24,12 @@ enum PackageActions: string
     case Abandon = 'abandon';
     case Delete = 'delete';
     case DeleteVersion = 'delete_version';
+    #[NotSensitive]
     case ViewHiddenVersion = 'view_hidden_version';
     case RecoverVersion = 'recover_version';
     case AdminDeleteVersion = 'admin_delete_version';
     case AdminSubmit = 'admin_submit';
     case HideVersion = 'hide_version';
+    #[NotSensitive]
     case Update = 'update';
 }

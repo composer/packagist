@@ -18,6 +18,7 @@ use App\Entity\WebAuthnCredential;
 use App\Event\SecondFactorRemovedEvent;
 use App\Event\SecondFactorsResetEvent;
 use App\Log\AuditLogEventType;
+use App\Security\AdvancedAccountProtection\AdvancedAccountProtection;
 use App\Security\SecondFactorManager;
 use App\Security\SecondFactorProofStore;
 use App\Security\UserNotifier;
@@ -59,14 +60,23 @@ class WebAuthnManager
         private SecondFactorManager $secondFactors,
         private AttestationPolicy $attestation,
         private SecondFactorProofStore $proofs,
+        private AdvancedAccountProtection $advancedAccountProtection,
         #[Autowire('%env(WEBAUTHN_RP_ID)%')] private readonly string $rpId,
     ) {
     }
 
     public function needsHardwareVerification(User $user, CredentialType $type): bool
     {
-        return $type === CredentialType::VerifiedHardware && $user->hasVerifiedHardwareKey()
-            && !$this->proofs->hasRecentProof($user, SecondFactorProofStore::HARDWARE_KEY);
+        if ($this->proofs->hasRecentProof($user, SecondFactorProofStore::HARDWARE_KEY)) {
+            return false;
+        }
+
+        // Under Advanced Account Protection, every passkey change needs it, unless no key can provide it
+        if ($user->hasAdvancedAccountProtection() && $this->advancedAccountProtection->getQualifyingAuthenticators($user) !== []) {
+            return true;
+        }
+
+        return $type === CredentialType::VerifiedHardware && $user->hasVerifiedHardwareKey();
     }
 
     private function requireHardwareVerification(User $user, CredentialType $type): void
@@ -195,6 +205,14 @@ class WebAuthnManager
     {
         $this->secondFactors->withAccountLock($credential->user, function () use ($credential): void {
             $this->requireHardwareVerification($credential->user, $credential->credentialType);
+            $this->em->refresh($credential);
+            // The account's keys may have changed before the lock was taken
+            $this->em->refresh($credential->user);
+
+            if ($this->advancedAccountProtection->isLastQualifyingAuthenticator($credential)) {
+                throw new BadCredentialsException('You cannot remove this key while Advanced Account Protection is on, as no other hardware security key on your account can confirm right now.');
+            }
+
             $this->stageRevocation($credential);
             $this->persistChange($credential, AuditLogEventType::WebAuthnCredentialDeleted);
         });

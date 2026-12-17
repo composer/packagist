@@ -177,6 +177,9 @@ class User implements UserInterface, TwoFactorInterface, BackupCodeInterface, Tr
     #[ORM\Column(length: 64)]
     private string $webAuthnUserHandle;
 
+    #[ORM\Column(type: 'datetime_immutable', nullable: true)]
+    private ?\DateTimeImmutable $advancedAccountProtectionEnabledAt = null;
+
     /**
      * User preferences that need no column of their own.
      *
@@ -354,6 +357,26 @@ class User implements UserInterface, TwoFactorInterface, BackupCodeInterface, Tr
     {
         // Disabled keys still protect the account until explicitly removed or reset by support
         return array_any($this->getWebAuthnCredentials(), static fn (WebAuthnCredential $key) => $key->credentialType === CredentialType::VerifiedHardware);
+    }
+
+    public function hasAdvancedAccountProtection(): bool
+    {
+        return $this->advancedAccountProtectionEnabledAt !== null;
+    }
+
+    public function getAdvancedAccountProtectionEnabledAt(): ?\DateTimeImmutable
+    {
+        return $this->advancedAccountProtectionEnabledAt;
+    }
+
+    public function enableAdvancedAccountProtection(\DateTimeImmutable $now): void
+    {
+        $this->advancedAccountProtectionEnabledAt = $now;
+    }
+
+    public function disableAdvancedAccountProtection(): void
+    {
+        $this->advancedAccountProtectionEnabledAt = null;
     }
 
     public function findWebAuthnCredential(string $id): ?WebAuthnCredential

@@ -20,6 +20,7 @@ use App\Form\Model\AdminCreateOrganizationRequest;
 use App\Form\Type\AdminCreateOrganizationType;
 use App\Organization\Domain\Exception\OrganizationException;
 use App\Organization\OrganizationManager;
+use App\Security\Voter\AdminActions;
 use Symfony\Component\Form\FormError;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -45,6 +46,7 @@ class OrganizationController extends Controller
         ]);
     }
 
+    #[IsGranted(AdminActions::CreateOrganization->value)]
     #[Route(path: '/admin/organizations/create', name: 'admin_organization_create', methods: ['GET', 'POST'])]
     public function create(Request $request, #[CurrentUser] User $admin): Response
     {
