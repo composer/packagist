@@ -96,7 +96,7 @@ class AuditRecordRepositoryTest extends IntegrationTestCase
     public function testStatsdFailureDoesNotBreakInserts(): void
     {
         $statsd = $this->createStub(StatsDClient::class);
-        $statsd->method('increment')->willThrowException(new \RuntimeException('statsd unreachable'));
+        $statsd->method('increment')->willThrowException(new \TypeError('socket_set_nonblock(): Argument #1 ($socket) must be of type Socket, false given'));
         static::getContainer()->set(StatsDClient::class, $statsd);
 
         $user = self::createUser();

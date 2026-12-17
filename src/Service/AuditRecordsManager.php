@@ -36,7 +36,7 @@ class AuditRecordsManager
     {
         try {
             $this->statsd->increment('audit_record', tags: ['type' => $record->type->value]);
-        } catch (\Exception) {
+        } catch (\Throwable) {
         }
     }
 }
