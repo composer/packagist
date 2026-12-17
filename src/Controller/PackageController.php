@@ -2225,13 +2225,22 @@ class PackageController extends Controller
             $securityAdvisories = array_filter([$repo->findOneBy(['packagistAdvisoryId' => $id])]);
             $withdrawals = array_filter([$withdrawalRepo->find($id)]);
         }
-        $securityAdvisories = $this->filterVisibleAdvisories($securityAdvisories);
+        $visibleAdvisories = $this->filterVisibleAdvisories($securityAdvisories);
+        $withdrawnAdvisories = array_values(array_filter(
+            $securityAdvisories,
+            static fn (SecurityAdvisory $advisory) => !\in_array($advisory, $visibleAdvisories, true) && !$advisory->isAutomaticallyBlocked(),
+        ));
 
-        if (0 === \count($securityAdvisories) && 0 === \count($withdrawals)) {
+        if (0 === \count($visibleAdvisories) && 0 === \count($withdrawals) && 0 === \count($withdrawnAdvisories)) {
             throw new NotFoundHttpException();
         }
 
-        return $this->render('package/security_advisory.html.twig', ['securityAdvisories' => $securityAdvisories, 'withdrawals' => $withdrawals, 'id' => $id]);
+        return $this->render('package/security_advisory.html.twig', [
+            'securityAdvisories' => $visibleAdvisories,
+            'withdrawals' => $withdrawals,
+            'withdrawnAdvisories' => $withdrawnAdvisories,
+            'id' => $id,
+        ]);
     }
 
     /**

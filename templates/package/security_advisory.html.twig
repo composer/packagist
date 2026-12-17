@@ -17,7 +17,7 @@
         </div>
     </div>
 
-    {% if securityAdvisories|length or not withdrawals|length %}
+    {% if securityAdvisories|length %}
         {% include 'package/_security_advisory_list.html.twig' with {withPackage: true} %}
     {% endif %}
 
@@ -30,6 +30,13 @@
                 was withdrawn by its sources
             {% endif %}
             on {{ withdrawal.withdrawnAt|date('Y-m-d') }}.
+        </div>
+    {% endfor %}
+
+    {% for advisory in withdrawnAdvisories %}
+        <div class="alert alert-info advisory-withdrawn">
+            <strong>{{ advisory.packagistAdvisoryId }}</strong> ({{ advisory.title }}, {{ advisory.packageName }}{% if advisory.cve %}, {{ advisory.cve }}{% endif %})
+            was withdrawn by Packagist.
         </div>
     {% endfor %}
 {% endblock %}

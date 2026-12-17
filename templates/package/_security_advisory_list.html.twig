@@ -29,7 +29,7 @@
                                     <p>Affected version: {{ advisory.affectedVersions }}</p>
                                     {% if advisory.blocked %}
                                         <div class="alert alert-warning advisory-blocked">
-                                            Blocked: this advisory is not published to Composer{% if advisory.automaticallyBlocked %} until its source corrects it{% endif %}.<br>
+                                            {% if advisory.automaticallyBlocked %}Blocked: this advisory is not published to Composer until its source corrects it.{% else %}Withdrawn: this advisory is not published to Composer, and is shown as withdrawn to everyone else.{% endif %}<br>
                                             Reason: {{ advisory.blockedReason }}
                                         </div>
                                     {% endif %}
@@ -37,13 +37,13 @@
                                         {% if advisory.blocked %}
                                             <form method="post" action="{{ path('admin_security_advisory_unblock', {id: advisory.packagistAdvisoryId}) }}">
                                                 <input type="hidden" name="token" value="{{ csrf_token('admin_security_advisory') }}">
-                                                <button type="submit" class="btn btn-sm btn-secondary">Unblock</button>
+                                                <button type="submit" class="btn btn-sm btn-secondary">{{ advisory.automaticallyBlocked ? 'Unblock' : 'Restore' }}</button>
                                             </form>
                                         {% else %}
                                             <form method="post" action="{{ path('admin_security_advisory_block', {id: advisory.packagistAdvisoryId}) }}" class="d-flex gap-2">
-                                                <input type="text" name="reason" required maxlength="255" class="form-control form-control-sm" placeholder="Reason for blocking" aria-label="Reason for blocking">
+                                                <input type="text" name="reason" required maxlength="255" class="form-control form-control-sm" placeholder="Reason for withdrawing" aria-label="Reason for withdrawing">
                                                 <input type="hidden" name="token" value="{{ csrf_token('admin_security_advisory') }}">
-                                                <button type="submit" class="btn btn-sm btn-secondary">Block</button>
+                                                <button type="submit" class="btn btn-sm btn-secondary">Withdraw</button>
                                             </form>
                                         {% endif %}
                                     {% endif %}

@@ -2593,6 +2593,42 @@ class PackageControllerTest extends IntegrationTestCase
         self::assertCount(1, $crawler->filter('form[action$="/unblock"]'));
     }
 
+    public function testAdvisoriesAnAdminWithdrewAreShownAsWithdrawn(): void
+    {
+        $admin = self::createUser('advisoryadmin', 'advisoryadmin@example.org', roles: ['ROLE_ADMIN_SECURITY_ADVISORIES']);
+        $withdrawn = new SecurityAdvisory($this->fixedVersionAdvisory('GHSA-cccc-cccc-cccc', '<1.5.0'), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
+        $withdrawn->block('Spam advisory');
+        $automaticallyBlocked = new SecurityAdvisory($this->fixedVersionAdvisory('GHSA-aaaa-aaaa-aaaa', '<=1.5.0'), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
+        $published = new SecurityAdvisory($this->fixedVersionAdvisory('GHSA-bbbb-bbbb-bbbb', '<1.5.0'), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
+        $this->store($admin, $withdrawn, $automaticallyBlocked, $published);
+
+        foreach (['/security-advisories/'.$withdrawn->getPackagistAdvisoryId(), '/security-advisories/GHSA-cccc-cccc-cccc'] as $url) {
+            $crawler = $this->client->request('GET', $url);
+            self::assertResponseIsSuccessful();
+            $notice = $crawler->filter('.advisory-withdrawn');
+            self::assertCount(1, $notice);
+            self::assertStringContainsString('Title of GHSA-cccc-cccc-cccc', $notice->text());
+            self::assertStringContainsString('was withdrawn by Packagist', $notice->text());
+            self::assertCount(0, $crawler->filter('.advisory-blocked'));
+            self::assertStringNotContainsString('Spam advisory', (string) $this->client->getResponse()->getContent());
+        }
+
+        $this->client->request('GET', '/security-advisories/'.$automaticallyBlocked->getPackagistAdvisoryId());
+        self::assertResponseStatusCodeSame(404);
+
+        $this->client->loginUser($admin);
+        $crawler = $this->client->request('GET', '/security-advisories/'.$withdrawn->getPackagistAdvisoryId());
+        self::assertCount(0, $crawler->filter('.advisory-withdrawn'));
+        self::assertStringContainsString('Withdrawn: this advisory is not published to Composer', $crawler->filter('.advisory-blocked')->text());
+        self::assertSame('Restore', $crawler->filter('form[action$="/unblock"] button')->text());
+
+        $crawler = $this->client->request('GET', '/security-advisories/'.$automaticallyBlocked->getPackagistAdvisoryId());
+        self::assertSame('Unblock', $crawler->filter('form[action$="/unblock"] button')->text());
+
+        $crawler = $this->client->request('GET', '/security-advisories/'.$published->getPackagistAdvisoryId());
+        self::assertSame('Withdraw', $crawler->filter('form[action$="/block"] button')->text());
+    }
+
     public function testWithdrawnAndMergedAdvisoriesKeepResolving(): void
     {
         $survivor = new SecurityAdvisory($this->fixedVersionAdvisory('GHSA-aaaa-aaaa-aaaa', '<1.5.0'), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
