@@ -30,6 +30,7 @@ use App\Package\RemoteIdMismatch;
 use App\Package\RemoteIdMismatchResolver;
 use App\Package\RemoteIdMismatchVerdict;
 use App\Package\Updater;
+use App\Package\Vcs\ForgejoDriver;
 use App\SecurityAdvisory\GitHubRepositorySecurityAdvisoriesSource;
 use App\Service\FallbackGitHubAuthProvider;
 use App\Service\Scheduler;
@@ -159,6 +160,34 @@ class UpdaterTest extends IntegrationTestCase
 
         $readme = $this->getEM()->find(PackageReadme::class, $this->package->getId());
         $this->assertStringContainsString('This is the readme', $readme->contents);
+    }
+
+    public function testForgejoReadmeIsFoundWhateverItsCase(): void
+    {
+        $driver = $this->createMock(ForgejoDriver::class);
+        $driver->method('getRootIdentifier')->willReturn('main');
+        $driver->method('getComposerInformation')->willReturn([]);
+        $driver->expects($this->once())->method('findReadmeFile')->with('main')->willReturn('readme.MD');
+        $driver->expects($this->once())->method('getFileContent')->with('readme.MD', 'main')->willReturn('This is the readme');
+        $this->repositoryMock->method('getDriver')->willReturn($driver);
+
+        $this->updater->update($this->ioMock, $this->config, $this->httpDownloader, $this->package, $this->repositoryMock);
+
+        self::assertStringContainsString('This is the readme', $this->getEM()->find(PackageReadme::class, $this->package->getId())->contents);
+    }
+
+    public function testForgejoReadmeDeclaredInComposerJsonIsKept(): void
+    {
+        $driver = $this->createMock(ForgejoDriver::class);
+        $driver->method('getRootIdentifier')->willReturn('main');
+        $driver->method('getComposerInformation')->willReturn(['readme' => 'docs/README.md']);
+        $driver->expects($this->never())->method('findReadmeFile');
+        $driver->expects($this->once())->method('getFileContent')->with('docs/README.md', 'main')->willReturn('Docs readme');
+        $this->repositoryMock->method('getDriver')->willReturn($driver);
+
+        $this->updater->update($this->ioMock, $this->config, $this->httpDownloader, $this->package, $this->repositoryMock);
+
+        self::assertStringContainsString('Docs readme', $this->getEM()->find(PackageReadme::class, $this->package->getId())->contents);
     }
 
     public function testOnlyRereadsTheReadmeWhenTheDefaultBranchMoves(): void

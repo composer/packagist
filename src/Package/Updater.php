@@ -35,6 +35,7 @@ use App\HtmlSanitizer\ReadmeLinkSanitizer;
 use App\Model\PackageManager;
 use App\Model\ProviderManager;
 use App\Model\VersionIdCache;
+use App\Package\Vcs\ForgejoDriver;
 use App\SecurityAdvisory\GitHubRepositorySecurityAdvisoriesSource;
 use App\Service\Scheduler;
 use App\Service\VersionCache;
@@ -1094,11 +1095,13 @@ class Updater
             $composerInfo = $driver->getComposerInformation($driver->getRootIdentifier());
             if (isset($composerInfo['readme']) && \is_string($composerInfo['readme'])) {
                 $readmeFile = $composerInfo['readme'];
+            } elseif ($driver instanceof ForgejoDriver) {
+                $readmeFile = $driver->findReadmeFile($driver->getRootIdentifier()) ?? 'README.md';
             } else {
                 $readmeFile = 'README.md';
             }
 
-            $ext = substr($readmeFile, (int) strrpos($readmeFile, '.'));
+            $ext = strtolower(substr($readmeFile, (int) strrpos($readmeFile, '.')));
             if ($ext === $readmeFile) {
                 $ext = '.txt';
             }
