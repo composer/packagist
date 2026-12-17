@@ -15,9 +15,8 @@ namespace App\Tests\Entity;
 use App\Audit\UserRegistrationMethod;
 use App\Entity\AuditRecord;
 use App\Tests\IntegrationTestCase;
+use DataDog\DogStatsd as StatsDClient;
 use Doctrine\DBAL\Types\Exception\SerializationFailed;
-use Graze\DogStatsD\Client as StatsDClient;
-use Graze\DogStatsD\Exception\ConnectionException;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestStack;
 
@@ -97,7 +96,7 @@ class AuditRecordRepositoryTest extends IntegrationTestCase
     public function testStatsdFailureDoesNotBreakInserts(): void
     {
         $statsd = $this->createStub(StatsDClient::class);
-        $statsd->method('increment')->willThrowException(new ConnectionException('statsd', 'unreachable'));
+        $statsd->method('increment')->willThrowException(new \TypeError('socket_set_nonblock(): Argument #1 ($socket) must be of type Socket, false given'));
         static::getContainer()->set(StatsDClient::class, $statsd);
 
         $user = self::createUser();
@@ -122,10 +121,8 @@ class AuditRecordRepositoryTest extends IntegrationTestCase
     {
         $increments = new \ArrayObject();
         $statsd = $this->createStub(StatsDClient::class);
-        $statsd->method('increment')->willReturnCallback(static function (string $metric, int $delta = 1, float $rate = 1.0, array $tags = []) use ($increments, $statsd): StatsDClient {
-            $increments[] = [$metric, $tags];
-
-            return $statsd;
+        $statsd->method('increment')->willReturnCallback(static function (string $metric, float $sampleRate = 1.0, ?array $tags = null) use ($increments): void {
+            $increments[] = [$metric, $tags ?? []];
         });
         static::getContainer()->set(StatsDClient::class, $statsd);
 

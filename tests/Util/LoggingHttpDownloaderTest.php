@@ -18,7 +18,7 @@ use Composer\Config;
 use Composer\Downloader\TransportException;
 use Composer\IO\BufferIO;
 use Composer\Util\Http\Response;
-use Graze\DogStatsD\Client as StatsDClient;
+use DataDog\DogStatsd as StatsDClient;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;

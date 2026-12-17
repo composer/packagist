@@ -32,7 +32,7 @@ use App\Service\Scheduler;
 use App\Util\UserAgentParser;
 use Composer\Package\Version\VersionParser;
 use Composer\Pcre\Preg;
-use Graze\DogStatsD\Client as StatsDClient;
+use DataDog\DogStatsd as StatsDClient;
 use Psr\Log\LoggerInterface;
 use Symfony\Bridge\Doctrine\Attribute\MapEntity;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
@@ -450,7 +450,7 @@ class ApiController extends Controller
         $jobs = array_values($jobs);
 
         foreach (array_filter($distsDownloaded) as $stat => $incrBy) {
-            $statsd->increment('dist_dls.'.$stat, (int) $incrBy);
+            $statsd->increment('dist_dls.'.$stat, value: (int) $incrBy);
         }
 
         if ($jobs) {
@@ -714,7 +714,7 @@ class ApiController extends Controller
 
         $response = ['status' => 'success', 'jobs' => $jobs, 'type' => $receiveType];
         if ($skipped) {
-            $statsd->increment('update_pkg_api.skipped', \count($skipped), tags: ['reason' => 'frozen']);
+            $statsd->increment('update_pkg_api.skipped', tags: ['reason' => 'frozen'], value: \count($skipped));
             $response['skipped'] = $skipped;
             $response['message'] = 'Frozen packages are not updated: '.implode(', ', $skipped);
         }

@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "7dc4fc3b209290275781eac9759b8ae1",
+    "content-hash": "15b0978496beefc24758ff63232469a8",
     "packages": [
         {
             "name": "algolia/algoliasearch-client-php",
@@ -1092,6 +1092,72 @@
             },
             "time": "2025-09-16T12:23:56+00:00",
             "published-time": "2025-09-16T12:25:04+00:00"
+        },
+        {
+            "name": "datadog/php-datadogstatsd",
+            "version": "1.7.1",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/DataDog/php-datadogstatsd.git",
+                "reference": "f0d61f11e01780ef7d96daed9781c7db9311a568"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/DataDog/php-datadogstatsd/zipball/f0d61f11e01780ef7d96daed9781c7db9311a568",
+                "reference": "f0d61f11e01780ef7d96daed9781c7db9311a568",
+                "shasum": ""
+            },
+            "require": {
+                "ext-sockets": "*",
+                "php": ">=5.6.0"
+            },
+            "require-dev": {
+                "mikey179/vfsstream": "^1.6",
+                "squizlabs/php_codesniffer": "^3.3",
+                "yoast/phpunit-polyfills": "^1.0.1"
+            },
+            "type": "library",
+            "autoload": {
+                "psr-4": {
+                    "DataDog\\": "src/"
+                }
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "MIT"
+            ],
+            "authors": [
+                {
+                    "name": "Alex Corley",
+                    "email": "anthroprose@gmail.com",
+                    "role": "Developer"
+                },
+                {
+                    "name": "Datadog",
+                    "email": "dev@datadoghq.com",
+                    "role": "Developer"
+                }
+            ],
+            "description": "An extremely simple PHP datadogstatsd client",
+            "homepage": "https://www.datadoghq.com/",
+            "keywords": [
+                "DataDog",
+                "check",
+                "error-reporting",
+                "health",
+                "logging",
+                "monitoring",
+                "statsd"
+            ],
+            "support": {
+                "chat": "https://chat.datadoghq.com/",
+                "email": "package@datadoghq.com",
+                "irc": "irc://irc.freenode.net/datadog",
+                "issues": "https://github.com/DataDog/php-datadogstatsd/issues",
+                "source": "https://github.com/DataDog/php-datadogstatsd"
+            },
+            "time": "2025-08-25T15:42:11+00:00",
+            "published-time": "2025-08-25T15:54:19+00:00"
         },
         {
             "name": "doctrine/collections",
@@ -2428,68 +2494,6 @@
             },
             "time": "2026-11-19T11:21:43+00:00",
             "published-time": "2026-11-19T11:22:55+00:00"
-        },
-        {
-            "name": "graze/dog-statsd",
-            "version": "1.0.0",
-            "source": {
-                "type": "git",
-                "url": "https://github.com/graze/dog-statsd.git",
-                "reference": "f8c2048ce71c32b8b8afe62c1acc40be75c6f5eb"
-            },
-            "dist": {
-                "type": "zip",
-                "url": "https://api.github.com/repos/graze/dog-statsd/zipball/f8c2048ce71c32b8b8afe62c1acc40be75c6f5eb",
-                "reference": "f8c2048ce71c32b8b8afe62c1acc40be75c6f5eb",
-                "shasum": ""
-            },
-            "require": {
-                "php": "^7.1|^8.0"
-            },
-            "require-dev": {
-                "graze/standards": "^2",
-                "johnkary/phpunit-speedtrap": "^2|^3",
-                "phpunit/phpunit": "^7|^8|^9",
-                "squizlabs/php_codesniffer": "^3.6"
-            },
-            "type": "library",
-            "autoload": {
-                "psr-4": {
-                    "Graze\\DogStatsD\\": "src"
-                }
-            },
-            "notification-url": "https://packagist.org/downloads/",
-            "license": [
-                "MIT"
-            ],
-            "authors": [
-                {
-                    "name": "Harry Bragg",
-                    "email": "harry.bragg@graze.com",
-                    "role": "Developer"
-                },
-                {
-                    "name": "Graze Developers",
-                    "email": "developers@graze.com",
-                    "homepage": "http://www.graze.com",
-                    "role": "Development Team"
-                }
-            ],
-            "description": "DataDog StatsD Client",
-            "homepage": "https://github.com/graze/dog-statsd",
-            "keywords": [
-                "DataDog",
-                "dog-statsd",
-                "dogstatsd",
-                "graze",
-                "statsd"
-            ],
-            "support": {
-                "issues": "https://github.com/graze/dog-statsd/issues",
-                "source": "https://github.com/graze/dog-statsd/tree/1.0.0"
-            },
-            "time": "2021-04-14T20:34:48+00:00",
-            "published-time": "2021-04-14T20:37:48+00:00"
         },
         {
             "name": "guzzlehttp/guzzle",

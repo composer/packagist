@@ -20,9 +20,9 @@ use App\Package\V2DumpResult;
 use App\Package\V2DumpWindow;
 use App\Service\Locker;
 use App\Util\DoctrineTrait;
+use DataDog\DogStatsd as StatsDClient;
 use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\Persistence\ManagerRegistry;
-use Graze\DogStatsD\Client as StatsDClient;
 use Monolog\Logger;
 use Seld\Signal\SignalHandler;
 use Symfony\Component\Console\Attribute\AsCommand;
@@ -147,7 +147,7 @@ class DumpPackagesV2Command extends Command
                     // instrumentation only: time the stale-select query to rule it out as a bottleneck during a buildup
                     $selectStart = microtime(true);
                     $stale = $this->getEM()->getRepository(Package::class)->getStalePackagesForDumpingV2($workerId, $numWorkers, $this->dumpWindow->since($workerId));
-                    $this->statsd->timing('packagist.metadata_dump.select_time', round((microtime(true) - $selectStart) * 1000, 4), ['worker' => (string) $workerId]);
+                    $this->statsd->timing('packagist.metadata_dump.select_time', round((microtime(true) - $selectStart) * 1000, 4), tags: ['worker' => (string) $workerId]);
                     if (\count($stale) > 2000) {
                         $this->logger->emergency('Huge backlog in packages to be dumped is abnormal', ['count' => \count($stale), 'worker' => (string) $workerId]);
                         $dropped = \array_slice($stale, 2000, null, true);
@@ -155,7 +155,7 @@ class DumpPackagesV2Command extends Command
                     }
                     $ids = array_keys($stale);
                 }
-                $this->statsd->gauge('packagist.metadata_dump_queue', \count($ids), ['worker' => (string) $workerId]);
+                $this->statsd->gauge('packagist.metadata_dump_queue', \count($ids), tags: ['worker' => (string) $workerId]);
 
                 $result = new V2DumpResult(V2DumpOutcome::Complete, []);
                 if ($ids || $force) {

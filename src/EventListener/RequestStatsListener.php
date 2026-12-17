@@ -13,7 +13,7 @@
 namespace App\EventListener;
 
 use App\Logger\LogIdProcessor;
-use Graze\DogStatsD\Client;
+use DataDog\DogStatsd;
 use Monolog\Logger;
 use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
 use Symfony\Component\HttpKernel\Event\ExceptionEvent;
@@ -26,7 +26,7 @@ class RequestStatsListener
     private ?float $pageTiming = null;
 
     public function __construct(
-        private Client $statsd,
+        private DogStatsd $statsd,
         private Logger $logger,
         private LogIdProcessor $logIdProcessor,
     ) {
@@ -70,7 +70,7 @@ class RequestStatsListener
             $statusCode < 500 => '4xx',
             default => '5xx',
         };
-        $this->statsd->increment('app.status.'.$statsdCode, 1, 1, ['route' => $e->getRequest()->attributes->get('_route')]);
+        $this->statsd->increment('app.status.'.$statsdCode, tags: ['route' => $e->getRequest()->attributes->get('_route')]);
     }
 
     #[AsEventListener()]

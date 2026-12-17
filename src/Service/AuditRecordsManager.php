@@ -13,8 +13,7 @@
 namespace App\Service;
 
 use App\Entity\AuditRecord;
-use Graze\DogStatsD\Client as StatsDClient;
-use Graze\DogStatsD\Exception\RuntimeException as StatsDException;
+use DataDog\DogStatsd as StatsDClient;
 use Symfony\Component\HttpFoundation\RequestStack;
 
 class AuditRecordsManager
@@ -37,7 +36,7 @@ class AuditRecordsManager
     {
         try {
             $this->statsd->increment('audit_record', tags: ['type' => $record->type->value]);
-        } catch (StatsDException) {
+        } catch (\Throwable) {
         }
     }
 }

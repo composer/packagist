@@ -137,9 +137,6 @@
             "config/packages/google_recaptcha.yaml"
         ]
     },
-    "graze/dog-statsd": {
-        "version": "0.4.2"
-    },
     "guzzlehttp/guzzle": {
         "version": "6.5.5"
     },

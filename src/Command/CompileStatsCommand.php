@@ -35,7 +35,7 @@ class CompileStatsCommand extends Command
         private Client $redis,
         private Locker $locker,
         private ManagerRegistry $doctrine,
-        private \Graze\DogStatsD\Client $statsd,
+        private \DataDog\DogStatsd $statsd,
     ) {
         parent::__construct();
     }
@@ -51,7 +51,7 @@ class CompileStatsCommand extends Command
             return Command::SUCCESS;
         }
 
-        $this->statsd->increment('nightly_job.start', 1, 1, ['job' => 'compile-stats']);
+        $this->statsd->increment('nightly_job.start', tags: ['job' => 'compile-stats']);
 
         $verbose = $input->getOption('verbose');
 
@@ -91,7 +91,7 @@ class CompileStatsCommand extends Command
         }
 
         $this->locker->unlockCommand(__CLASS__);
-        $this->statsd->increment('nightly_job.end', 1, 1, ['job' => 'compile-stats']);
+        $this->statsd->increment('nightly_job.end', tags: ['job' => 'compile-stats']);
 
         return Command::SUCCESS;
     }
