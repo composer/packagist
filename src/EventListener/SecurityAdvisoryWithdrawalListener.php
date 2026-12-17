@@ -26,6 +26,11 @@ class SecurityAdvisoryWithdrawalListener
      */
     public function preRemove(SecurityAdvisory $advisory, LifecycleEventArgs $event): void
     {
+        // automatic blocks are only applied at creation, so such an advisory was never public; admin blocks hide a published one
+        if ($advisory->isAutomaticallyBlocked()) {
+            return;
+        }
+
         $event->getObjectManager()->persist(SecurityAdvisoryWithdrawal::fromAdvisory($advisory));
     }
 }
