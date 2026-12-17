@@ -26,6 +26,7 @@ use App\QueryFilter\User\RegisteredBeforeFilter;
 use App\QueryFilter\User\RolesFilter;
 use App\QueryFilter\User\TotpFilter;
 use App\QueryFilter\User\UserSearchFilter;
+use App\Security\WebAuthn\CredentialType;
 use Pagerfanta\Doctrine\ORM\QueryAdapter;
 use Pagerfanta\Pagerfanta;
 use Symfony\Component\HttpFoundation\Request;
@@ -83,10 +84,18 @@ class UserController extends Controller
             $selectedFilters[$filter->getKey()] = $filter->getSelectedValue();
         }
 
-        $freezeContext = [];
-        if ($frozenView) {
-            $ids = array_values(array_map(static fn (array $row): int => $row[0]->getId(), iterator_to_array($users)));
-            $freezeContext = $this->latestFreezeAuditByUserId($ids);
+        $ids = array_values(array_map(static fn (User $user): int => $user->getId(), iterator_to_array($users)));
+        $freezeContext = $frozenView ? $this->latestFreezeAuditByUserId($ids) : [];
+
+        $credentialTypes = $this->getEM()->getRepository(User::class)->getWebAuthnCredentialTypes($ids);
+        $mfaMethods = [];
+        foreach ($users as $user) {
+            $types = $credentialTypes[$user->getId()] ?? [];
+            $mfaMethods[$user->getId()] = array_keys(array_filter([
+                'TOTP' => $user->isTotpAuthenticationEnabled(),
+                'Passkey' => \in_array(CredentialType::Regular, $types, true),
+                'HW' => \in_array(CredentialType::VerifiedHardware, $types, true),
+            ]));
         }
 
         return $this->render('admin/users.html.twig', [
@@ -96,6 +105,7 @@ class UserController extends Controller
             'freezeReasons' => UserFreezeReason::cases(),
             'showFreezeContext' => $frozenView,
             'freezeContext' => $freezeContext,
+            'mfaMethods' => $mfaMethods,
         ]);
     }
 

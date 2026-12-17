@@ -158,10 +158,22 @@ class IntegrationTestCase extends WebTestCase
 
     protected function addHardwareKey(User $user, string $name = 'Hardware key'): WebAuthnCredential
     {
+        return $this->addWebAuthnCredential($user, $name, CredentialType::VerifiedHardware);
+    }
+
+    protected function addPasskey(User $user, string $name = 'Passkey'): WebAuthnCredential
+    {
+        return $this->addWebAuthnCredential($user, $name, CredentialType::Regular);
+    }
+
+    private function addWebAuthnCredential(User $user, string $name, CredentialType $type): WebAuthnCredential
+    {
         $credential = new WebAuthnCredential($user, CredentialRecord::create(
             random_bytes(16), 'public-key', [], 'none', EmptyTrustPath::create(), Uuid::v4(), 'public-key', $user->getWebAuthnUserHandle(), 0,
         ));
-        $credential->recordAttestation(CredentialType::VerifiedHardware, $name);
+        if ($type !== CredentialType::Regular) {
+            $credential->recordAttestation($type, $name);
+        }
         $credential->rename($name);
         $user->addWebAuthnCredential($credential);
         $this->store($credential, $user);
