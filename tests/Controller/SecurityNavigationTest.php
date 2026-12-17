@@ -52,8 +52,13 @@ class SecurityNavigationTest extends IntegrationTestCase
         $crawler = $this->client->request('GET', '/profile/security/authenticator');
         $desktop = $crawler->filter('header .username-link');
         self::assertSame('alice & bob', $desktop->text());
-        self::assertSame('Profile: alice & bob', $desktop->attr('aria-label'));
-        self::assertSame('/profile/', $desktop->attr('href'));
+        self::assertSame('button', $desktop->nodeName());
+        self::assertSame('button', $desktop->attr('type'));
+        self::assertSame('Account menu: alice & bob', $desktop->attr('aria-label'));
+        self::assertSame('false', $desktop->attr('aria-expanded'));
+        self::assertSame('nav-user-menu', $desktop->attr('aria-controls'));
+        // the toggle no longer links to the profile, so the menu has to
+        self::assertCount(1, $crawler->filter('header #nav-user-menu.nav-user-menu a[href="/profile/"]'));
         self::assertCount(1, $desktop->filter('.icon-user[aria-hidden="true"]'));
 
         $mobile = $crawler->filter('header .mobile-account-heading');
@@ -82,13 +87,43 @@ class SecurityNavigationTest extends IntegrationTestCase
         foreach ($pages as $url => $label) {
             $crawler = $this->client->request('GET', $url);
             self::assertSame(200, $this->client->getResponse()->getStatusCode());
-            self::assertSame($label, $crawler->filter('nav[aria-label="Security settings"] a[aria-current="page"]')->text());
-            $accountLinks = $crawler->filter('nav[aria-label="Account settings"] a')->each(static fn ($link) => $link->text());
-            self::assertContains('Security', $accountLinks);
-            self::assertNotContains('Change password', $accountLinks);
-            self::assertSame('Security', $crawler->filter('nav[aria-label="Account settings"] li.active > a')->text());
-            self::assertCount(0, $crawler->filter('header .mobile-account-menu a[href="/profile/security/password"]'));
-            self::assertCount(6, $crawler->filter('.security-tabs a'));
+            $sidebar = $crawler->filter('nav[aria-label="Account settings"]');
+            self::assertSame('Security', $sidebar->filter('ul.flex-column > li.active > a')->text());
+            self::assertSame(array_values(array_slice($pages, 1)), $sidebar->filter('ul.flex-column > li > ul > li > a')->each(static fn ($link) => $link->text()));
+            $isOverview = '/profile/security' === $url;
+            self::assertCount(1, $sidebar->filter('a[aria-current="page"]'));
+            self::assertSame($isOverview ? 'Security' : $label, $sidebar->filter('a[aria-current="page"]')->text());
+            self::assertCount($isOverview ? 0 : 1, $sidebar->filter('ul.flex-column > li > ul > li.active'));
+            foreach (['header .mobile-account-menu' => 'mobile-account-menu', 'header .nav-user-menu' => 'nav-user-menu'] as $headerMenu => $prefix) {
+                $menu = $crawler->filter($headerMenu);
+                $toggle = $menu->filter('button.submenu-toggle');
+                self::assertCount(1, $toggle, $headerMenu);
+                self::assertSame('true', $toggle->attr('aria-expanded'), $headerMenu);
+                self::assertSame('Security pages', $toggle->attr('aria-label'), $headerMenu);
+                self::assertSame('#'.$prefix.'-security', $toggle->attr('data-bs-target'), $headerMenu);
+                self::assertCount(1, $menu->filter('ul#'.$prefix.'-security.collapse.show'), $headerMenu);
+                self::assertSame(array_values(array_slice($pages, 1)), $menu->filter('ul.list-unstyled > li > ul > li > a')->each(static fn ($link) => $link->text()), $headerMenu);
+                self::assertCount(1, $menu->filter('a[aria-current="page"]'), $headerMenu);
+                self::assertSame($isOverview ? 'Security' : $label, $menu->filter('a[aria-current="page"]')->text(), $headerMenu);
+            }
+        }
+    }
+
+    public function testSecurityPagesAreCollapsedInHeaderMenusElsewhere(): void
+    {
+        foreach (['/profile/', '/profile/edit', '/users/alice/packages/', '/users/alice/favorites/'] as $url) {
+            $crawler = $this->client->request('GET', $url);
+            self::assertResponseIsSuccessful();
+            self::assertCount(1, $crawler->filter('ul.nav-tabs.flex-column a[href="/profile/security"]'), $url);
+            self::assertCount(0, $crawler->filter('ul.flex-column > li > ul'), $url);
+            // The header menus keep the security pages reachable, collapsed
+            foreach (['header .mobile-account-menu' => 'mobile-account-menu', 'header .nav-user-menu' => 'nav-user-menu'] as $headerMenu => $prefix) {
+                $toggle = $crawler->filter($headerMenu.' button.submenu-toggle');
+                self::assertSame('false', $toggle->attr('aria-expanded'), $url.' '.$headerMenu);
+                self::assertStringContainsString('collapsed', (string) $toggle->attr('class'), $url.' '.$headerMenu);
+                self::assertCount(1, $crawler->filter($headerMenu.' ul#'.$prefix.'-security.collapse:not(.show) a[href="/profile/security/password"]'), $url.' '.$headerMenu);
+            }
+            self::assertCount(2, $crawler->filter('a[href="/profile/security/password"]'), $url);
         }
     }
 
@@ -139,7 +174,7 @@ class SecurityNavigationTest extends IntegrationTestCase
     {
         $crawler = $this->client->request('GET', '/users/alice/totp/enable');
         self::assertStringStartsWith('Authenticator app - ', $crawler->filter('title')->text());
-        self::assertSame('Authenticator app', $crawler->filter('.security-tabs a[aria-current="page"]')->text());
+        self::assertSame('Authenticator app', $crawler->filter('nav[aria-label="Account settings"] a[aria-current="page"]')->text());
         $form = $crawler->selectButton('Enable authenticator app')->form();
         $form['enable_totp_auth[code]'] = '123456';
         $crawler = $this->client->submit($form);
@@ -150,7 +185,7 @@ class SecurityNavigationTest extends IntegrationTestCase
         self::assertSame('/users/alice/totp/confirm', $this->client->getResponse()->headers->get('Location'));
         $crawler = $this->client->followRedirect();
         self::assertStringStartsWith('Authenticator app - ', $crawler->filter('title')->text());
-        self::assertSame('Authenticator app', $crawler->filter('.security-tabs a[aria-current="page"]')->text());
+        self::assertSame('Authenticator app', $crawler->filter('nav[aria-label="Account settings"] a[aria-current="page"]')->text());
         self::assertCount(1, $crawler->filter('.two-factor-backup-code'));
         $this->client->request('GET', '/users/alice/totp/confirm');
         self::assertSame('/profile/security', $this->client->getResponse()->headers->get('Location'));
@@ -172,7 +207,7 @@ class SecurityNavigationTest extends IntegrationTestCase
     public function testPasskeysTabIsHiddenForNonBetaUsersWithoutKeys(): void
     {
         $this->client->request('GET', '/profile/security');
-        self::assertSelectorNotExists('.security-tabs a[href="/profile/security/keys"]');
+        self::assertSelectorNotExists('nav[aria-label="Account settings"] a[href="/profile/security/keys"]');
         self::assertSelectorNotExists('[aria-labelledby="passkeys-heading"]');
     }
 
@@ -196,7 +231,7 @@ class SecurityNavigationTest extends IntegrationTestCase
         $menu = self::getContainer()->get(\App\Menu\MenuBuilder::class)->createProfileMenu();
         $security = $menu->getChild('Security');
         self::assertNotNull($security);
-        self::assertSame(['Overview', 'Change password', 'Authenticator app', 'Audit log'], array_keys($security->getChildren()));
+        self::assertSame(['Change password', 'Authenticator app', 'Audit log'], array_keys($security->getChildren()));
         self::assertCount(1, $security->getExtra('routes'));
         self::assertSame('/profile/security/password', $security->getChild('Change password')->getUri());
     }
@@ -213,7 +248,7 @@ class SecurityNavigationTest extends IntegrationTestCase
         $crawler = $this->client->followRedirect();
         $this->client->submit($crawler->selectButton('Confirm identity')->form(), ['verify_totp[code]' => TotpAuthenticatorStub::MOCKED_VALID_CODE]);
         $crawler = $this->client->followRedirect();
-        self::assertSame('Authenticator app', $crawler->filter('.security-tabs a[aria-current="page"]')->text());
+        self::assertSame('Authenticator app', $crawler->filter('nav[aria-label="Account settings"] a[aria-current="page"]')->text());
         self::assertTrue($this->user->isTotpAuthenticationEnabled());
         $crawler = $this->client->request('GET', '/users/alice/totp/disable?token=invalid');
         self::assertStringStartsWith('Authenticator app - ', $crawler->filter('title')->text());
@@ -238,7 +273,8 @@ class SecurityNavigationTest extends IntegrationTestCase
         $this->client->loginUser($this->user);
         $crawler = $this->client->request('GET', '/users/bob/totp/');
         self::assertResponseIsSuccessful();
-        self::assertCount(0, $crawler->filter('.security-tabs'));
+        self::assertCount(0, $crawler->filter('nav[aria-label="Account settings"]'));
+        self::assertCount(0, $crawler->filter('.security-settings a[href="/profile/security/password"]'));
         self::assertCount(0, $crawler->filter('[aria-labelledby="password-heading"]'));
         self::assertStringNotContainsString('Manage your password', $crawler->text());
         self::assertCount(1, $crawler->filter('a[href="/users/bob/totp/disable"]'));

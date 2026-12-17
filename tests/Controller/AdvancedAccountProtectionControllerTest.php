@@ -465,7 +465,7 @@ class AdvancedAccountProtectionControllerTest extends IntegrationTestCase
         self::assertResponseStatusCodeSame(404);
         $this->client->request('GET', '/profile/security');
         self::assertSelectorNotExists('#advanced-account-protection-heading');
-        self::assertSelectorNotExists('.security-tabs a[href="/profile/security/advanced-account-protection"]');
+        self::assertSelectorNotExists('nav[aria-label="Account settings"] a[href="/profile/security/advanced-account-protection"]');
 
         // The passkeys beta alone is not enough, but this beta includes passkeys, which it needs
         $passkeysOnly = $this->createAccount(protected: false, roles: ['ROLE_BETA_MFA'], hardwareKeys: 0, username: 'passkeys');

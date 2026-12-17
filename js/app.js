@@ -54,6 +54,36 @@ document.querySelectorAll('.section-link').forEach(function (el) {
     });
 });
 
+/**
+ * Header account menu toggle
+ */
+const accountMenu = document.querySelector('.nav-user-account');
+const accountToggle = accountMenu?.querySelector('.username-link');
+const setAccountMenuOpen = function (open) {
+    accountMenu.classList.toggle('open', open);
+    accountToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+};
+accountToggle?.addEventListener('click', function () {
+    setAccountMenuOpen(!accountMenu.classList.contains('open'));
+});
+accountMenu?.addEventListener('focusout', function (e) {
+    if (!accountMenu.contains(e.relatedTarget)) {
+        setAccountMenuOpen(false);
+    }
+});
+accountMenu?.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && accountMenu.classList.contains('open')) {
+        setAccountMenuOpen(false);
+        accountToggle.focus();
+    }
+});
+// pointerdown, as iOS fires no click on taps outside anything clickable
+document.addEventListener('pointerdown', function (e) {
+    if (accountMenu?.classList.contains('open') && !accountMenu.contains(e.target)) {
+        setAccountMenuOpen(false);
+    }
+});
+
 const bannerClose = document.querySelector('.banner .banner-close');
 const currentBannerId = bannerClose?.dataset.bannerId;
 bannerClose?.addEventListener('click', function () {
