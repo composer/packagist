@@ -1289,6 +1289,7 @@ class UpdaterTest extends IntegrationTestCase
         self::assertNotNull($softDeleted);
         self::assertSame(VersionDeletionReason::AutoDeletedMissing, $softDeleted->getDeletionReason());
         self::assertFalse($softDeleted->isDefaultBranch());
+        self::assertSame(0, $this->countAudits(AuditLogEventType::VersionSoftDeleted), 'dev branch churn is not audited');
         $defaults = $em->getRepository(Version::class)->findBy(['package' => $this->package->getId(), 'isDefaultBranch' => true]);
         self::assertSame(['dev-main'], array_map(static fn (Version $v) => $v->getVersion(), $defaults));
 
@@ -1497,6 +1498,7 @@ class UpdaterTest extends IntegrationTestCase
         self::assertNotNull($reloaded);
         self::assertNull($reloaded->getSoftDeletedAt(), 'auto-soft-deleted dev rows must be recovered even when the ref is unchanged');
         self::assertNull($reloaded->getDeletionReason());
+        self::assertSame(0, $this->countAudits(AuditLogEventType::VersionRecovered), 'dev branch churn is not audited');
     }
 
     public function testStableVersionMissingUpstreamIsSoftDeletedNotRemovedThenRecovers(): void
@@ -1524,8 +1526,19 @@ class UpdaterTest extends IntegrationTestCase
         self::assertSame(VersionDeletionReason::AutoDeletedMissing, $afterPrune->getDeletionReason());
         self::assertNull($em->getRepository(Version::class)->find($keptId)?->getSoftDeletedAt(), 'still-present stable version stays active');
 
+        $softDeleteAudit = $em->getRepository(AuditRecord::class)->findOneBy(['type' => AuditLogEventType::VersionSoftDeleted, 'packageId' => $this->package->getId()]);
+        self::assertNotNull($softDeleteAudit);
+        self::assertSame('1.0.0', $softDeleteAudit->attributes['version']);
+        self::assertSame(VersionDeletionReason::AutoDeletedMissing->value, $softDeleteAudit->attributes['reason']);
+        self::assertNull($softDeleteAudit->userId);
+
         $package = $em->getRepository(Package::class)->find($this->package->getId());
         self::assertNotNull($package);
+
+        // the version stays missing: no repeat audit
+        $this->updater->update($this->ioMock, $this->config, $this->httpDownloader, $package, $repo1);
+        self::assertSame(1, $this->countAudits(AuditLogEventType::VersionSoftDeleted));
+        self::assertSame(0, $this->countAudits(AuditLogEventType::VersionRecovered));
 
         // Crawl 2: the tag reappears at the same ref → the version auto-recovers.
         $upstreamGone = $this->buildCompletePackage('test/pkg', '1.0.0', '1.0.0.0', 'abcdef1234567890');
@@ -1539,6 +1552,38 @@ class UpdaterTest extends IntegrationTestCase
         self::assertNotNull($recovered);
         self::assertNull($recovered->getSoftDeletedAt(), 'stable version must auto-recover when its tag reappears');
         self::assertNull($recovered->getDeletionReason());
+
+        $recoverAudit = $em->getRepository(AuditRecord::class)->findOneBy(['type' => AuditLogEventType::VersionRecovered, 'packageId' => $this->package->getId()]);
+        self::assertNotNull($recoverAudit);
+        self::assertSame('1.0.0', $recoverAudit->attributes['version']);
+        self::assertSame(VersionDeletionReason::AutoDeletedMissing->value, $recoverAudit->attributes['previousReason']);
+        self::assertSame(1, $this->countAudits(AuditLogEventType::VersionRecovered));
+        self::assertSame(1, $this->countAudits(AuditLogEventType::VersionSoftDeleted));
+    }
+
+    public function testVersionPulledDuringACrawlIsNotOverwrittenByTheAutoSoftDelete(): void
+    {
+        $em = self::getEM();
+        $pulled = $this->seedVersion($this->package, '1.0.0', 'abcdef1234567890');
+        $this->seedVersion($this->package, '1.1.0', 'fedcba0987654321');
+        $em->flush();
+        $pulledId = $pulled->getId();
+
+        // the crawl read the versions before the maintainer pulled 1.0.0
+        $staleVersions = $em->getRepository(Version::class)->getVersionMetadataForUpdate($this->package);
+        $pulled->setSoftDeletedAt(new \DateTimeImmutable());
+        $pulled->setDeletionReason(VersionDeletionReason::DeletedByMaintainer);
+        $em->flush();
+
+        $upstreamKept = $this->buildCompletePackage('test/pkg', '1.1.0', '1.1.0.0', 'fedcba0987654321');
+        $this->repositoryMock = $this->createStub(VcsRepository::class);
+        $this->repositoryMock->method('getPackages')->willReturn([$upstreamKept]);
+        $this->repositoryMock->method('getDriver')->willReturn($this->stableDriver());
+        $this->updater->update($this->ioMock, $this->config, $this->httpDownloader, $this->package, $this->repositoryMock, 0, $staleVersions);
+
+        $em->clear();
+        self::assertSame(VersionDeletionReason::DeletedByMaintainer, $em->getRepository(Version::class)->find($pulledId)?->getDeletionReason());
+        self::assertSame(0, $this->countAudits(AuditLogEventType::VersionSoftDeleted));
     }
 
     public function testStableVersionRejectedByTheLoaderIsKeptWhileDevVersionIsSoftDeleted(): void
