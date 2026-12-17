@@ -716,7 +716,7 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
         });
 
         $worker = new SecurityAdvisoryWorker(
-            new Locker($doctrine),
+            self::getService(Locker::class),
             new NullLogger(),
             $doctrine,
             [],
@@ -752,7 +752,7 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
         };
 
         $worker = new SecurityAdvisoryWorker(
-            new Locker($doctrine),
+            self::getService(Locker::class),
             new NullLogger(),
             $doctrine,
             [$sourceName => $source],

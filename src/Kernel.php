@@ -33,6 +33,14 @@ class Kernel extends BaseKernel
         $container->import($configDir.'/{parameters}.yaml');
     }
 
+    public function getCacheDir(): string
+    {
+        // ParaTest workers each build their own container
+        $token = $this->environment === 'test' ? ($_SERVER['TEST_TOKEN'] ?? $_ENV['TEST_TOKEN'] ?? '') : '';
+
+        return parent::getCacheDir().$token;
+    }
+
     /**
      * @return list<string> An array of allowed values for APP_ENV
      */

@@ -31,6 +31,8 @@ when@test:
         dbal:
             # "TEST_TOKEN" is typically set by ParaTest
             dbname_suffix: '_test%env(default::TEST_TOKEN)%'
+            # Tests read queries off the profiler, which only records them in debug by default
+            profiling: true
 
 when@prod:
     doctrine:

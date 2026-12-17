@@ -47,7 +47,8 @@ jobs:
           redis-version: 6
 
       - name: "Run tests"
-        run: "composer test"
+        run: "composer test-parallel"
 
       - name: "Validate the test schema"
-        run: bin/console doctrine:schema:validate --skip-mapping
+        # Each ParaTest worker has its own database, check the first one
+        run: TEST_TOKEN=1 bin/console doctrine:schema:validate --skip-mapping

@@ -26,6 +26,7 @@ use App\Model\VersionIdCache;
 use App\SecurityAdvisory\GitHubSecurityAdvisoriesSource;
 use App\SecurityAdvisory\RemoteSecurityAdvisory;
 use App\SecurityAdvisory\Severity;
+use App\Service\Locker;
 use App\Service\Scheduler;
 use App\Tests\IntegrationTestCase;
 use Doctrine\DBAL\DriverManager;
@@ -404,7 +405,7 @@ class ApiControllerTest extends IntegrationTestCase
         // an updater holds the package lock from its own connection while it crawls
         $updater = DriverManager::getConnection(self::getEM()->getConnection()->getParams());
         try {
-            $this->assertSame(1, (int) $updater->fetchOne('SELECT GET_LOCK(?, 0)', ['package_update_'.$package->getId()]));
+            $this->assertSame(1, (int) $updater->fetchOne('SELECT GET_LOCK(?, 0)', [self::getService(Locker::class)->lockName('package_update_'.$package->getId())]));
             $this->sendGitHubEvent('push', ['ref' => 'refs/heads/feature', 'deleted' => true]);
         } finally {
             $updater->close();
