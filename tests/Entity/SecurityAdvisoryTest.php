@@ -222,6 +222,10 @@ class SecurityAdvisoryTest extends TestCase
         $this->assertGreaterThan($old, $advisory->getUpdatedAt());
 
         $this->setUpdatedAt($advisory, $old);
+        $advisory->refreshSource($source, $this->generateGitHubAdvisory(null, ['CVE-2022-24894', 'GHSA-1234-1234-1234']));
+        $this->assertEquals($old, $advisory->getUpdatedAt(), 'reordered aliases keep updatedAt');
+
+        $this->setUpdatedAt($advisory, $old);
         $advisory->addSource('symfony/framework-bundle/CVE-2022-24894.yaml', FriendsOfPhpSecurityAdvisoriesSource::SOURCE_NAME, null);
         $this->assertGreaterThan($old, $advisory->getUpdatedAt());
 
