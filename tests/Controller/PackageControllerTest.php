@@ -43,6 +43,7 @@ use App\Service\Spam\SpamClassifier;
 use App\Tests\IntegrationTestCase;
 use App\Tests\Package\Git\GitHttpBackendDownloader;
 use App\Tests\Package\Git\GitRepositoryBuilder;
+use Composer\Util\Http\Response as ComposerResponse;
 use Doctrine\DBAL\Driver\Exception as DriverExceptionInterface;
 use Doctrine\DBAL\Exception\ConnectionLost;
 use Doctrine\DBAL\Exception\DriverException;
@@ -1072,6 +1073,50 @@ class PackageControllerTest extends IntegrationTestCase
         self::assertSame('8.8.8.8/pkg.git', $crawler->filter('.canonical')->text());
 
         new Filesystem()->remove($projectRoot);
+    }
+
+    public function testEditKeepsTheRemoteIdsOfTheNewRepository(): void
+    {
+        $downloader = new GitHttpBackendDownloader(sys_get_temp_dir());
+        $downloader->interceptor = static fn (string $url): ComposerResponse => match ($url) {
+            'https://api.github.com/repos/acme/moved' => new ComposerResponse(['url' => $url], 200, [], (string) json_encode([
+                'id' => 123, 'owner' => ['id' => 456, 'login' => 'acme'], 'name' => 'moved', 'html_url' => 'https://github.com/acme/moved', 'default_branch' => 'main',
+            ])),
+            'https://api.github.com/repos/acme/moved/contents/composer.json?ref=main' => new ComposerResponse(['url' => $url], 200, [], (string) json_encode([
+                'encoding' => 'base64', 'content' => base64_encode('{"name":"test/pkg"}'),
+            ])),
+            'https://api.github.com/repos/acme/moved/commits/main' => new ComposerResponse(['url' => $url], 200, [], (string) json_encode([
+                'commit' => ['committer' => ['date' => '2026-01-01T00:00:00Z']],
+            ])),
+            'https://api.github.com/repos/acme/moved/tags?per_page=100' => new ComposerResponse(['url' => $url], 200, [], '[]'),
+            'https://api.github.com/repos/acme/moved/git/refs/heads?per_page=100' => new ComposerResponse(['url' => $url], 200, [], (string) json_encode([
+                ['ref' => 'refs/heads/main', 'object' => ['sha' => str_repeat('a', 40)]],
+            ])),
+            default => new ComposerResponse(['url' => $url], 404, [], '{}'),
+        };
+        VcsRepositoryFactory::$httpDownloaderFactory = static fn () => $downloader;
+
+        $user = self::createUser();
+        $package = self::createPackage('test/pkg', 'https://github.com/old/pkg', maintainers: [$user]);
+        $package->setRemoteId('github.com/1', '2');
+        $this->store($user, $package);
+
+        $this->client->loginUser($user);
+        $crawler = $this->client->request('GET', '/packages/test/pkg/edit');
+        $this->client->submit($crawler->selectButton('Update')->form(['form[repository]' => 'https://github.com/acme/moved']));
+        self::assertResponseRedirects();
+
+        $em = self::getEM();
+        $em->clear();
+        $package = $em->find(Package::class, $package->getId());
+        self::assertNotNull($package);
+        self::assertSame('github.com/123', $package->getRemoteId());
+        self::assertSame('456', $package->remoteOwnerId);
+
+        $record = $em->getRepository(AuditRecord::class)->findOneBy(['type' => AuditLogEventType::CanonicalUrlChanged->value, 'packageId' => $package->getId()]);
+        self::assertNotNull($record);
+        self::assertSame('2', $record->attributes['remote_owner_id_from']);
+        self::assertSame('456', $record->attributes['remote_owner_id_to']);
     }
 
     public function testCreateMaintainer(): void
