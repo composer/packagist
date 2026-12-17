@@ -26,6 +26,7 @@ use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Symfony\Component\Routing\Attribute\Route;
+use Symfony\Component\Security\Http\Attribute\IsCsrfTokenValid;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 
 #[IsGranted('ROLE_ADMIN_SECURITY_ADVISORIES')]
@@ -72,10 +73,11 @@ class SecurityAdvisoryController extends Controller
     }
 
     #[IsGranted(AdminActions::ManageSecurityAdvisories->value)]
+    #[IsCsrfTokenValid(self::CSRF_TOKEN_ID, tokenKey: 'token')]
     #[Route(path: '/admin/security-advisories/{id}/block', name: 'admin_security_advisory_block', methods: ['POST'])]
     public function block(Request $request, string $id): RedirectResponse
     {
-        $advisory = $this->findAdvisory($request, $id);
+        $advisory = $this->findAdvisory($id);
         $reason = trim($request->request->getString('reason'));
         if ('' === $reason || mb_strlen($reason) > 255) {
             throw new BadRequestHttpException('A reason of at most 255 characters is required');
@@ -88,10 +90,11 @@ class SecurityAdvisoryController extends Controller
     }
 
     #[IsGranted(AdminActions::ManageSecurityAdvisories->value)]
+    #[IsCsrfTokenValid(self::CSRF_TOKEN_ID, tokenKey: 'token')]
     #[Route(path: '/admin/security-advisories/{id}/unblock', name: 'admin_security_advisory_unblock', methods: ['POST'])]
     public function unblock(Request $request, string $id): RedirectResponse
     {
-        $advisory = $this->findAdvisory($request, $id);
+        $advisory = $this->findAdvisory($id);
         if (!$advisory->isBlocked()) {
             $this->addFlash('warning', 'Security advisory is not blocked.');
 
@@ -109,12 +112,8 @@ class SecurityAdvisoryController extends Controller
         return $this->redirectToRoute('view_advisory', ['id' => $id]);
     }
 
-    private function findAdvisory(Request $request, string $id): SecurityAdvisory
+    private function findAdvisory(string $id): SecurityAdvisory
     {
-        if (!$this->isCsrfTokenValid(self::CSRF_TOKEN_ID, $request->request->getString('token'))) {
-            throw new BadRequestHttpException('Invalid CSRF token');
-        }
-
         return $this->getEM()->getRepository(SecurityAdvisory::class)->findOneBy(['packagistAdvisoryId' => $id]) ?? throw new NotFoundHttpException();
     }
 

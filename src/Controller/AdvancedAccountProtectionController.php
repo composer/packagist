@@ -24,6 +24,7 @@ use Symfony\Component\HttpKernel\Exception\ServiceUnavailableHttpException;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Core\Exception\BadCredentialsException;
 use Symfony\Component\Security\Http\Attribute\CurrentUser;
+use Symfony\Component\Security\Http\Attribute\IsCsrfTokenValid;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 
 #[IsGranted('ROLE_USER')]
@@ -52,11 +53,10 @@ class AdvancedAccountProtectionController extends Controller
 
     #[IsGranted('ROLE_BETA_AAP', statusCode: 404)]
     #[IsGranted(AccountActions::EnableAdvancedAccountProtection->value)]
+    #[IsCsrfTokenValid('advanced_account_protection_enable')]
     #[Route('/profile/security/advanced-account-protection/enable', name: 'advanced_account_protection_enable', methods: ['POST'])]
-    public function enable(Request $request, #[CurrentUser] User $user): Response
+    public function enable(#[CurrentUser] User $user): Response
     {
-        $this->checkCsrf($request, 'advanced_account_protection_enable');
-
         if ($this->advancedAccountProtection->canEnable($user) && !$this->advancedAccountProtection->hasRecentConfirmation($user)) {
             $this->addFlash('info', 'Confirm your identity to turn on Advanced Account Protection.');
 
@@ -80,11 +80,10 @@ class AdvancedAccountProtectionController extends Controller
 
     #[IsGranted(new Expression('is_granted("ROLE_BETA_AAP") or user.hasAdvancedAccountProtection()'), statusCode: 404)]
     #[IsGranted(AccountActions::DisableAdvancedAccountProtection->value)]
+    #[IsCsrfTokenValid('advanced_account_protection_disable')]
     #[Route('/profile/security/advanced-account-protection/disable', name: 'advanced_account_protection_disable', methods: ['POST'])]
-    public function disable(Request $request, #[CurrentUser] User $user): Response
+    public function disable(#[CurrentUser] User $user): Response
     {
-        $this->checkCsrf($request, 'advanced_account_protection_disable');
-
         try {
             $this->advancedAccountProtection->disable($user);
         } catch (BadCredentialsException|ServiceUnavailableHttpException $e) {
@@ -121,12 +120,5 @@ class AdvancedAccountProtectionController extends Controller
     private function canAddHardwareKeyWithoutConfirmation(User $user): bool
     {
         return !$this->webAuthn->needsHardwareVerification($user, CredentialType::VerifiedHardware);
-    }
-
-    private function checkCsrf(Request $request, string $id): void
-    {
-        if (!$this->isCsrfTokenValid($id, $request->request->getString('_token'))) {
-            throw $this->createAccessDeniedException('Invalid CSRF token.');
-        }
     }
 }

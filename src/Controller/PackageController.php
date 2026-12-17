@@ -96,6 +96,7 @@ use Symfony\Component\Routing\RouterInterface;
 use Symfony\Component\Security\Core\Exception\AccessDeniedException;
 use Symfony\Component\Security\Csrf\CsrfTokenManagerInterface;
 use Symfony\Component\Security\Http\Attribute\CurrentUser;
+use Symfony\Component\Security\Http\Attribute\IsCsrfTokenValid;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 use Symfony\Component\Validator\ConstraintViolation;
 use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
@@ -531,13 +532,10 @@ class PackageController extends Controller
     }
 
     #[IsGranted(AdminActions::FreezePackage->value)]
+    #[IsCsrfTokenValid('unfreeze', tokenKey: 'token')]
     #[Route(path: '/package/{name}/unfreeze', name: 'unfreeze_package', requirements: ['name' => Package::PACKAGE_NAME_REGEX], defaults: ['_format' => 'html'], methods: ['POST'])]
     public function unfreezePackageAction(Request $req, string $name): Response
     {
-        if (!$this->isCsrfTokenValid('unfreeze', $req->request->getString('token'))) {
-            throw new BadRequestHttpException('Invalid CSRF token');
-        }
-
         $package = $this->getPackageByName($req, $name);
         if ($package instanceof Response) {
             return $package;
@@ -549,13 +547,10 @@ class PackageController extends Controller
     }
 
     #[IsGranted(AdminActions::FreezePackage->value)]
+    #[IsCsrfTokenValid('freeze', tokenKey: 'token')]
     #[Route(path: '/package/{name}/freeze', name: 'freeze_package', requirements: ['name' => Package::PACKAGE_NAME_REGEX], defaults: ['_format' => 'html'], methods: ['POST'])]
     public function freezePackageAction(Request $req, string $name, #[CurrentUser] User $user): Response
     {
-        if (!$this->isCsrfTokenValid('freeze', $req->request->getString('token'))) {
-            throw new BadRequestHttpException('Invalid CSRF token');
-        }
-
         $package = $this->getPackageByName($req, $name);
         if ($package instanceof Response) {
             return $package;
@@ -1027,8 +1022,9 @@ class PackageController extends Controller
         return $resp;
     }
 
+    #[IsCsrfTokenValid('manage_versions')]
     #[Route(path: '/versions/{versionId}', name: 'delete_version', requirements: ['versionId' => Requirement::DIGITS], methods: ['DELETE'])]
-    public function deletePackageVersionAction(Request $req, int $versionId, #[CurrentUser] User $user): Response
+    public function deletePackageVersionAction(int $versionId, #[CurrentUser] User $user): Response
     {
         $repo = $this->getEM()->getRepository(Version::class);
 
@@ -1040,10 +1036,6 @@ class PackageController extends Controller
         $package = $version->getPackage();
 
         $this->denyAccessUnlessGranted(PackageActions::DeleteVersion->value, $package, 'No permission to delete versions');
-
-        if (!$this->isCsrfTokenValid('manage_versions', $req->request->getString('_token'))) {
-            throw new AccessDeniedException('Invalid CSRF token');
-        }
 
         // Dev branches track a moving target; allow permanent deletion.
         // Stable versions are immutable snapshots and are only soft-deleted here, so they can be
@@ -1070,6 +1062,7 @@ class PackageController extends Controller
         return new JsonResponse(['softDeleted' => $softDeleted, 'deletionTitle' => $deletionTitle]);
     }
 
+    #[IsCsrfTokenValid('manage_versions')]
     #[Route(path: '/versions/{versionId}/admin-delete', name: 'admin_delete_version', requirements: ['versionId' => Requirement::DIGITS], methods: ['POST'])]
     public function adminSoftDeleteVersionAction(Request $req, int $versionId, #[CurrentUser] User $user): Response
     {
@@ -1081,10 +1074,6 @@ class PackageController extends Controller
         }
 
         $this->denyAccessUnlessGranted(PackageActions::AdminDeleteVersion->value, $version->getPackage(), 'No permission to admin-delete versions');
-
-        if (!$this->isCsrfTokenValid('manage_versions', $req->request->getString('_token'))) {
-            throw new AccessDeniedException('Invalid CSRF token');
-        }
 
         $reasonText = trim($req->request->getString('reason')) ?: null;
         $internalReasonText = trim($req->request->getString('internalReason')) ?: null;
@@ -1099,6 +1088,7 @@ class PackageController extends Controller
         return new JsonResponse(['softDeleted' => true, 'deletionTitle' => $deletionTitle]);
     }
 
+    #[IsCsrfTokenValid('manage_versions')]
     #[Route(path: '/versions/{versionId}/admin-hide', name: 'admin_hide_version', requirements: ['versionId' => Requirement::DIGITS], methods: ['POST'])]
     public function adminHideVersionAction(Request $req, int $versionId, #[CurrentUser] User $user): Response
     {
@@ -1110,10 +1100,6 @@ class PackageController extends Controller
         }
 
         $this->denyAccessUnlessGranted(PackageActions::HideVersion->value, $version->getPackage(), 'No permission to hide versions');
-
-        if (!$this->isCsrfTokenValid('manage_versions', $req->request->getString('_token'))) {
-            throw new AccessDeniedException('Invalid CSRF token');
-        }
 
         // Admins may hide a version that is already soft-deleted as gone-from-upstream or
         // maintainer-pulled, without recovering it first. Admin-pulled rows already carry a
@@ -1135,8 +1121,9 @@ class PackageController extends Controller
         return new JsonResponse(['softDeleted' => true, 'deletionTitle' => $deletionTitle, 'deletionIcon' => 'bi-eye-slash-fill']);
     }
 
+    #[IsCsrfTokenValid('manage_versions')]
     #[Route(path: '/versions/{versionId}/recover', name: 'recover_version', requirements: ['versionId' => Requirement::DIGITS], methods: ['POST'])]
-    public function recoverPackageVersionAction(Request $req, int $versionId, #[CurrentUser] User $user): Response
+    public function recoverPackageVersionAction(int $versionId, #[CurrentUser] User $user): Response
     {
         $repo = $this->getEM()->getRepository(Version::class);
         try {
@@ -1147,10 +1134,6 @@ class PackageController extends Controller
         $package = $version->getPackage();
 
         $this->denyAccessUnlessGranted(PackageActions::RecoverVersion->value, $package, 'No permission to recover versions');
-
-        if (!$this->isCsrfTokenValid('manage_versions', $req->request->getString('_token'))) {
-            throw new AccessDeniedException('Invalid CSRF token');
-        }
 
         // Per-reason recovery: admins can recover anything; maintainers can only recover what they
         // (or the auto-missing flow) created. AdminDeleted rows stay locked unless an admin acts.
@@ -2172,13 +2155,10 @@ class PackageController extends Controller
 
     // GitHub does not report every advisory change to the update check, so maintainers can force a fetch
     #[IsGranted('ROLE_USER')]
+    #[IsCsrfTokenValid('fetch_advisories', tokenKey: 'token')]
     #[Route(path: '/packages/{name}/advisories/fetch', name: 'fetch_package_advisories', requirements: ['name' => Package::PACKAGE_NAME_REGEX], methods: ['POST'])]
     public function fetchSecurityAdvisoriesAction(Request $req, string $name): Response
     {
-        if (!$this->isCsrfTokenValid('fetch_advisories', $req->request->getString('token'))) {
-            throw new BadRequestHttpException('Invalid CSRF token');
-        }
-
         $package = $this->getPackageByName($req, $name);
         if ($package instanceof Response) {
             return $package;

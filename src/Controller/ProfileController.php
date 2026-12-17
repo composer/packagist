@@ -41,7 +41,9 @@ use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 use Symfony\Component\Security\Csrf\CsrfTokenManagerInterface;
 use Symfony\Component\Security\Http\Attribute\CurrentUser;
+use Symfony\Component\Security\Http\Attribute\IsCsrfTokenValid;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
+use Symfony\Component\Security\Http\Exception\InvalidCsrfTokenException;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
 
 class ProfileController extends Controller
@@ -271,10 +273,11 @@ class ProfileController extends Controller
     }
 
     #[IsGranted(AccountActions::RotateApiToken->value)]
+    #[IsCsrfTokenValid('rotate_api', tokenKey: 'token')]
     #[Route(path: '/profile/token/rotate', name: 'rotate_token', methods: ['POST'])]
-    public function tokenRotateAction(Request $request, #[CurrentUser] User $user, UserNotifier $userNotifier): Response
+    public function tokenRotateAction(#[CurrentUser] User $user, UserNotifier $userNotifier, ?InvalidCsrfTokenException $invalidCsrfToken = null): Response
     {
-        if (!$this->isCsrfTokenValid('rotate_api', $request->request->getString('token'))) {
+        if ($invalidCsrfToken !== null) {
             $this->addFlash('error', 'Invalid csrf token, try again.');
 
             return $this->redirectToRoute('my_profile');

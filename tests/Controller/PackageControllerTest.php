@@ -953,6 +953,52 @@ class PackageControllerTest extends IntegrationTestCase
         self::assertFalse(self::getEM()->getRepository(Package::class)->find($packageId)->isFrozen());
     }
 
+    public function testFreezePackageRejectsInvalidCsrfToken(): void
+    {
+        $mod = self::createUser('mod', 'mod@example.org', roles: ['ROLE_DISABLE_PACKAGES']);
+        $package = self::createPackage('test/pkg', 'https://example.org/pkg');
+        $this->store($mod, $package);
+        $packageId = $package->getId();
+
+        $this->client->loginUser($mod);
+        $this->client->request('POST', '/package/test/pkg/freeze', ['reason' => 'spam', 'token' => 'invalid']);
+        self::assertResponseStatusCodeSame(403);
+
+        $this->client->request('POST', '/package/test/pkg/freeze', ['reason' => 'spam']);
+        self::assertResponseStatusCodeSame(403);
+
+        self::getEM()->clear();
+        self::assertFalse(self::getEM()->getRepository(Package::class)->find($packageId)->isFrozen());
+    }
+
+    public function testUnfreezePackageRejectsInvalidCsrfToken(): void
+    {
+        $mod = self::createUser('mod', 'mod@example.org', roles: ['ROLE_DISABLE_PACKAGES']);
+        $package = self::createPackage('test/pkg', 'https://example.org/pkg');
+        $package->freeze(PackageFreezeReason::Spam);
+        $this->store($mod, $package);
+        $packageId = $package->getId();
+
+        $this->client->loginUser($mod);
+        $this->client->request('POST', '/package/test/pkg/unfreeze', ['token' => 'invalid']);
+        self::assertResponseStatusCodeSame(403);
+
+        self::getEM()->clear();
+        self::assertTrue(self::getEM()->getRepository(Package::class)->find($packageId)->isFrozen());
+    }
+
+    public function testMarkVendorNotSpamRejectsInvalidCsrfToken(): void
+    {
+        $mod = self::createUser('mod', 'mod@example.org', roles: ['ROLE_DISABLE_PACKAGES']);
+        $this->store($mod);
+
+        $this->client->loginUser($mod);
+        $this->client->request('POST', '/admin/spam/nospam', ['vendor' => ['spammy'], 'token' => 'invalid']);
+        self::assertResponseStatusCodeSame(403);
+
+        self::assertNull(self::getEM()->getRepository(Vendor::class)->find('spammy'));
+    }
+
     public function testSpamListingShowsClassifierScoresWhenModelAvailable(): void
     {
         // Fixture weights: name token "widget" is strongly safe, "spam" strongly spammy.
@@ -1580,6 +1626,24 @@ class PackageControllerTest extends IntegrationTestCase
                 'hiding an already soft-deleted version restamps it with the time of the hide'
             );
         }
+    }
+
+    public function testVersionActionsRejectAnInvalidCsrfToken(): void
+    {
+        $maintainer = self::createUser('owner', 'owner@example.org');
+        $package = self::createPackage('test/pkg', 'https://example.com/test/pkg', maintainers: [$maintainer]);
+        $version = self::createVersion($package, '1.0.0');
+        $this->store($maintainer, $package, $version);
+        $versionId = $version->getId();
+
+        $this->client->loginUser($maintainer);
+        $this->client->request('DELETE', '/versions/'.$versionId, ['_token' => 'invalid']);
+        self::assertResponseStatusCodeSame(403);
+        $this->client->request('DELETE', '/versions/'.$versionId);
+        self::assertResponseStatusCodeSame(403);
+
+        self::getEM()->clear();
+        self::assertFalse(self::getEM()->getRepository(Version::class)->find($versionId)->isSoftDeleted());
     }
 
     public function testAdminHideVersionDeniedForMaintainer(): void
@@ -2481,7 +2545,7 @@ class PackageControllerTest extends IntegrationTestCase
         $token = $form->filter('input[name="token"]')->attr('value');
 
         $this->client->request('POST', '/packages/acme/forms/advisories/fetch', ['token' => 'invalid']);
-        self::assertResponseStatusCodeSame(400);
+        self::assertResponseStatusCodeSame(403);
         self::assertSame(0, $this->countRepositoryAdvisoryJobs());
 
         // a second fetch while the first is queued reuses it
@@ -2621,7 +2685,7 @@ class PackageControllerTest extends IntegrationTestCase
         $token = $crawler->filter('form[action$="/block"] input[name="token"]')->attr('value');
 
         $this->client->request('POST', '/admin/security-advisories/'.$id.'/block', ['token' => 'invalid', 'reason' => 'Disputed']);
-        self::assertResponseStatusCodeSame(400);
+        self::assertResponseStatusCodeSame(403);
         $this->client->request('POST', '/admin/security-advisories/'.$id.'/block', ['token' => $token, 'reason' => ' ']);
         self::assertResponseStatusCodeSame(400);
 
