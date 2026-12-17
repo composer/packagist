@@ -29,7 +29,7 @@ use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 #[Route(path: '/feeds')]
 class FeedController extends Controller
 {
-    #[Route(path: '/', name: 'feeds')]
+    #[Route(path: '/', name: 'feeds', methods: ['GET'])]
     public function feedsAction(): Response
     {
         return $this->render('feed/feeds.html.twig');

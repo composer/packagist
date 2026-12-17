@@ -28,7 +28,7 @@ use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 
 class ExtensionController extends Controller
 {
-    #[Route(path: '/extensions.{_format}', name: 'browse_extensions', defaults: ['_format' => 'html'])]
+    #[Route(path: '/extensions.{_format}', name: 'browse_extensions', methods: ['GET'], defaults: ['_format' => 'html'])]
     public function extensionsAction(Request $req, RedisClient $redis, FavoriteManager $favMgr, DownloadManager $dlMgr): Response
     {
         $packageQuery = $this->getEM()

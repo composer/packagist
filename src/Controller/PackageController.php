@@ -132,7 +132,7 @@ class PackageController extends Controller
     ) {
     }
 
-    #[Route(path: '/packages/', name: 'allPackages')]
+    #[Route(path: '/packages/', name: 'allPackages', methods: ['GET'])]
     public function allAction(): RedirectResponse
     {
         return $this->redirectToRoute('browse', [], Response::HTTP_MOVED_PERMANENTLY);
@@ -421,7 +421,7 @@ class PackageController extends Controller
         return new JsonResponse(['status' => 'error', 'reason' => 'No data posted.']);
     }
 
-    #[Route(path: '/packages/{vendor}/', name: 'view_vendor', requirements: ['vendor' => '[A-Za-z0-9_.-]+'])]
+    #[Route(path: '/packages/{vendor}/', name: 'view_vendor', methods: ['GET'], requirements: ['vendor' => '[A-Za-z0-9_.-]+'])]
     public function viewVendorAction(string $vendor): Response
     {
         $packages = $this->getEM()
@@ -1497,7 +1497,7 @@ class PackageController extends Controller
         return $this->redirectToRoute('view_package', ['name' => $package->getName()]);
     }
 
-    #[Route(path: '/packages/{name}/stats.{_format}', name: 'view_package_stats', requirements: ['name' => Package::PACKAGE_NAME_REGEX, '_format' => '(json)'], defaults: ['_format' => 'html'])]
+    #[Route(path: '/packages/{name}/stats.{_format}', name: 'view_package_stats', methods: ['GET'], requirements: ['name' => Package::PACKAGE_NAME_REGEX, '_format' => '(json)'], defaults: ['_format' => 'html'])]
     public function statsAction(Request $req, string $name): Response
     {
         if (!Killswitch::isEnabled(Killswitch::DOWNLOADS_ENABLED)) {
@@ -1550,7 +1550,7 @@ class PackageController extends Controller
         return $this->render('package/stats.html.twig', $data);
     }
 
-    #[Route(path: '/packages/{name:package}/php-stats.{_format}', name: 'view_package_php_stats', requirements: ['name' => Package::PACKAGE_NAME_REGEX, '_format' => '(json)'], defaults: ['_format' => 'html'])]
+    #[Route(path: '/packages/{name:package}/php-stats.{_format}', name: 'view_package_php_stats', methods: ['GET'], requirements: ['name' => Package::PACKAGE_NAME_REGEX, '_format' => '(json)'], defaults: ['_format' => 'html'])]
     public function phpStatsAction(Request $req, #[MapEntity] Package $package): Response
     {
         if (!Killswitch::isEnabled(Killswitch::DOWNLOADS_ENABLED)) {
@@ -1622,7 +1622,7 @@ class PackageController extends Controller
         return $this->render('package/php_stats.html.twig', $data);
     }
 
-    #[Route(path: '/packages/{name}/php-stats/{type}/{version}.json', name: 'version_php_stats', requirements: ['name' => Package::PACKAGE_NAME_REGEX, 'type' => 'platform|effective', 'version' => Requirement::CATCH_ALL])]
+    #[Route(path: '/packages/{name}/php-stats/{type}/{version}.json', name: 'version_php_stats', methods: ['GET'], requirements: ['name' => Package::PACKAGE_NAME_REGEX, 'type' => 'platform|effective', 'version' => Requirement::CATCH_ALL])]
     public function versionPhpStatsAction(Request $req, string $name, string $type, string $version): JsonResponse
     {
         if (!Killswitch::isEnabled(Killswitch::DOWNLOADS_ENABLED)) {
@@ -1735,7 +1735,7 @@ class PackageController extends Controller
         return $response;
     }
 
-    #[Route(path: '/packages/{name}/dependents.{_format}', name: 'view_package_dependents', requirements: ['name' => Package::PACKAGE_NAME_OR_EXT_REGEX, '_format' => '(html|json)'], defaults: ['_format' => 'html'])]
+    #[Route(path: '/packages/{name}/dependents.{_format}', name: 'view_package_dependents', methods: ['GET'], requirements: ['name' => Package::PACKAGE_NAME_OR_EXT_REGEX, '_format' => '(html|json)'], defaults: ['_format' => 'html'])]
     public function dependentsAction(Request $req, LoggerInterface $logger, string $name): Response
     {
         if (!Killswitch::isEnabled(Killswitch::LINKS_ENABLED)) {
@@ -1933,7 +1933,7 @@ class PackageController extends Controller
         return $this->render('package/dependents.html.twig', $data);
     }
 
-    #[Route(path: '/packages/{name}/suggesters.{_format}', name: 'view_package_suggesters', requirements: ['name' => Package::PACKAGE_NAME_OR_EXT_REGEX, '_format' => '(html|json)'], defaults: ['_format' => 'html'])]
+    #[Route(path: '/packages/{name}/suggesters.{_format}', name: 'view_package_suggesters', methods: ['GET'], requirements: ['name' => Package::PACKAGE_NAME_OR_EXT_REGEX, '_format' => '(html|json)'], defaults: ['_format' => 'html'])]
     public function suggestersAction(Request $req, LoggerInterface $logger, string $name): Response
     {
         if (!Killswitch::isEnabled(Killswitch::LINKS_ENABLED)) {
@@ -2004,19 +2004,19 @@ class PackageController extends Controller
         return $this->render('package/suggesters.html.twig', $data);
     }
 
-    #[Route(path: '/packages/{name:package}/stats/all.json', name: 'package_stats', requirements: ['name' => Package::PACKAGE_NAME_REGEX])]
+    #[Route(path: '/packages/{name:package}/stats/all.json', name: 'package_stats', methods: ['GET'], requirements: ['name' => Package::PACKAGE_NAME_REGEX])]
     public function overallStatsAction(Request $req, #[MapEntity] Package $package): JsonResponse
     {
         return $this->computeStats($req, $package);
     }
 
-    #[Route(path: '/packages/{name:package}/stats/major/{majorVersion}.json', name: 'major_version_stats', requirements: ['name' => Package::PACKAGE_NAME_REGEX, 'majorVersion' => '(all|[0-9]+?)'])]
+    #[Route(path: '/packages/{name:package}/stats/major/{majorVersion}.json', name: 'major_version_stats', methods: ['GET'], requirements: ['name' => Package::PACKAGE_NAME_REGEX, 'majorVersion' => '(all|[0-9]+?)'])]
     public function majorVersionStatsAction(Request $req, #[MapEntity] Package $package, string $majorVersion): JsonResponse
     {
         return $this->computeStats($req, $package, null, $majorVersion);
     }
 
-    #[Route(path: '/packages/{name:package}/stats/{version}.json', name: 'version_stats', requirements: ['name' => Package::PACKAGE_NAME_REGEX, 'version' => '.+?'])]
+    #[Route(path: '/packages/{name:package}/stats/{version}.json', name: 'version_stats', methods: ['GET'], requirements: ['name' => Package::PACKAGE_NAME_REGEX, 'version' => '.+?'])]
     public function versionStatsAction(Request $req, #[MapEntity] Package $package, string $version): JsonResponse
     {
         $normalizer = new VersionParser();
@@ -2126,7 +2126,7 @@ class PackageController extends Controller
         return $response;
     }
 
-    #[Route(path: '/packages/{name}/advisories', name: 'view_package_advisories', requirements: ['name' => Package::PACKAGE_NAME_OR_EXT_REGEX])]
+    #[Route(path: '/packages/{name}/advisories', name: 'view_package_advisories', methods: ['GET'], requirements: ['name' => Package::PACKAGE_NAME_OR_EXT_REGEX])]
     public function securityAdvisoriesAction(Request $request, string $name): Response
     {
         /** @var SecurityAdvisoryRepository $repo */
@@ -2198,7 +2198,7 @@ class PackageController extends Controller
         return $this->redirectToRoute('view_package', ['name' => $package->getName()]);
     }
 
-    #[Route(path: '/security-advisories/', name: 'security_advisories')]
+    #[Route(path: '/security-advisories/', name: 'security_advisories', methods: ['GET', 'POST'])]
     public function securityAdvisoriesIndexAction(Request $request): Response
     {
         $id = $request->request->getString('id');
@@ -2209,7 +2209,7 @@ class PackageController extends Controller
         return $this->render('web/security_advisories.html.twig');
     }
 
-    #[Route(path: '/security-advisories/{id}', name: 'view_advisory')]
+    #[Route(path: '/security-advisories/{id}', name: 'view_advisory', methods: ['GET'])]
     public function securityAdvisoryAction(Request $request, string $id): Response
     {
         $repo = $this->getEM()->getRepository(SecurityAdvisory::class);
@@ -2256,7 +2256,7 @@ class PackageController extends Controller
         }));
     }
 
-    #[Route(path: '/packages/{name}/filter-lists/{list}/', name: 'view_package_filter_lists', requirements: ['name' => Package::PACKAGE_NAME_OR_EXT_REGEX, 'list' => new EnumRequirement(FilterLists::class)])]
+    #[Route(path: '/packages/{name}/filter-lists/{list}/', name: 'view_package_filter_lists', methods: ['GET'], requirements: ['name' => Package::PACKAGE_NAME_OR_EXT_REGEX, 'list' => new EnumRequirement(FilterLists::class)])]
     public function filterListsAction(Request $request, string $name, FilterLists $list): Response
     {
         /** @var FilterListEntryRepository $repo */

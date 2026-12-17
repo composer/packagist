@@ -231,6 +231,18 @@ class PackageControllerTest extends IntegrationTestCase
         self::assertSame($advisory->getUpdatedAt()->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\\TH:i:s\\Z'), $updated->attr('datetime'));
     }
 
+    public function testSecurityAdvisoryLookupIsPostedButAdvisoriesAreOnlyShownOnGet(): void
+    {
+        $this->client->request('GET', '/security-advisories/');
+        self::assertResponseIsSuccessful();
+
+        $this->client->request('POST', '/security-advisories/', ['id' => ' PKSA-abcd-efgh-ijkl ']);
+        self::assertResponseRedirects('/security-advisories/PKSA-abcd-efgh-ijkl');
+
+        $this->client->request('POST', '/security-advisories/PKSA-abcd-efgh-ijkl');
+        self::assertResponseStatusCodeSame(405);
+    }
+
     public function testPackagePageOmitsManagementFormsForVisitorsWhoCannotUseThem(): void
     {
         $owner = self::createUser('owner', 'owner@example.org');
