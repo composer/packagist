@@ -43,6 +43,7 @@ use Predis\Client as RedisClient;
 use Psr\Log\LoggerInterface;
 use Scheb\TwoFactorBundle\Security\TwoFactor\Provider\Totp\TotpAuthenticatorInterface;
 use Symfony\Bridge\Doctrine\Attribute\MapEntity;
+use Symfony\Bundle\SecurityBundle\Security;
 use Symfony\Component\Form\FormInterface;
 use Symfony\Component\HttpFoundation\RedirectResponse;
 use Symfony\Component\HttpFoundation\Request;
@@ -157,6 +158,50 @@ class UserController extends Controller
         }
 
         return $this->redirectToRoute('user_profile', ['name' => $user->getUsername()]);
+    }
+
+    #[IsGranted(AdminActions::ManageBetaAccess->value)]
+    #[Route(path: '/users/{name}/beta-access', name: 'admin_user_beta_access', methods: ['POST'])]
+    public function betaAccessAction(Request $req, #[VarName('name')] User $user, Security $security): RedirectResponse
+    {
+        $redirect = $this->redirectToRoute('user_profile', ['name' => $user->getUsername()]);
+
+        if (!$this->isCsrfTokenValid('beta_access', $req->request->getString('_token'))) {
+            $this->addFlash('error', 'Invalid CSRF token, please try again.');
+
+            return $redirect;
+        }
+
+        $grant = $req->request->getBoolean('grant');
+        if ($grant && $security->isGrantedForUser($user, 'ROLE_BETA_USER')) {
+            $this->addFlash('warning', $user->getUsername().' already has beta access.');
+
+            return $redirect;
+        }
+        if (!$grant && !$user->hasRole('ROLE_BETA_USER')) {
+            $this->addFlash('warning', $user->getUsername().' does not have the beta role.');
+
+            return $redirect;
+        }
+
+        if ($grant) {
+            $user->addRole('ROLE_BETA_USER');
+        } else {
+            $user->removeRole('ROLE_BETA_USER');
+        }
+
+        $this->getEM()->persist($user);
+        $this->getEM()->flush();
+
+        if ($grant) {
+            $this->addFlash('success', $user->getUsername().' has been granted beta access.');
+        } elseif ($security->isGrantedForUser($user, 'ROLE_BETA_USER')) {
+            $this->addFlash('success', 'Removed the beta role from '.$user->getUsername().', who still has beta access through their other roles.');
+        } else {
+            $this->addFlash('success', $user->getUsername().' no longer has beta access.');
+        }
+
+        return $redirect;
     }
 
     /**
