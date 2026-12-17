@@ -32,6 +32,7 @@ use App\FilterList\RemoteFilterListEntry;
 use App\Log\AuditLogEventType;
 use App\Model\ProviderManager;
 use App\Package\PackageListCache;
+use App\Package\VcsRepositoryFactory;
 use App\SecurityAdvisory\AdvisoryBlockReason;
 use App\SecurityAdvisory\GitHubRepositorySecurityAdvisoriesSource;
 use App\SecurityAdvisory\GitHubSecurityAdvisoriesSource;
@@ -40,6 +41,8 @@ use App\SecurityAdvisory\Severity;
 use App\Service\Spam\FeatureExtractor;
 use App\Service\Spam\SpamClassifier;
 use App\Tests\IntegrationTestCase;
+use App\Tests\Package\Git\GitHttpBackendDownloader;
+use App\Tests\Package\Git\GitRepositoryBuilder;
 use Doctrine\DBAL\Driver\Exception as DriverExceptionInterface;
 use Doctrine\DBAL\Exception\ConnectionLost;
 use Doctrine\DBAL\Exception\DriverException;
@@ -48,6 +51,7 @@ use PHPUnit\Framework\Attributes\TestWith;
 use Predis\Client;
 use Psr\Log\NullLogger;
 use Symfony\Component\DomCrawler\Crawler;
+use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\StreamedJsonResponse;
@@ -1037,6 +1041,12 @@ class PackageControllerTest extends IntegrationTestCase
 
     public function testEdit(): void
     {
+        $projectRoot = GitRepositoryBuilder::createTempDir('package-edit-test');
+        $builder = new GitRepositoryBuilder($projectRoot.'/work');
+        $builder->commit(['composer.json' => '{"name":"test/pkg"}']);
+        $builder->publish($projectRoot, 'pkg.git');
+        VcsRepositoryFactory::$httpDownloaderFactory = static fn () => new GitHttpBackendDownloader($projectRoot);
+
         $user = self::createUser();
         $package = self::createPackage('test/pkg', 'https://example.com/test/pkg', maintainers: [$user]);
 
@@ -1053,13 +1063,15 @@ class PackageControllerTest extends IntegrationTestCase
 
         self::assertResponseIsSuccessful();
 
-        $form = $crawler->selectButton('Update')->form(['form[repository]' => 'https://github.com/composer/composer']);
+        $form = $crawler->selectButton('Update')->form(['form[repository]' => GitHttpBackendDownloader::BASE_URL.'pkg.git']);
         $this->client->submit($form);
         self::assertResponseRedirects();
         $crawler = $this->client->followRedirect();
 
         self::assertResponseIsSuccessful();
-        self::assertSame('github.com/composer/composer', $crawler->filter('.canonical')->text());
+        self::assertSame('8.8.8.8/pkg.git', $crawler->filter('.canonical')->text());
+
+        new Filesystem()->remove($projectRoot);
     }
 
     public function testCreateMaintainer(): void

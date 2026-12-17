@@ -14,6 +14,7 @@ namespace App\Tests;
 
 use App\Entity\User;
 use App\Entity\WebAuthnCredential;
+use App\Package\VcsRepositoryFactory;
 use App\Security\SecondFactorProofs;
 use App\Security\SecondFactorProofStore;
 use App\Security\WebAuthn\CredentialType;
@@ -54,6 +55,7 @@ class IntegrationTestCase extends WebTestCase
     protected function tearDown(): void
     {
         static::getService(Connection::class)->rollBack();
+        VcsRepositoryFactory::$httpDownloaderFactory = null;
 
         parent::tearDown();
     }

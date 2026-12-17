@@ -16,7 +16,6 @@ use App\Log\ActorLabel;
 use App\Package\Git\RepositoryNotFoundException;
 use App\Package\RemoteRepositoryIdentity;
 use App\Package\VcsRepositoryFactory;
-use App\Util\HttpDownloaderOptionsFactory;
 use App\Validator\Copyright;
 use App\Validator\PopularPackageSafety;
 use App\Validator\TypoSquatters;
@@ -27,7 +26,6 @@ use Composer\IO\NullIO;
 use Composer\Pcre\Preg;
 use Composer\Repository\Vcs\GitHubDriver;
 use Composer\Repository\Vcs\VcsDriverInterface;
-use Composer\Util\HttpDownloader;
 use Doctrine\Common\Collections\ArrayCollection;
 use Doctrine\Common\Collections\Collection;
 use Doctrine\Common\Collections\Selectable;
@@ -654,7 +652,7 @@ class Package
             $io = new NullIO();
             $config = VcsRepositoryFactory::createConfig();
             $io->loadConfiguration($config);
-            $httpDownloader = new HttpDownloader($io, $config, HttpDownloaderOptionsFactory::getOptions());
+            $httpDownloader = VcsRepositoryFactory::createHttpDownloader($io, $config);
             $repository = VcsRepositoryFactory::create($this->repository, $io, $config, $httpDownloader);
 
             $driver = $this->vcsDriver = $repository->getDriver();
