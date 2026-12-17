@@ -39,14 +39,11 @@ class ActionCoverageTest extends KernelTestCase
     ];
 
     /**
-     * Routes that accept any method but only show something.
+     * Routes that accept a POST but only show something.
      */
     private const array VIEWS = [
-        'home', 'search_web', 'browse', 'browse_popular', 'browse_extensions', 'feeds', 'sponsor', 'sponsors_redirect',
-        'my_profile', 'user_profile', 'user_packages', 'user_packages_json',
-        'allPackages', 'view_vendor', 'view_package_advisories', 'view_package_dependents', 'view_package_suggesters',
-        'view_package_stats', 'view_package_php_stats', 'version_php_stats', 'package_stats', 'major_version_stats', 'version_stats',
-        'view_package_filter_lists', 'security_advisories', 'view_advisory',
+        // the advisory lookup form posts, as a GET would put the ids in the URL
+        'security_advisories',
     ];
 
     /**

@@ -46,7 +46,7 @@ use Symfony\Contracts\HttpClient\HttpClientInterface;
 
 class ProfileController extends Controller
 {
-    #[Route(path: '/profile/', name: 'my_profile')]
+    #[Route(path: '/profile/', name: 'my_profile', methods: ['GET'])]
     public function myProfile(Request $req, FavoriteManager $favMgr, DownloadManager $dlMgr, #[CurrentUser] User $user, CsrfTokenManagerInterface $csrfTokenManager): Response
     {
         $packages = $this->getUserPackages($req, $user);
@@ -75,7 +75,7 @@ class ProfileController extends Controller
         );
     }
 
-    #[Route(path: '/users/{name}/', name: 'user_profile')]
+    #[Route(path: '/users/{name}/', name: 'user_profile', methods: ['GET'])]
     public function publicProfile(Request $req, #[VarName('name')] User $user, FavoriteManager $favMgr, DownloadManager $dlMgr, HttpClientInterface $httpClient, AdvancedAccountProtection $advancedAccountProtection, #[CurrentUser] ?User $loggedUser = null): Response
     {
         if ($req->attributes->getString('name') !== $user->getUsername()) {
@@ -120,8 +120,8 @@ class ProfileController extends Controller
         );
     }
 
-    #[Route(path: '/users/{name}/packages/', name: 'user_packages')]
-    #[Route(path: '/users/{name}/packages.json', name: 'user_packages_json', defaults: ['_format' => 'json'])]
+    #[Route(path: '/users/{name}/packages/', name: 'user_packages', methods: ['GET'])]
+    #[Route(path: '/users/{name}/packages.json', name: 'user_packages_json', methods: ['GET'], defaults: ['_format' => 'json'])]
     public function packagesAction(Request $req, #[VarName('name')] User $user, FavoriteManager $favMgr, DownloadManager $dlMgr): Response
     {
         $packages = $this->getUserPackages($req, $user);

@@ -38,7 +38,7 @@ use Symfony\Contracts\Cache\CacheInterface;
  */
 class WebController extends Controller
 {
-    #[Route('/', name: 'home')]
+    #[Route('/', name: 'home', methods: ['GET'])]
     public function index(Request $req, BlogRssFetcher $blogRssFetcher, RedisClient $redis): RedirectResponse|Response
     {
         if ($resp = $this->checkForQueryMatch($req)) {
@@ -55,19 +55,19 @@ class WebController extends Controller
         ]);
     }
 
-    #[Route('/sponsor/', name: 'sponsor')]
+    #[Route('/sponsor/', name: 'sponsor', methods: ['GET'])]
     public function sponsor(): Response
     {
         return $this->render('web/sponsor.html.twig');
     }
 
-    #[Route('/sponsors/', name: 'sponsors_redirect')]
+    #[Route('/sponsors/', name: 'sponsors_redirect', methods: ['GET'])]
     public function sponsorsRedirect(): RedirectResponse
     {
         return $this->redirectToRoute('sponsor', [], 301);
     }
 
-    #[Route('/search/', name: 'search_web')]
+    #[Route('/search/', name: 'search_web', methods: ['GET'])]
     public function search(Request $req): RedirectResponse|Response
     {
         if ($resp = $this->checkForQueryMatch($req)) {
