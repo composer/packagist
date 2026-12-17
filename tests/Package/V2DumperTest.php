@@ -36,6 +36,7 @@ use Monolog\Handler\TestHandler;
 use Monolog\Logger;
 use Monolog\LogRecord;
 use Predis\Client as RedisClient;
+use Symfony\Component\Clock\MockClock;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\HttpClient\Exception\TimeoutException;
 use Symfony\Component\HttpClient\Exception\TransportException;
@@ -47,6 +48,7 @@ class V2DumperTest extends IntegrationTestCase
     private string $webDir;
     private string $buildDir;
     private V2Dumper $dumper;
+    private MockClock $clock;
 
     protected function setUp(): void
     {
@@ -64,6 +66,7 @@ class V2DumperTest extends IntegrationTestCase
 
         $filterListDumperProvider = static::getContainer()->get(FilterListDumperProvider::class);
 
+        $this->clock = new MockClock();
         $this->dumper = new V2Dumper(
             static::getContainer()->get(ManagerRegistry::class),
             new Filesystem(),
@@ -79,6 +82,7 @@ class V2DumperTest extends IntegrationTestCase
             new MockHttpClient(),
             $filterListDumperProvider,
             static::getContainer()->get(Locker::class),
+            $this->clock,
         );
     }
 
@@ -375,9 +379,11 @@ class V2DumperTest extends IntegrationTestCase
         }), logger: self::capturingLogger($logs));
 
         $packageId = $this->storeMarkedPackage('acme/package');
+        $start = $this->clock->now();
         $this->dumper->dump([$packageId]);
 
         self::assertSame(['p2/acme/package.json', 'p2/acme/package~dev.json', 'p2/acme/package.json', 'p2/acme/package~dev.json'], $fetches, 'all re-checks wait for one shared settle delay');
+        self::assertSame(2, $this->clock->now()->getTimestamp() - $start->getTimestamp());
         self::assertCount(2, self::logsStartingWith($logs, 'Cache purge worked now for '));
         self::assertSame([], self::logsStartingWith($logs, 'Mismatch still present'));
     }
@@ -975,6 +981,7 @@ class V2DumperTest extends IntegrationTestCase
             new MockHttpClient(),
             static::getContainer()->get(FilterListDumperProvider::class),
             static::getContainer()->get(Locker::class),
+            $this->clock,
         );
     }
 
