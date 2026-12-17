@@ -1246,11 +1246,11 @@ class WebAuthnControllerTest extends IntegrationTestCase
         self::assertSelectorNotExists('form[data-webauthn="register"]');
         self::assertSelectorTextContains('a[href="/login/"]', 'Sign in again to add your first key');
 
-        // Signing back in from the remember-me cookie clears the session's CSRF tokens
+        // Signing back in from the remember-me cookie clears the session's CSRF tokens, so the stale one sends the user to log in
         $this->client->request('POST', $path, [
             '_token' => $this->csrf, 'name' => 'My key', 'kind' => $kind, 'credential' => $credential,
         ]);
-        self::assertResponseStatusCodeSame(403);
+        self::assertResponseRedirects('/login/');
 
         // The page renders no enrollment form, so plant a valid token to reach the session strength check
         $session = $this->client->getSession();
