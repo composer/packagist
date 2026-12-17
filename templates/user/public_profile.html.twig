@@ -98,7 +98,7 @@
                         <form class="d-inline" action="{{ path('admin_user_beta_access', {name: user.username}) }}" method="POST" data-test="beta-access-form">
                             <input type="hidden" name="_token" value="{{ csrf_token('beta_access') }}">
                             <input type="hidden" name="grant" value="{{ hasBetaRole ? '0' : '1' }}">
-                            <button type="submit" class="btn btn-link btn-sm p-0 align-baseline">{{ hasBetaRole ? 'Remove' : 'Grant' }}</button>
+                            - <button type="submit" class="link-button">{{ hasBetaRole ? 'Remove' : 'Grant' }}</button>
                         </form>
                     {% endif %}
                 </dd>
