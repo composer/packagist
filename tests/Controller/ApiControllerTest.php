@@ -23,6 +23,7 @@ use App\Entity\UserFreezeReason;
 use App\Entity\Version;
 use App\Log\AuditLogEventType;
 use App\Model\VersionIdCache;
+use App\Package\VcsRepositoryFactory;
 use App\SecurityAdvisory\GitHubSecurityAdvisoriesSource;
 use App\SecurityAdvisory\RemoteSecurityAdvisory;
 use App\SecurityAdvisory\Severity;
@@ -217,6 +218,55 @@ class ApiControllerTest extends IntegrationTestCase
         $package = $this->reloadPackage($package);
         $this->assertNull($package->getRemoteId());
         $this->assertTrue($package->isRemoteRepositoryGone());
+    }
+
+    #[TestWith([false], 'JSON delivery resent as a form')]
+    #[TestWith([true], 'genuine form delivery')]
+    public function testGitHubHookOnlyActsOnTheSignedPayload(bool $formHook): void
+    {
+        $victim = self::createPackage('victim/lib', 'https://github.com/victim/lib', 'github.com/1');
+        $attacker = self::createPackage('attacker/own', 'https://github.com/attacker/own', 'github.com/2');
+        $this->store($victim, $attacker);
+
+        // GitHub signs a push to attacker/own, whose commit message hides a payload field
+        $forged = json_encode(['repository' => ['id' => 1, 'url' => 'https://github.com/attacker/copy']], \JSON_THROW_ON_ERROR);
+        $push = json_encode([
+            'repository' => ['id' => 2, 'url' => 'https://github.com/attacker/own'],
+            'head_commit' => ['message' => 'a&payload='.rawurlencode($forged).'&b'],
+        ], \JSON_THROW_ON_ERROR);
+        $this->sendSignedPush($formHook ? 'payload='.urlencode($push) : $push, 'application/x-www-form-urlencoded', self::githubWebhookSecret());
+
+        $this->assertSame('https://github.com/victim/lib', $this->reloadPackage($victim)->getRepository());
+        $this->assertSame(0, self::getEM()->getRepository(Job::class)->count(['packageId' => $victim->getId()]));
+        $this->assertSame(1, self::getEM()->getRepository(Job::class)->count(['packageId' => $attacker->getId()]));
+    }
+
+    #[TestWith(['attacker/copy/../../victim/lib', 'safe-api-token'], 'dot segments signed with the safe token')]
+    #[TestWith(['former-owner/lib', null], 'delivery replayed after a transfer')]
+    public function testGitHubHookLeavesUrlChangesToTheUpdater(string $path, ?string $token): void
+    {
+        $user = self::createUser();
+        $victim = self::createPackage('victim/lib', 'https://github.com/victim/lib', 'github.com/1', [$user]);
+        $this->store($user, $victim);
+        self::getContainer()->set('http_client', new MockHttpClient(
+            static fn (string $method, string $url) => new MockResponse($url === 'https://api.github.com/repos/victim/lib' ? '{"id":1}' : '{"id":2}'),
+        ));
+
+        $push = json_encode(['repository' => ['id' => 1, 'url' => 'https://github.com/'.$path]], \JSON_THROW_ON_ERROR);
+        $this->sendSignedPush($push, 'application/json', $token ?? self::githubWebhookSecret(), $token ? '?username=test' : '');
+
+        $this->assertSame('https://github.com/victim/lib', $this->reloadPackage($victim)->getRepository());
+        $this->assertSame(1, self::getEM()->getRepository(Job::class)->count(['packageId' => $victim->getId()]));
+    }
+
+    private function sendSignedPush(string $body, string $contentType, string $secret, string $query = ''): void
+    {
+        VcsRepositoryFactory::$httpDownloaderFactory = static fn () => throw new \RuntimeException('No network in tests');
+        // the test client does not parse a raw form body into $_POST as PHP does
+        parse_str($contentType === 'application/x-www-form-urlencoded' ? $body : '', $form);
+
+        $this->client->request('POST', '/api/github'.$query, $form, [], ['HTTP_X-GitHub-Event' => 'push', 'HTTP_X-Hub-Signature-256' => 'sha256='.hash_hmac('sha256', $body, $secret), 'CONTENT_TYPE' => $contentType], $body);
+        $this->assertEquals(Response::HTTP_ACCEPTED, $this->client->getResponse()->getStatusCode(), $this->client->getResponse()->getContent());
     }
 
     public function testGitHubRepositoryAdvisoryHookSchedulesAFetch(): void

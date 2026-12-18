@@ -115,7 +115,7 @@ class Updater
      * "$flags & UPDATE_SOURCE_DIST_URL" branch in updateInformation().
      *
      * Used after a repo rename/move (CLI --update-source-dist-url, the "Update All" UI button,
-     * or the post-rename detection path in ApiController::findGitHubPackagesByRepository()).
+     * or the Updater following a moved repository).
      */
     public const UPDATE_SOURCE_DIST_URL = 1;
     public const DELETE_BEFORE = 2;

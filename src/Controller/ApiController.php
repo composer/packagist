@@ -192,7 +192,9 @@ class ApiController extends Controller
         }
 
         // parse the payload
-        $payload = json_decode((string) $request->request->get('payload'), true);
+        $payload = $request->headers->has('X-Hub-Signature-256')
+            ? self::decodeSignedBody($request)
+            : json_decode((string) $request->request->get('payload'), true);
         if (!$payload && 'json' === $request->getContentTypeFormat()) {
             $payload = json_decode($request->getContent(), true);
         }
@@ -552,7 +554,7 @@ class ApiController extends Controller
      */
     private function receiveRepositoryAdvisoryHook(Request $request, StatsDClient $statsd): JsonResponse
     {
-        $payload = json_decode((string) ($request->request->get('payload') ?? $request->getContent()), true);
+        $payload = self::decodeSignedBody($request);
         if (!\is_array($payload) || ($payload['action'] ?? null) !== 'published') {
             return new JsonResponse(['status' => 'success', 'message' => 'Ignored repository advisory event, only published advisories are fetched'], Response::HTTP_OK);
         }
@@ -570,6 +572,16 @@ class ApiController extends Controller
         $statsd->increment('update_pkg_api.repository_advisory');
 
         return new JsonResponse(['status' => 'success', 'jobs' => [$job->getId()]], Response::HTTP_ACCEPTED);
+    }
+
+    /**
+     * Only the raw body is signed, so neither Content-Type nor the parsed form may decide what the payload is
+     */
+    private static function decodeSignedBody(Request $request): mixed
+    {
+        $body = $request->getContent();
+
+        return json_decode(str_starts_with($body, 'payload=') ? urldecode(substr($body, \strlen('payload='))) : $body, true);
     }
 
     private function isSignedByPackagistHook(Request $request, string $githubWebhookSecret): bool
@@ -615,7 +627,7 @@ class ApiController extends Controller
                 $source = 'manual_github_hook';
                 $mainTokenMatches = hash_equals($expected, $sig);
                 if ($mainTokenMatches || hash_equals(hash_hmac('sha256', $request->getContent(), $user->getSafeApiToken()), $sig)) {
-                    $packages = $this->findGitHubPackagesByRepository($match['path'], (string) $remoteId, $source, $user);
+                    $packages = $this->findGitHubPackagesByRepository($match['path'], (string) $remoteId, $user);
                     $autoUpdated = Package::AUTO_GITHUB_HOOK;
                     $receiveType = 'github_user_secret';
                     $statsd->increment('update_pkg_api.success', tags: ['mode' => 'github_user_secret']);
@@ -650,7 +662,7 @@ class ApiController extends Controller
                 $source = 'github_official_hook';
 
                 if (hash_equals($expected, $sig)) {
-                    $packages = $this->findGitHubPackagesByRepository($match['path'], (string) $remoteId, $source);
+                    $packages = $this->findGitHubPackagesByRepository($match['path'], (string) $remoteId);
                     $autoUpdated = Package::AUTO_GITHUB_HOOK;
                     $receiveType = 'github_auto';
                     $statsd->increment('update_pkg_api.success', tags: ['mode' => 'github_auto']);
@@ -769,18 +781,16 @@ class ApiController extends Controller
      *
      * @return Package[] the packages found
      */
-    protected function findGitHubPackagesByRepository(string $path, string $remoteId, string $source, ?User $user = null): array
+    protected function findGitHubPackagesByRepository(string $path, string $remoteId, ?User $user = null): array
     {
         $url = 'https://github.com/'.$path;
 
         $packageRepo = $this->getEM()->getRepository(Package::class);
         $packages = $packageRepo->findBy(['repository' => $url]);
-        $updateUrl = false;
 
-        // maybe url changed, look up by remoteId
+        // maybe url changed, look up by remoteId. Payloads can be replayed or user-made, so moving the package is left to the Updater
         if (!$packages && $remoteId !== '') {
             $packages = $packageRepo->findBy(['remoteId' => $remoteId]);
-            $updateUrl = true;
 
             // the remote id was provided by a user, and not by github directly, so we cannot fully trust it and should verify with github that the URL matches that id
             if (\count($packages) > 0 && $user !== null) {
@@ -813,17 +823,6 @@ class ApiController extends Controller
             foreach ($packages as $package) {
                 if (!$package->getRemoteId() && !$package->isRemoteRepositoryGone()) {
                     $package->setRemoteId($remoteId);
-                }
-            }
-        }
-
-        if ($updateUrl) {
-            foreach ($packages as $package) {
-                $previousUrl = $package->getRepository();
-                $package->setRepository($url);
-                if ($url !== $previousUrl && !$package->isFrozen()) {
-                    // ensure we do a full update of all versions to update the repo URL
-                    $this->scheduler->scheduleUpdate($package, $source, updateSourceDistUrl: true, forceDump: true);
                 }
             }
         }
