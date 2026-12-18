@@ -12,6 +12,8 @@
 
 namespace App\Security\Voter;
 
+use App\Security\AdvancedAccountProtection\NotSensitive;
+
 /**
  * Moderation and administration. Call sites depend on these instead of on the roles behind them.
  */
@@ -26,4 +28,8 @@ enum AdminActions: string
     case ManageSecurityAdvisories = 'admin_manage_security_advisories';
     case CreateOrganization = 'admin_create_organization';
     case HandleSupportRequests = 'admin_handle_support_requests';
+    // Notes and replies change nothing on the account or its packages, and a confirmation demanded on
+    // send would throw away the text just typed
+    #[NotSensitive]
+    case WriteSupportMessages = 'admin_write_support_messages';
 }

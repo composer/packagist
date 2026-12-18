@@ -208,7 +208,7 @@ class SupportController extends Controller
         return $this->render('admin/support/show.html.twig', $context);
     }
 
-    #[IsGranted(AdminActions::HandleSupportRequests->value)]
+    #[IsGranted(AdminActions::WriteSupportMessages->value)]
     #[IsCsrfTokenValid(self::CSRF_TOKEN_ID, tokenKey: 'token')]
     #[Route(path: '/admin/support/{publicId}/note', name: 'admin_support_request_note', methods: ['POST'])]
     public function addNote(Request $req, string $publicId, #[CurrentUser] User $actor): RedirectResponse
@@ -234,7 +234,7 @@ class SupportController extends Controller
         return $this->redirectToRoute('admin_support_request', ['publicId' => $publicId]);
     }
 
-    #[IsGranted(AdminActions::HandleSupportRequests->value)]
+    #[IsGranted(AdminActions::WriteSupportMessages->value)]
     #[IsCsrfTokenValid(self::CSRF_TOKEN_ID, tokenKey: 'token')]
     #[Route(path: '/admin/support/{publicId}/reply', name: 'admin_support_request_reply', methods: ['POST'])]
     public function reply(Request $req, string $publicId, #[CurrentUser] User $actor): RedirectResponse
