@@ -18,6 +18,7 @@ use Symfony\Contracts\Cache\CacheInterface;
 use Symfony\Contracts\Cache\ItemInterface;
 use Symfony\Contracts\HttpClient\Exception\HttpExceptionInterface;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
+use Twig\Attribute\AsTwigFunction;
 
 /**
  * Country and network of an IP, from the free IPinfo Lite API. A no-op without IPINFO_TOKEN.
@@ -36,9 +37,15 @@ class IpGeolocator
     ) {
     }
 
+    #[AsTwigFunction(name: 'ip_lookup_available')]
+    public function isAvailable(): bool
+    {
+        return $this->token !== '';
+    }
+
     public function locate(?string $ip): ?IpLocation
     {
-        if ($this->token === '' || $ip === null || filter_var($ip, \FILTER_VALIDATE_IP) === false) {
+        if (!$this->isAvailable() || $ip === null || filter_var($ip, \FILTER_VALIDATE_IP) === false) {
             return null;
         }
 

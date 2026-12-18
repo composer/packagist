@@ -12,19 +12,21 @@
 
 namespace App\Controller;
 
+use App\Entity\AuditRecordRepository;
 use App\Log\AuditLogEventType;
 use App\Log\Display\AuditLogDisplayFactory;
-use App\Entity\AuditRecordRepository;
 use App\QueryFilter\AuditLog\ActorFilter;
-use App\QueryFilter\AuditLog\EventTypeFilter;
 use App\QueryFilter\AuditLog\DateTimeFromFilter;
 use App\QueryFilter\AuditLog\DateTimeToFilter;
+use App\QueryFilter\AuditLog\EventTypeFilter;
 use App\QueryFilter\AuditLog\PackageNameFilter;
 use App\QueryFilter\AuditLog\UserFilter;
 use App\QueryFilter\AuditLog\VendorFilter;
 use App\QueryFilter\QueryFilterInterface;
+use App\Service\IpGeolocator;
 use Pagerfanta\Doctrine\ORM\QueryAdapter;
 use Pagerfanta\Pagerfanta;
+use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
@@ -32,6 +34,27 @@ use Symfony\Component\Security\Http\Attribute\IsGranted;
 
 class AdminAuditLogController extends Controller
 {
+    /**
+     * Fetched on demand from the log tables, as IPinfo rate limits the lookups.
+     */
+    #[IsGranted('ROLE_AUDITOR')]
+    #[Route(path: '/admin/ip-info/{ip}', name: 'admin_ip_info', requirements: ['ip' => '[0-9a-fA-F.:]+'], methods: ['GET'])]
+    public function ipInfo(IpGeolocator $geolocator, string $ip): JsonResponse
+    {
+        if (filter_var($ip, \FILTER_VALIDATE_IP) === false) {
+            throw $this->createNotFoundException('Not an IP address');
+        }
+
+        $location = $geolocator->locate($ip);
+
+        return new JsonResponse($location === null ? ['location' => null] : ['location' => [
+            'countryCode' => $location->countryCode,
+            'country' => $location->country,
+            'asn' => $location->asn,
+            'asName' => $location->asName,
+        ]]);
+    }
+
     #[IsGranted('ROLE_AUDITOR')]
     #[Route(path: '/admin/audit-log', name: 'admin_audit_log', methods: ['GET'])]
     public function viewAuditLogs(Request $request, AuditRecordRepository $auditRecordRepository, AuditLogDisplayFactory $displayFactory): Response
