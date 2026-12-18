@@ -22,6 +22,14 @@
 {% set surroundingLogsRoute = surroundingLogsRoute ?? null %}
 {% set surroundingLogsRouteParams = surroundingLogsRouteParams ?? {} %}
 {% set adminOnlyTypes = adminOnlyTypes ?? [] %}
+{% set ipLookup = showIp and is_granted('ROLE_AUDITOR') and ip_lookup_available() %}
+{% macro ip(ip, lookup) %}
+    {{- ip -}}
+    {% if lookup and ip %}
+        <button type="button" class="btn btn-link btn-sm p-0 align-baseline" data-ip-info-url="{{ path('admin_ip_info', {ip}) }}" title="Look up the country and network of this IP"><span class="bi bi-info-circle"></span></button>
+        <span data-ip-info-result></span>
+    {%- endif %}
+{% endmacro %}
 
 {% if displays|length %}
     {% if showIp or adminOnlyTypes is not empty %}
@@ -57,11 +65,11 @@
                         <td class="audit-log-details">
                             {% include display.templateName with {display} only %}
                             {% if showIp %}
-                                <div class="audit-log-details-ip"><span class="admin-only">IP: {{ display.ip }}</span></div>
+                                <div class="audit-log-details-ip"><span class="admin-only">IP: {{ _self.ip(display.ip, ipLookup) }}</span></div>
                             {% endif %}
                         </td>
                         {% if showIp %}
-                            <td class="audit-log-ip admin-only">{{ display.ip }}</td>
+                            <td class="audit-log-ip admin-only">{{ _self.ip(display.ip, ipLookup) }}</td>
                         {% endif %}
                     </tr>
                 {% endfor %}

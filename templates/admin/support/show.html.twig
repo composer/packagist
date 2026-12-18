@@ -356,7 +356,12 @@
                         <li>Request IP matches recent account activity: <strong>{{ ipKnown ? 'yes' : 'no' }}</strong></li>
                     {% endif %}
                     {% if is_granted('ROLE_AUDITOR') and supportRequest.ip %}
-                        <li>Requested from <code>{{ supportRequest.ip }}</code></li>
+                        <li>
+                            Requested from <code>{{ supportRequest.ip }}</code>
+                            {% if ipLocation ?? null %}
+                                ({{ ipLocation.country }}{% if ipLocation.asName %}, <span title="{{ ipLocation.asn }}">{{ ipLocation.asName }}</span>{% endif %})
+                            {% endif %}
+                        </li>
                     {% endif %}
                 </ul>
 
