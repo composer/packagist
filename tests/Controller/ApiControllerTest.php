@@ -794,6 +794,19 @@ class ApiControllerTest extends IntegrationTestCase
         $this->assertEquals(Response::HTTP_ACCEPTED, $this->client->getResponse()->getStatusCode(), $this->client->getResponse()->getContent());
     }
 
+    #[TestWith(['application/json; charset=utf-8'])]
+    #[TestWith(['application/x-json'])]
+    public function testJsonBodiesAcceptContentTypeVariants(string $contentType): void
+    {
+        $url = 'https://github.com/acme/widget';
+        $user = self::createUser();
+        $package = self::createPackage('acme/widget', $url, maintainers: [$user]);
+        $this->store($user, $package);
+
+        $this->client->request('POST', '/api/update-package', [], [], ['HTTP_Authorization' => 'Bearer test:api-token', 'CONTENT_TYPE' => $contentType], json_encode(['repository' => $url], \JSON_THROW_ON_ERROR));
+        $this->assertEquals(Response::HTTP_ACCEPTED, $this->client->getResponse()->getStatusCode(), $this->client->getResponse()->getContent());
+    }
+
     public function testBearerTokenAuthenticationWithSafeToken(): void
     {
         $url = 'https://github.com/composer/composer';

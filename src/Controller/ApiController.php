@@ -123,7 +123,7 @@ class ApiController extends Controller
     public function createPackageAction(Request $request, PackageManager $packageManager, GitHubUserMigrationWorker $githubUserMigrationWorker, RouterInterface $router, ValidatorInterface $validator, #[CurrentUser] User $user): JsonResponse
     {
         $payload = json_decode((string) $request->request->get('payload'), true);
-        if (!$payload && $request->headers->get('Content-Type') === 'application/json') {
+        if (!$payload && 'json' === $request->getContentTypeFormat()) {
             $payload = json_decode($request->getContent(), true);
         }
 
@@ -193,7 +193,7 @@ class ApiController extends Controller
 
         // parse the payload
         $payload = json_decode((string) $request->request->get('payload'), true);
-        if (!$payload && $request->headers->get('Content-Type') === 'application/json') {
+        if (!$payload && 'json' === $request->getContentTypeFormat()) {
             $payload = json_decode($request->getContent(), true);
         }
 
@@ -268,7 +268,7 @@ class ApiController extends Controller
         $statsd->increment('edit_package_api');
 
         $payload = json_decode((string) $request->request->get('payload'), true);
-        if (!$payload && $request->headers->get('Content-Type') === 'application/json') {
+        if (!$payload && 'json' === $request->getContentTypeFormat()) {
             $payload = json_decode($request->getContent(), true);
         }
 
