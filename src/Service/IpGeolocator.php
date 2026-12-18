@@ -16,6 +16,7 @@ use Psr\Log\LoggerInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Contracts\Cache\CacheInterface;
 use Symfony\Contracts\Cache\ItemInterface;
+use Symfony\Contracts\HttpClient\Exception\HttpExceptionInterface;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
 
 /**
@@ -47,7 +48,8 @@ class IpGeolocator
 
                 $data = $this->httpClient->request('GET', self::API_URL.$ip, [
                     'auth_bearer' => $this->token,
-                    'timeout' => 3,
+                    'max_retries' => 0,
+                    'max_duration' => 3,
                 ])->toArray();
 
                 if (!isset($data['country_code']) || !\is_string($data['country_code'])) {
@@ -62,7 +64,8 @@ class IpGeolocator
                 );
             });
         } catch (\Throwable $e) {
-            $this->logger->warning('IPinfo lookup failed', ['exception' => $e]);
+            // The message holds the URL, and so the IP, which only auditors may see
+            $this->logger->warning('IPinfo lookup failed', ['exception_class' => $e::class, 'status' => $e instanceof HttpExceptionInterface ? $e->getResponse()->getStatusCode() : null]);
 
             return null;
         }
