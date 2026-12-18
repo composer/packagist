@@ -40,6 +40,9 @@ use Symfony\Component\HttpFoundation\Response;
 
 class ApiControllerTest extends IntegrationTestCase
 {
+    /** @var list<string>|null the GitHub API URLs requested, null until mocked */
+    private ?array $gitHubRequests = null;
+
     public function testGithubFailsOnGet(): void
     {
         $this->client->request('GET', '/api/github');
@@ -590,11 +593,52 @@ class ApiControllerTest extends IntegrationTestCase
         $this->assertNotNull(self::getEM()->getRepository(Version::class)->find($versionId));
     }
 
+    #[TestWith([200], 'branch still on GitHub')]
+    #[TestWith([500], 'GitHub unavailable')]
+    public function testGithubHookBranchDeletionNeedsGitHubToConfirmTheBranchIsGone(int $status): void
+    {
+        $user = self::createUser();
+        $package = self::createPackage('test/'.bin2hex(random_bytes(10)), 'https://github.com/acme/widget', maintainers: [$user]);
+        $devVersion = self::createVersion($package, 'dev-feature/foo');
+        $this->store($user, $package, $devVersion, self::createVersion($package, 'dev-main', defaultBranch: true));
+        $versionId = $devVersion->getId();
+
+        $this->mockGitHubBranchLookups($status);
+        $scheduler = $this->createMock(Scheduler::class);
+        $scheduler->expects($this->once())->method('scheduleUpdate')->with($package)->willReturn(new Job('job', 'package:updates', []));
+        static::$kernel->getContainer()->set('doctrine.orm.entity_manager', self::getEM());
+        static::$kernel->getContainer()->set(Scheduler::class, $scheduler);
+
+        $this->sendGitHubEvent('push', ['ref' => 'refs/heads/feature/foo', 'deleted' => true]);
+        $this->assertEquals(Response::HTTP_ACCEPTED, $this->client->getResponse()->getStatusCode(), $this->client->getResponse()->getContent());
+        $this->assertArrayNotHasKey('branchDeletion', $this->decodeResponse());
+        $this->assertSame(['https://api.github.com/repos/acme/widget/branches/feature/foo'], $this->gitHubRequests);
+
+        self::getEM()->clear();
+        $this->assertNotNull(self::getEM()->getRepository(Version::class)->find($versionId));
+    }
+
+    /**
+     * Branch deletions are only applied once GitHub answers that the branch is gone
+     */
+    private function mockGitHubBranchLookups(int $status): void
+    {
+        $this->gitHubRequests = [];
+        self::getContainer()->set('http_client', new MockHttpClient(function (string $method, string $url) use ($status) {
+            $this->gitHubRequests[] = $url;
+
+            return new MockResponse('{}', ['http_code' => $status]);
+        }));
+    }
+
     /**
      * @param array<string, mixed> $payload
      */
     private function sendGitHubEvent(string $event, array $payload): void
     {
+        if (null === $this->gitHubRequests) {
+            $this->mockGitHubBranchLookups(404);
+        }
         $payload += ['repository' => ['url' => 'https://github.com/acme/widget']];
         $this->client->request('POST', '/api/github?username=test&apiToken=api-token', ['payload' => json_encode($payload, \JSON_THROW_ON_ERROR)], [], ['HTTP_X-GitHub-Event' => $event]);
     }
@@ -673,6 +717,7 @@ class ApiControllerTest extends IntegrationTestCase
     #[TestWith(['safe-api-token', false])]
     public function testGithubHookUserSignedBranchDeletionNeedsTheMainToken(string $secret, bool $expectRemoval): void
     {
+        $this->mockGitHubBranchLookups(404);
         $user = self::createUser();
         $package = self::createPackage('test/'.bin2hex(random_bytes(10)), 'https://github.com/acme/widget', maintainers: [$user]);
         $devVersion = self::createVersion($package, 'dev-feature');

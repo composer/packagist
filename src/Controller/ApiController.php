@@ -852,7 +852,7 @@ class ApiController extends Controller
 
         $token = $this->fallbackGitHubAuthProvider->getAuthToken();
         try {
-            $response = $this->httpClient->request('GET', 'https://api.github.com/repositories/'.$match[1], null !== $token ? ['auth_bearer' => $token] : []);
+            $response = $this->httpClient->request('GET', 'https://api.github.com/repositories/'.$match[1], ['max_retries' => 0] + (null !== $token ? ['auth_bearer' => $token] : []));
             if (200 !== $response->getStatusCode()) {
                 return null;
             }
