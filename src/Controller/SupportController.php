@@ -234,12 +234,12 @@ class SupportController extends Controller
         ]);
     }
 
-    #[IsGranted(AccountActions::ContactSupport->value)]
+    #[IsGranted(AccountActions::SubmitSupportRequest->value)]
     #[Route(path: '/contact/package-transfer', name: 'support_package_transfer', methods: ['GET', 'POST'])]
     public function packageTransfer(Request $req, #[CurrentUser] User $user): Response
     {
         $data = new PackageTransferSupportRequest();
-        $form = $this->createForm(PackageTransferSupportType::class, $data)->handleRequest($req);
+        $form = $this->handleRequestForm($req, $this->createForm(PackageTransferSupportType::class, $data));
 
         if ($form->isSubmitted() && $form->isValid()) {
             $create = static fn (): SupportRequest => SupportRequest::create($user, $data->description, new PackageTransferAttributes($data->packageNameList()));
@@ -256,14 +256,14 @@ class SupportController extends Controller
         ]);
     }
 
-    #[IsGranted(AccountActions::ContactSupport->value)]
+    #[IsGranted(AccountActions::SubmitSupportRequest->value)]
     #[Route(path: '/contact/vendor-claim', name: 'support_vendor_claim', methods: ['GET', 'POST'])]
     public function vendorClaim(Request $req, #[CurrentUser] User $user, PackageRepository $packageRepo): Response
     {
         $data = new VendorClaimSupportRequest();
         $data->vendorName = $req->query->getString('vendor');
 
-        $form = $this->createForm(VendorClaimSupportType::class, $data)->handleRequest($req);
+        $form = $this->handleRequestForm($req, $this->createForm(VendorClaimSupportType::class, $data));
 
         if ($form->isSubmitted() && $form->isValid()) {
             // Saves the most common pointless ticket: people who could already publish here.
@@ -290,7 +290,7 @@ class SupportController extends Controller
         ]);
     }
 
-    #[IsGranted(AccountActions::ContactSupport->value)]
+    #[IsGranted(AccountActions::SubmitSupportRequest->value)]
     #[Route(path: '/contact/delete-account', name: 'support_delete_account', methods: ['GET', 'POST'])]
     public function deleteAccount(Request $req, #[CurrentUser] User $user): Response
     {
@@ -302,7 +302,7 @@ class SupportController extends Controller
         }
 
         $data = new AccountDeletionSupportRequest();
-        $form = $this->createForm(AccountDeletionSupportType::class, $data)->handleRequest($req);
+        $form = $this->handleRequestForm($req, $this->createForm(AccountDeletionSupportType::class, $data));
 
         if ($form->isSubmitted() && $form->isValid()) {
             $create = static fn (): SupportRequest => SupportRequest::create(
@@ -324,7 +324,7 @@ class SupportController extends Controller
         ]);
     }
 
-    #[IsGranted(AccountActions::ContactSupport->value)]
+    #[IsGranted(AccountActions::SubmitSupportRequest->value)]
     #[Route(path: '/contact/unfreeze-package', name: 'support_unfreeze_package', methods: ['GET', 'POST'])]
     public function unfreezePackage(Request $req, #[CurrentUser] User $user, PackageRepository $packageRepo): Response
     {
@@ -344,7 +344,7 @@ class SupportController extends Controller
         // preselect something the checkbox list already offers.
         $data->packageNames = array_values(array_intersect([$req->query->getString('package')], array_keys($frozen)));
 
-        $form = $this->createForm(PackageUnfreezeSupportType::class, $data, ['frozen_packages' => $frozen])->handleRequest($req);
+        $form = $this->handleRequestForm($req, $this->createForm(PackageUnfreezeSupportType::class, $data, ['frozen_packages' => $frozen]));
 
         if ($form->isSubmitted() && $form->isValid()) {
             // Before the insert: once the unique index trips, the entity manager is closed.
@@ -370,7 +370,7 @@ class SupportController extends Controller
         ]);
     }
 
-    #[IsGranted(AccountActions::ContactSupport->value)]
+    #[IsGranted(AccountActions::SubmitSupportRequest->value)]
     #[Route(path: '/contact/package-url-change', name: 'support_package_url_change', methods: ['GET', 'POST'])]
     public function packageUrlChange(Request $req, #[CurrentUser] User $user): Response
     {
@@ -385,7 +385,7 @@ class SupportController extends Controller
         $data->packageName = $req->query->getString('package');
         $data->repository = $req->query->getString('repository');
 
-        $form = $this->createForm(PackageUrlChangeSupportType::class, $data, ['packages' => $packages])->handleRequest($req);
+        $form = $this->handleRequestForm($req, $this->createForm(PackageUrlChangeSupportType::class, $data, ['packages' => $packages]));
 
         if ($form->isSubmitted() && $form->isValid()) {
             // Stored as the admin's save will write it, so the request can tell when it has been applied.
@@ -418,7 +418,7 @@ class SupportController extends Controller
         ]);
     }
 
-    #[IsGranted(AccountActions::ContactSupport->value)]
+    #[IsGranted(AccountActions::SubmitSupportRequest->value)]
     #[Route(path: '/contact/delete-packages', name: 'support_delete_packages', methods: ['GET', 'POST'])]
     public function deletePackages(Request $req, #[CurrentUser] User $user): Response
     {
@@ -431,7 +431,7 @@ class SupportController extends Controller
 
         $data = new PackageDeletionSupportRequest();
         $data->packageNames = array_values(array_intersect([$req->query->getString('package')], $packages));
-        $form = $this->createForm(PackageDeletionSupportType::class, $data, ['packages' => $packages])->handleRequest($req);
+        $form = $this->handleRequestForm($req, $this->createForm(PackageDeletionSupportType::class, $data, ['packages' => $packages]));
 
         if ($form->isSubmitted() && $form->isValid()) {
             $existing = $this->supportRequests->findOpen($user, SupportRequestType::PackageDeletion);
@@ -538,6 +538,28 @@ class SupportController extends Controller
         $this->addFlash('success', $success);
 
         return $this->redirectToRoute('support_contact');
+    }
+
+    /**
+     * A protected account confirms with its key before it gets a request form, but not again to submit
+     * it, so an expired confirmation does not throw away what was typed. A valid CSRF token shows the
+     * form came from a confirmed page; anything else, an empty POST included, must confirm.
+     *
+     * @template T
+     *
+     * @param FormInterface<T> $form
+     *
+     * @return FormInterface<T>
+     */
+    private function handleRequestForm(Request $req, FormInterface $form): FormInterface
+    {
+        $config = $form->getConfig();
+        $token = $req->isMethod('POST') ? ($req->request->all($form->getName())[$config->getOption('csrf_field_name')] ?? null) : null;
+        if (!\is_string($token) || !$this->isCsrfTokenValid($config->getOption('csrf_token_id'), $token)) {
+            $this->denyAccessUnlessGranted(AccountActions::ContactSupport->value);
+        }
+
+        return $form->handleRequest($req);
     }
 
     /**
