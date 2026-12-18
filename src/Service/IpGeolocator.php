@@ -1,0 +1,70 @@
+<?php declare(strict_types=1);
+
+/*
+ * This file is part of Packagist.
+ *
+ * (c) Jordi Boggiano <j.boggiano@seld.be>
+ *     Nils Adermann <naderman@naderman.de>
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
+namespace App\Service;
+
+use Psr\Log\LoggerInterface;
+use Symfony\Component\DependencyInjection\Attribute\Autowire;
+use Symfony\Contracts\Cache\CacheInterface;
+use Symfony\Contracts\Cache\ItemInterface;
+use Symfony\Contracts\HttpClient\HttpClientInterface;
+
+/**
+ * Country and network of an IP, from the free IPinfo Lite API. A no-op without IPINFO_TOKEN.
+ */
+class IpGeolocator
+{
+    private const string API_URL = 'https://api.ipinfo.io/lite/';
+    private const int CACHE_TTL = 7 * 86400;
+
+    public function __construct(
+        private readonly HttpClientInterface $httpClient,
+        private readonly CacheInterface $cache,
+        private readonly LoggerInterface $logger,
+        #[Autowire(env: 'IPINFO_TOKEN')]
+        private readonly string $token,
+    ) {
+    }
+
+    public function locate(?string $ip): ?IpLocation
+    {
+        if ($this->token === '' || $ip === null || filter_var($ip, \FILTER_VALIDATE_IP) === false) {
+            return null;
+        }
+
+        try {
+            return $this->cache->get('ipinfo_'.str_replace(':', '_', $ip), function (ItemInterface $item) use ($ip): ?IpLocation {
+                $item->expiresAfter(self::CACHE_TTL);
+
+                $data = $this->httpClient->request('GET', self::API_URL.$ip, [
+                    'auth_bearer' => $this->token,
+                    'timeout' => 3,
+                ])->toArray();
+
+                if (!isset($data['country_code']) || !\is_string($data['country_code'])) {
+                    return null;
+                }
+
+                return new IpLocation(
+                    countryCode: $data['country_code'],
+                    country: \is_string($data['country'] ?? null) ? $data['country'] : $data['country_code'],
+                    asn: \is_string($data['asn'] ?? null) ? $data['asn'] : null,
+                    asName: \is_string($data['as_name'] ?? null) ? $data['as_name'] : null,
+                );
+            });
+        } catch (\Throwable $e) {
+            $this->logger->warning('IPinfo lookup failed', ['exception' => $e]);
+
+            return null;
+        }
+    }
+}

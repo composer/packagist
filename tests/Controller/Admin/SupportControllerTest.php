@@ -22,6 +22,7 @@ use App\Entity\User;
 use App\Entity\UserFreezeReason;
 use App\Event\SecondFactorsResetEvent;
 use App\Log\AuditLogEventType;
+use App\Service\IpGeolocator;
 use App\Support\Attributes\AccountDeletionAttributes;
 use App\Support\Attributes\LostTotpAttributes;
 use App\Support\Attributes\PackageDeletionAttributes;
@@ -36,7 +37,11 @@ use App\Tests\IntegrationTestCase;
 use App\Util\IpAddress;
 use Doctrine\DBAL\Connection;
 use PHPUnit\Framework\Attributes\TestWith;
+use Psr\Log\NullLogger;
+use Symfony\Component\Cache\Adapter\ArrayAdapter;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
+use Symfony\Component\HttpClient\MockHttpClient;
+use Symfony\Component\HttpClient\Response\MockResponse;
 use Symfony\Component\HttpKernel\KernelEvents;
 use Symfony\Component\Security\Csrf\TokenStorage\SessionTokenStorage;
 
@@ -728,6 +733,45 @@ class SupportControllerTest extends IntegrationTestCase
         self::assertStringNotContainsString('203.0.113.7', (string) $this->client->getResponse()->getContent());
     }
 
+    public function testAuditorSeesTheCountryOfTheRequestIp(): void
+    {
+        [$admin, $request] = $this->givenTwoFactorRequest(ip: '203.0.113.7');
+        $admin->addRole('ROLE_AUDITOR');
+        $this->store($admin);
+        $this->givenIpinfoResponse(['country_code' => 'DE', 'country' => 'Germany', 'asn' => 'AS64500', 'as_name' => 'Example Hosting']);
+
+        $this->client->loginUser($admin);
+        $crawler = $this->client->request('GET', '/admin/support/'.$request->publicId);
+
+        self::assertResponseIsSuccessful();
+        $line = $crawler->filterXPath('//li[contains(., "Requested from")]');
+        self::assertSame('Requested from 203.0.113.7 (Germany, Example Hosting)', preg_replace('{\s+}', ' ', trim($line->text())));
+    }
+
+    public function testModeratorWithoutAuditorRoleDoesNotTriggerAnIpLookup(): void
+    {
+        [$admin, $request] = $this->givenTwoFactorRequest(ip: '203.0.113.7');
+        $ipinfo = $this->givenIpinfoResponse(['country_code' => 'DE', 'country' => 'Germany']);
+
+        $this->client->loginUser($admin);
+        $this->client->request('GET', '/admin/support/'.$request->publicId);
+
+        self::assertResponseIsSuccessful();
+        self::assertSame(0, $ipinfo->getRequestsCount());
+        self::assertStringNotContainsString('Germany', (string) $this->client->getResponse()->getContent());
+    }
+
+    /**
+     * @param array<string, string> $body
+     */
+    private function givenIpinfoResponse(array $body): MockHttpClient
+    {
+        $client = new MockHttpClient(new MockResponse((string) json_encode($body)));
+        self::getContainer()->set(IpGeolocator::class, new IpGeolocator($client, new ArrayAdapter(), new NullLogger(), 'secret'));
+
+        return $client;
+    }
+
     public function testDeleteAccountDeletesTheUserAndTheRequestAndNotifiesThem(): void
     {
         [$admin, $request, $requester] = $this->givenAccountDeletionRequest();
@@ -1165,13 +1209,13 @@ class SupportControllerTest extends IntegrationTestCase
     /**
      * @return array{User, SupportRequest, User}
      */
-    private function givenTwoFactorRequest(?\DateTimeImmutable $approvableAt = null): array
+    private function givenTwoFactorRequest(?\DateTimeImmutable $approvableAt = null, ?string $ip = null): array
     {
         $admin = self::createUser('twofaadmin', 'twofaadmin@example.org', roles: ['ROLE_DISABLE_2FA']);
         $requester = $this->twoFactorUser();
         $this->store($admin, $requester);
 
-        $request = SupportRequest::create($requester, 'I dropped my phone in a lake.', LostTotpAttributes::fromCancelToken('token', $approvableAt));
+        $request = SupportRequest::create($requester, 'I dropped my phone in a lake.', LostTotpAttributes::fromCancelToken('token', $approvableAt), $ip);
         $this->store($request);
 
         return [$admin, $request, $requester];
