@@ -818,6 +818,10 @@ class ApiController extends Controller
                         $movedTo = $identity->url;
                     }
                     if (null !== $movedTo) {
+                        // a transfer changes the owner, which the URL change audit record shows
+                        if (null !== $identity->ownerId) {
+                            $package->setRemoteId($identity->remoteId, $identity->ownerId);
+                        }
                         $package->moveRepositoryTo($movedTo);
                         $movedPackageIds[] = $package->getId();
                     }

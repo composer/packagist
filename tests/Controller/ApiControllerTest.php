@@ -266,13 +266,14 @@ class ApiControllerTest extends IntegrationTestCase
     public function testGitHubHookFollowsAMoveGitHubConfirms(string $repository, bool $gone): void
     {
         $package = self::createPackage('acme/lib', $repository, 'github.com/1');
+        $package->setRemoteId('github.com/1', '100');
         if ($gone) {
             $package->freeze(PackageFreezeReason::Gone);
         }
         $devVersion = self::createVersion($package, 'dev-feature');
         $this->store($package, $devVersion);
         self::getContainer()->set('http_client', new MockHttpClient(static fn (string $method, string $url) => match ($url) {
-            'https://api.github.com/repositories/1' => new MockResponse('{"id":1,"html_url":"https://github.com/New-Owner/lib"}'),
+            'https://api.github.com/repositories/1' => new MockResponse('{"id":1,"html_url":"https://github.com/New-Owner/lib","owner":{"id":200}}'),
             default => new MockResponse('', ['http_code' => 404]),
         }));
 
@@ -288,6 +289,10 @@ class ApiControllerTest extends IntegrationTestCase
         $job = self::getEM()->getRepository(Job::class)->findOneBy(['packageId' => $package->getId()]);
         $this->assertNotNull($job);
         $this->assertTrue($job->getPayload()['update_source_dist_url']);
+        $this->assertSame('200', $package->remoteOwnerId);
+        $record = self::getEM()->getRepository(AuditRecord::class)->findOneBy(['type' => AuditLogEventType::CanonicalUrlChanged->value, 'packageId' => $package->getId()]);
+        $this->assertNotNull($record);
+        $this->assertSame(['100', '200'], [$record->attributes['remote_owner_id_from'], $record->attributes['remote_owner_id_to']]);
     }
 
     public function testHookWithAnEmptySignatureHeaderReadsTheFormPayload(): void
