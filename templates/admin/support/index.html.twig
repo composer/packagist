@@ -58,7 +58,7 @@
                 <tr>
                     <td><a href="{{ path('admin_support_request', {publicId: supportRequest.publicId}) }}"><code>{{ supportRequest.publicId }}</code></a></td>
                     <td>{{ supportRequest.type.label }}</td>
-                    <td><a href="{{ path('user_profile', {name: supportRequest.user.username}) }}">{{ supportRequest.user.username }}</a></td>
+                    <td><a href="{{ path('user_profile', {name: supportRequest.user.username}) }}">{{ supportRequest.user.username }}</a> {{ packagist.aapBadge(supportRequest.user) }}</td>
                     <td>{{ supportRequest.summary }}</td>
                     <td>{{ noteCounts[supportRequest.publicId]|default(0) }}</td>
                     <td>{{ packagist.date(supportRequest.createdAt) }}</td>
