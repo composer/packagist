@@ -248,15 +248,47 @@ class ApiControllerTest extends IntegrationTestCase
         $user = self::createUser();
         $victim = self::createPackage('victim/lib', 'https://github.com/victim/lib', 'github.com/1', [$user]);
         $this->store($user, $victim);
-        self::getContainer()->set('http_client', new MockHttpClient(
-            static fn (string $method, string $url) => new MockResponse($url === 'https://api.github.com/repos/victim/lib' ? '{"id":1}' : '{"id":2}'),
-        ));
+        self::getContainer()->set('http_client', new MockHttpClient(static fn (string $method, string $url) => match ($url) {
+            'https://api.github.com/repos/victim/lib' => new MockResponse('{"id":1}'),
+            'https://api.github.com/repositories/1' => new MockResponse('{"id":1,"html_url":"https://github.com/victim/lib"}'),
+            default => new MockResponse('{"id":2}'),
+        }));
 
         $push = json_encode(['repository' => ['id' => 1, 'url' => 'https://github.com/'.$path]], \JSON_THROW_ON_ERROR);
         $this->sendSignedPush($push, 'application/json', $token ?? self::githubWebhookSecret(), $token ? '?username=test' : '');
 
         $this->assertSame('https://github.com/victim/lib', $this->reloadPackage($victim)->getRepository());
         $this->assertSame(1, self::getEM()->getRepository(Job::class)->count(['packageId' => $victim->getId()]));
+    }
+
+    #[TestWith(['https://github.com/old-owner/lib', false], 'transferred')]
+    #[TestWith(['https://github.com/old-owner/lib', true], 'transferred while frozen as gone')]
+    #[TestWith(['https://www.github.com/old-owner/lib', false], 'legacy www URL')]
+    public function testGitHubHookFollowsAMoveGitHubConfirms(string $repository, bool $gone): void
+    {
+        $package = self::createPackage('acme/lib', $repository, 'github.com/1');
+        if ($gone) {
+            $package->freeze(PackageFreezeReason::Gone);
+        }
+        $devVersion = self::createVersion($package, 'dev-feature');
+        $this->store($package, $devVersion);
+        self::getContainer()->set('http_client', new MockHttpClient(static fn (string $method, string $url) => match ($url) {
+            'https://api.github.com/repositories/1' => new MockResponse('{"id":1,"html_url":"https://github.com/New-Owner/lib"}'),
+            default => new MockResponse('', ['http_code' => 404]),
+        }));
+
+        // a replayed branch deletion must not remove anything before a crawl confirms it
+        $push = json_encode(['ref' => 'refs/heads/feature', 'deleted' => true, 'repository' => ['id' => 1, 'url' => 'https://github.com/new-owner/lib']], \JSON_THROW_ON_ERROR);
+        $this->sendSignedPush($push, 'application/json', self::githubWebhookSecret());
+        $this->assertArrayNotHasKey('branchDeletion', $this->decodeResponse());
+
+        $package = $this->reloadPackage($package);
+        $this->assertSame('https://github.com/New-Owner/lib', $package->getRepository());
+        $this->assertFalse($package->isFrozen());
+        $this->assertNotNull(self::getEM()->getRepository(Version::class)->find($devVersion->getId()));
+        $job = self::getEM()->getRepository(Job::class)->findOneBy(['packageId' => $package->getId()]);
+        $this->assertNotNull($job);
+        $this->assertTrue($job->getPayload()['update_source_dist_url']);
     }
 
     private function sendSignedPush(string $body, string $contentType, string $secret, string $query = ''): void
