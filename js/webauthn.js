@@ -3,7 +3,8 @@ import { browserSupportsWebAuthn, startAuthentication, startRegistration } from 
 class WebAuthnRequestError extends Error {}
 
 async function post(url, body) {
-    const response = await fetch(url, {method: 'POST', body, credentials: 'same-origin', headers: {'Accept': 'application/json'}});
+    // fetch sends FormData as multipart, which the app rejects
+    const response = await fetch(url, {method: 'POST', body: new URLSearchParams(body), credentials: 'same-origin', headers: {'Accept': 'application/json'}});
 
     if (!response.ok) {
         const result = await response.json().catch(() => ({}));

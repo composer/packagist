@@ -14,6 +14,7 @@ namespace App\Controller;
 
 use App\Audit\VersionDeletionReason;
 use App\Entity\Package;
+use App\Entity\PackageFreezeReason;
 use App\Entity\SecurityAdvisory;
 use App\Entity\User;
 use App\Entity\Version;
@@ -25,6 +26,7 @@ use App\Model\ProviderManager;
 use App\Model\VersionIdCache;
 use App\Package\BranchDeletionHandler;
 use App\Package\BranchDeletionOutcome;
+use App\Package\RemoteRepositoryIdentity;
 use App\Security\Voter\PackageActions;
 use App\Service\FallbackGitHubAuthProvider;
 use App\Service\GitHubUserMigrationWorker;
@@ -40,13 +42,12 @@ use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\EventListener\AbstractSessionListener;
-use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
-use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Routing\RouterInterface;
 use Symfony\Component\Security\Http\Attribute\CurrentUser;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 use Symfony\Component\Validator\Validator\ValidatorInterface;
+use Symfony\Contracts\HttpClient\Exception\ExceptionInterface as HttpClientExceptionInterface;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
 
 /**
@@ -192,7 +193,10 @@ class ApiController extends Controller
         }
 
         // parse the payload
-        $payload = json_decode((string) $request->request->get('payload'), true);
+        // some forges send an empty signature header when no secret is set
+        $payload = '' !== (string) $request->headers->get('X-Hub-Signature-256')
+            ? self::decodeSignedBody($request)
+            : json_decode((string) $request->request->get('payload'), true);
         if (!$payload && 'json' === $request->getContentTypeFormat()) {
             $payload = json_decode($request->getContent(), true);
         }
@@ -240,23 +244,19 @@ class ApiController extends Controller
     }
 
     /**
-     * The branch a GitHub push or delete event reports as deleted, if any. Tag deletions are left
-     * to a regular update as stable versions are only ever soft-deleted.
+     * The branch a GitHub push reports as deleted, if any. Tag deletions are left to a regular update
+     * as stable versions are only ever soft-deleted. The event header is not signed, so a delete event
+     * only schedules an update, as a create event replayed under it would otherwise delete the branch.
      *
      * @param array<mixed> $payload
      */
     private static function getDeletedBranch(?string $event, array $payload): ?string
     {
         $ref = $payload['ref'] ?? null;
-        if (!\is_string($ref)) {
+        if ('push' !== $event || true !== ($payload['deleted'] ?? false) || !\is_string($ref) || !str_starts_with($ref, 'refs/heads/')) {
             return null;
         }
-
-        if ('push' === $event && true === ($payload['deleted'] ?? false) && str_starts_with($ref, 'refs/heads/')) {
-            $ref = substr($ref, \strlen('refs/heads/'));
-        } elseif ('delete' !== $event || 'branch' !== ($payload['ref_type'] ?? null)) {
-            return null;
-        }
+        $ref = substr($ref, \strlen('refs/heads/'));
 
         return '' === $ref ? null : $ref;
     }
@@ -552,7 +552,7 @@ class ApiController extends Controller
      */
     private function receiveRepositoryAdvisoryHook(Request $request, StatsDClient $statsd): JsonResponse
     {
-        $payload = json_decode((string) ($request->request->get('payload') ?? $request->getContent()), true);
+        $payload = self::decodeSignedBody($request);
         if (!\is_array($payload) || ($payload['action'] ?? null) !== 'published') {
             return new JsonResponse(['status' => 'success', 'message' => 'Ignored repository advisory event, only published advisories are fetched'], Response::HTTP_OK);
         }
@@ -570,6 +570,16 @@ class ApiController extends Controller
         $statsd->increment('update_pkg_api.repository_advisory');
 
         return new JsonResponse(['status' => 'success', 'jobs' => [$job->getId()]], Response::HTTP_ACCEPTED);
+    }
+
+    /**
+     * Only the raw body is signed, so neither Content-Type nor the parsed form may decide what the payload is
+     */
+    private static function decodeSignedBody(Request $request): mixed
+    {
+        $body = $request->getContent();
+
+        return json_decode(str_starts_with($body, 'payload=') ? urldecode(substr($body, \strlen('payload='))) : $body, true);
     }
 
     private function isSignedByPackagistHook(Request $request, string $githubWebhookSecret): bool
@@ -597,6 +607,7 @@ class ApiController extends Controller
         }
 
         $packages = null;
+        $movedPackageIds = null;
         $user = null;
         // only API token callers go through the voter, the signature-verified hooks decided above
         $voteOnBranchDeletion = false;
@@ -615,7 +626,7 @@ class ApiController extends Controller
                 $source = 'manual_github_hook';
                 $mainTokenMatches = hash_equals($expected, $sig);
                 if ($mainTokenMatches || hash_equals(hash_hmac('sha256', $request->getContent(), $user->getSafeApiToken()), $sig)) {
-                    $packages = $this->findGitHubPackagesByRepository($match['path'], (string) $remoteId, $source, $user);
+                    [$packages, $movedPackageIds] = $this->findGitHubPackagesByRepository($match['path'], (string) $remoteId, $user);
                     $autoUpdated = Package::AUTO_GITHUB_HOOK;
                     $receiveType = 'github_user_secret';
                     $statsd->increment('update_pkg_api.success', tags: ['mode' => 'github_user_secret']);
@@ -650,7 +661,7 @@ class ApiController extends Controller
                 $source = 'github_official_hook';
 
                 if (hash_equals($expected, $sig)) {
-                    $packages = $this->findGitHubPackagesByRepository($match['path'], (string) $remoteId, $source);
+                    [$packages, $movedPackageIds] = $this->findGitHubPackagesByRepository($match['path'], (string) $remoteId);
                     $autoUpdated = Package::AUTO_GITHUB_HOOK;
                     $receiveType = 'github_auto';
                     $statsd->increment('update_pkg_api.success', tags: ['mode' => 'github_auto']);
@@ -682,6 +693,11 @@ class ApiController extends Controller
             return new JsonResponse(['status' => 'error', 'message' => 'Could not find a package that matches this request (does user maintain the package?)'], Response::HTTP_NOT_FOUND);
         }
 
+        // a package found by its remote id only does not know the branch yet, a crawl will remove it
+        if (null !== $movedPackageIds) {
+            $deletedBranch = null;
+        }
+
         $jobs = [];
         $skipped = [];
         $branchDeletions = [];
@@ -706,7 +722,8 @@ class ApiController extends Controller
                 }
             }
 
-            $job = $this->scheduler->scheduleUpdate($package, $source);
+            $moved = \in_array($package->getId(), $movedPackageIds ?? [], true);
+            $job = $this->scheduler->scheduleUpdate($package, $source, updateSourceDistUrl: $moved, forceDump: $moved);
             $jobs[] = $job->getId();
         }
 
@@ -767,38 +784,20 @@ class ApiController extends Controller
     /**
      * @param User|null $user If provided it means the request came with a user's API token and not the packagist-configured secret, so we cannot be sure it is a request coming directly from github
      *
-     * @return Package[] the packages found
+     * @return array{list<Package>, list<int>|null} the packages found, and when they were found by remote id only, the ids of those moved to the repository's new URL
      */
-    protected function findGitHubPackagesByRepository(string $path, string $remoteId, string $source, ?User $user = null): array
+    protected function findGitHubPackagesByRepository(string $path, string $remoteId, ?User $user = null): array
     {
         $url = 'https://github.com/'.$path;
 
         $packageRepo = $this->getEM()->getRepository(Package::class);
         $packages = $packageRepo->findBy(['repository' => $url]);
-        $updateUrl = false;
+        $movedPackageIds = null;
 
         // maybe url changed, look up by remoteId
         if (!$packages && $remoteId !== '') {
             $packages = $packageRepo->findBy(['remoteId' => $remoteId]);
-            $updateUrl = true;
-
-            // the remote id was provided by a user, and not by github directly, so we cannot fully trust it and should verify with github that the URL matches that id
-            if (\count($packages) > 0 && $user !== null) {
-                $fallbackToken = $this->fallbackGitHubAuthProvider->getAuthToken();
-                if (null !== $fallbackToken) {
-                    $options = ['auth_bearer' => $fallbackToken];
-                } else {
-                    $options = [];
-                }
-                $response = $this->httpClient->request('GET', 'https://api.github.com/repos/'.$path, $options);
-                if ($response->getStatusCode() === 404) {
-                    throw new NotFoundHttpException('Repo does not exist on github, where did this come from?!');
-                }
-                $data = json_decode((string) $response->getContent(), true);
-                if ('github.com/'.$data['id'] !== $remoteId) {
-                    throw new BadRequestHttpException('remoteId '.$remoteId.' does not match the repo URL '.$path);
-                }
-            }
+            $movedPackageIds = [];
         }
 
         if ($user) {
@@ -806,6 +805,31 @@ class ApiController extends Controller
             $packages = array_filter($packages, static function ($p) use ($user, $packageRepo) {
                 return $packageRepo->isPackageMaintainedBy($p, $user->getId());
             });
+        }
+        $packages = array_values($packages);
+
+        // payloads can be replayed or user-signed, so only GitHub's current answer may move a package
+        if (null !== $movedPackageIds && $packages && null !== $identity = $this->fetchGitHubRepositoryIdentity($remoteId)) {
+            if ($identity->remoteId === $remoteId && null !== $identity->url && 0 === strcasecmp($identity->url, $url)) {
+                foreach ($packages as $package) {
+                    $movedTo = $identity->getMovedTo($package->getRepository());
+                    // getMovedTo() only follows https://github.com/ URLs, older http or www ones move to the canonical URL
+                    if (null === $movedTo && 'github.com' !== (RemoteRepositoryIdentity::parseUrl($package->getRepository())[0] ?? null)) {
+                        $movedTo = $identity->url;
+                    }
+                    if (null !== $movedTo) {
+                        // a transfer changes the owner, which the URL change audit record shows
+                        if (null !== $identity->ownerId) {
+                            $package->setRemoteId($identity->remoteId, $identity->ownerId);
+                        }
+                        $package->moveRepositoryTo($movedTo);
+                        $movedPackageIds[] = $package->getId();
+                    }
+                    if ($package->getFreezeReason() === PackageFreezeReason::Gone) {
+                        $package->unfreeze();
+                    }
+                }
+            }
         }
 
         // a user-signed payload can carry any repository id, so only GitHub's own hook may set it (the crawler sets it otherwise)
@@ -817,17 +841,28 @@ class ApiController extends Controller
             }
         }
 
-        if ($updateUrl) {
-            foreach ($packages as $package) {
-                $previousUrl = $package->getRepository();
-                $package->setRepository($url);
-                if ($url !== $previousUrl && !$package->isFrozen()) {
-                    // ensure we do a full update of all versions to update the repo URL
-                    $this->scheduler->scheduleUpdate($package, $source, updateSourceDistUrl: true, forceDump: true);
-                }
-            }
+        return [$packages, $movedPackageIds];
+    }
+
+    private function fetchGitHubRepositoryIdentity(string $remoteId): ?RemoteRepositoryIdentity
+    {
+        if (!Preg::isMatchStrictGroups('{^github\.com/([1-9][0-9]*)$}', $remoteId, $match)) {
+            return null;
         }
 
-        return $packages;
+        $token = $this->fallbackGitHubAuthProvider->getAuthToken();
+        try {
+            $response = $this->httpClient->request('GET', 'https://api.github.com/repositories/'.$match[1], ['max_retries' => 0] + (null !== $token ? ['auth_bearer' => $token] : []));
+            if (200 !== $response->getStatusCode()) {
+                return null;
+            }
+            $data = json_decode($response->getContent(), true);
+        } catch (HttpClientExceptionInterface $e) {
+            $this->logger->warning('Could not look up a GitHub repository by id', ['remoteId' => $remoteId, 'exception' => $e]);
+
+            return null;
+        }
+
+        return \is_array($data) ? RemoteRepositoryIdentity::fromApiResponse('github.com', $data) : null;
     }
 }

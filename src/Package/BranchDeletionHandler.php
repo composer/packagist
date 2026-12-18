@@ -15,9 +15,13 @@ namespace App\Package;
 use App\Audit\VersionDeletionReason;
 use App\Entity\Package;
 use App\Entity\Version;
+use App\Service\FallbackGitHubAuthProvider;
 use App\Service\Locker;
 use App\Util\DoctrineTrait;
 use Doctrine\Persistence\ManagerRegistry;
+use Psr\Log\LoggerInterface;
+use Symfony\Contracts\HttpClient\Exception\ExceptionInterface as HttpClientExceptionInterface;
+use Symfony\Contracts\HttpClient\HttpClientInterface;
 
 /**
  * Applies a branch deletion reported by the VCS host without crawling: the branch's dev version is
@@ -30,11 +34,19 @@ class BranchDeletionHandler
     public function __construct(
         private readonly ManagerRegistry $doctrine,
         private readonly Locker $locker,
+        private readonly HttpClientInterface $httpClient,
+        private readonly FallbackGitHubAuthProvider $fallbackGitHubAuthProvider,
+        private readonly LoggerInterface $logger,
     ) {
     }
 
     public function apply(Package $package, string $branch): BranchDeletionOutcome
     {
+        // a hook payload can be replayed, so the repository itself must confirm the branch is gone
+        if (!$this->isBranchGoneOnGitHub($package, $branch)) {
+            return BranchDeletionOutcome::Deferred;
+        }
+
         // an in-flight crawl may have listed the branch already and would recreate the version. The
         // short wait is for a user hook delivering the push and delete events of one deletion together
         if (!$this->locker->lockPackageUpdate($package->getId(), 2)) {
@@ -74,5 +86,26 @@ class BranchDeletionHandler
         $em->flush();
 
         return BranchDeletionOutcome::Removed;
+    }
+
+    private function isBranchGoneOnGitHub(Package $package, string $branch): bool
+    {
+        $repository = RemoteRepositoryIdentity::parseUrl($package->getRepository());
+        if (null === $repository || 'github.com' !== $repository[0]) {
+            return false;
+        }
+
+        $token = $this->fallbackGitHubAuthProvider->getAuthToken();
+        $url = 'https://api.github.com/repos/'.$repository[1].'/branches/'.implode('/', array_map(rawurlencode(...), explode('/', $branch)));
+        try {
+            // GitHub waits for the hook's answer, and a deferred deletion is picked up by the crawl anyway
+            $options = ['max_retries' => 0] + (null !== $token ? ['auth_bearer' => $token] : []);
+
+            return 404 === $this->httpClient->request('GET', $url, $options)->getStatusCode();
+        } catch (HttpClientExceptionInterface $e) {
+            $this->logger->warning('Could not check a deleted branch on GitHub', ['package' => $package->getName(), 'branch' => $branch, 'exception' => $e]);
+
+            return false;
+        }
     }
 }
