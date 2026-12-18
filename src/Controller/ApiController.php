@@ -193,7 +193,8 @@ class ApiController extends Controller
         }
 
         // parse the payload
-        $payload = $request->headers->has('X-Hub-Signature-256')
+        // some forges send an empty signature header when no secret is set
+        $payload = '' !== (string) $request->headers->get('X-Hub-Signature-256')
             ? self::decodeSignedBody($request)
             : json_decode((string) $request->request->get('payload'), true);
         if (!$payload && 'json' === $request->getContentTypeFormat()) {

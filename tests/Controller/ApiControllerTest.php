@@ -290,6 +290,18 @@ class ApiControllerTest extends IntegrationTestCase
         $this->assertTrue($job->getPayload()['update_source_dist_url']);
     }
 
+    public function testHookWithAnEmptySignatureHeaderReadsTheFormPayload(): void
+    {
+        $user = self::createUser();
+        $package = self::createPackage('acme/lib', 'https://gitea.example.org/acme/lib', maintainers: [$user]);
+        $this->store($user, $package);
+
+        $payload = json_encode(['repository' => 'https://gitea.example.org/acme/lib'], \JSON_THROW_ON_ERROR);
+        $this->client->request('POST', '/api/update-package?username=test&apiToken=api-token', ['payload' => $payload], [], ['HTTP_X-Hub-Signature-256' => '']);
+        $this->assertEquals(Response::HTTP_ACCEPTED, $this->client->getResponse()->getStatusCode(), $this->client->getResponse()->getContent());
+        $this->assertSame(1, self::getEM()->getRepository(Job::class)->count(['packageId' => $package->getId()]));
+    }
+
     private function sendSignedPush(string $body, string $contentType, string $secret, string $query = ''): void
     {
         VcsRepositoryFactory::$httpDownloaderFactory = static fn () => throw new \RuntimeException('No network in tests');
@@ -345,6 +357,28 @@ class ApiControllerTest extends IntegrationTestCase
 
         $this->sendRepositoryAdvisoryEvent(['action' => 'published', 'repository' => ['id' => 4243, 'url' => 'https://github.com/acme/frozen']], self::githubWebhookSecret());
         $this->assertEquals(Response::HTTP_NOT_FOUND, $this->client->getResponse()->getStatusCode(), $this->client->getResponse()->getContent());
+    }
+
+    public function testGitHubRepositoryAdvisoryHookOnlyActsOnTheSignedPayload(): void
+    {
+        $victim = self::createPackage('victim/lib', 'https://github.com/victim/lib', 'github.com/4242');
+        $attacker = self::createPackage('attacker/own', 'https://github.com/attacker/own', 'github.com/4243');
+        $this->store($victim, $attacker);
+
+        $scheduler = $this->createMock(Scheduler::class);
+        $scheduler->expects($this->once())->method('scheduleRepositorySecurityAdvisories')->with($attacker)->willReturn(new Job('advisory-job', 'security:repository-advisory', []));
+        static::$kernel->getContainer()->set('doctrine.orm.entity_manager', self::getEM());
+        static::$kernel->getContainer()->set(Scheduler::class, $scheduler);
+
+        $forged = json_encode(['action' => 'published', 'repository' => ['id' => 4242]], \JSON_THROW_ON_ERROR);
+        $body = json_encode([
+            'action' => 'published',
+            'repository' => ['id' => 4243, 'url' => 'https://github.com/attacker/own'],
+            'repository_advisory' => ['summary' => 'a&payload='.rawurlencode($forged).'&b'],
+        ], \JSON_THROW_ON_ERROR);
+        parse_str($body, $form);
+        $this->client->request('POST', '/api/github', $form, [], ['HTTP_X-GitHub-Event' => 'repository_advisory', 'HTTP_X-Hub-Signature-256' => 'sha256='.hash_hmac('sha256', $body, self::githubWebhookSecret()), 'CONTENT_TYPE' => 'application/x-www-form-urlencoded'], $body);
+        $this->assertEquals(Response::HTTP_ACCEPTED, $this->client->getResponse()->getStatusCode(), $this->client->getResponse()->getContent());
     }
 
     /**
