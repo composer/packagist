@@ -370,7 +370,6 @@ class ApiControllerTest extends IntegrationTestCase
     #[TestWith(['push', ['ref' => 'refs/heads/feature/foo', 'deleted' => true], 'feature/foo', 'dev-feature/foo', 'dev-feature/foo'])]
     #[TestWith(['push', ['ref' => 'refs/heads/2.x', 'deleted' => true], '2.x', '2.x-dev', '2.9999999.9999999.9999999-dev'])]
     #[TestWith(['push', ['ref' => 'refs/heads/v1.5', 'deleted' => true], 'v1.5', 'v1.5.x-dev', '1.5.9999999.9999999-dev'])]
-    #[TestWith(['delete', ['ref' => 'feature/foo', 'ref_type' => 'branch'], 'feature/foo', 'dev-feature/foo', 'dev-feature/foo'])]
     public function testGithubHookBranchDeletionRemovesTheDevVersionWithoutACrawl(string $event, array $payload, string $branch, string $version, string $normalizedVersion): void
     {
         $user = self::createUser();
@@ -527,6 +526,7 @@ class ApiControllerTest extends IntegrationTestCase
      */
     #[TestWith(['push', ['ref' => 'refs/tags/v1.0.0', 'deleted' => true]])]
     #[TestWith(['delete', ['ref' => 'v1.0.0', 'ref_type' => 'tag']])]
+    #[TestWith(['delete', ['ref' => 'feature', 'ref_type' => 'branch']], 'unsigned event header, which a create event can be replayed under')]
     #[TestWith(['push', ['ref' => 'refs/heads/feature', 'deleted' => false, 'created' => true]])]
     #[TestWith(['push', ['ref' => 'refs/heads/feature', 'deleted' => false]])]
     public function testGithubHookPushesThatDoNotDeleteABranchScheduleAnUpdate(string $event, array $payload): void

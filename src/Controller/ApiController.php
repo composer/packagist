@@ -243,23 +243,19 @@ class ApiController extends Controller
     }
 
     /**
-     * The branch a GitHub push or delete event reports as deleted, if any. Tag deletions are left
-     * to a regular update as stable versions are only ever soft-deleted.
+     * The branch a GitHub push reports as deleted, if any. Tag deletions are left to a regular update
+     * as stable versions are only ever soft-deleted. The event header is not signed, so a delete event
+     * only schedules an update, as a create event replayed under it would otherwise delete the branch.
      *
      * @param array<mixed> $payload
      */
     private static function getDeletedBranch(?string $event, array $payload): ?string
     {
         $ref = $payload['ref'] ?? null;
-        if (!\is_string($ref)) {
+        if ('push' !== $event || true !== ($payload['deleted'] ?? false) || !\is_string($ref) || !str_starts_with($ref, 'refs/heads/')) {
             return null;
         }
-
-        if ('push' === $event && true === ($payload['deleted'] ?? false) && str_starts_with($ref, 'refs/heads/')) {
-            $ref = substr($ref, \strlen('refs/heads/'));
-        } elseif ('delete' !== $event || 'branch' !== ($payload['ref_type'] ?? null)) {
-            return null;
-        }
+        $ref = substr($ref, \strlen('refs/heads/'));
 
         return '' === $ref ? null : $ref;
     }
