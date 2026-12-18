@@ -430,6 +430,7 @@ class SupportController extends Controller
         }
 
         $data = new PackageDeletionSupportRequest();
+        $data->packageNames = array_values(array_intersect([$req->query->getString('package')], $packages));
         $form = $this->createForm(PackageDeletionSupportType::class, $data, ['packages' => $packages])->handleRequest($req);
 
         if ($form->isSubmitted() && $form->isValid()) {
