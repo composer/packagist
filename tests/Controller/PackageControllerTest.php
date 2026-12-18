@@ -306,6 +306,59 @@ class PackageControllerTest extends IntegrationTestCase
         self::assertCount(0, $crawler->filter('.package[data-force-crawl]'));
     }
 
+    public function testMaintainerOfAPopularPackageIsPointedToTheDeletionRequest(): void
+    {
+        $owner = self::createUser('owner', 'owner@example.org');
+        $stranger = self::createUser('stranger', 'stranger@example.org');
+        $package = self::createPackage('owner/popular', 'https://example.com/owner/popular', maintainers: [$owner]);
+        $this->store($owner, $stranger, $package);
+
+        $redis = $this->redis();
+        $keys = ['dl:'.$package->getId(), 'dl:'.$package->getId().':'.date('Ymd')];
+        $redis->set($keys[0], '500000');
+        $redis->set($keys[1], '10');
+
+        try {
+            $this->client->loginUser($owner);
+            $crawler = $this->client->request('GET', '/packages/owner/popular');
+            self::assertResponseIsSuccessful();
+            self::assertCount(0, $crawler->filter('form.delete'));
+            self::assertCount(1, $crawler->filter('a[href="/packages/owner/popular/delete"]'));
+
+            $crawler = $this->client->request('GET', '/packages/owner/popular/delete');
+            self::assertResponseStatusCodeSame(403);
+            self::assertCount(1, $crawler->filter('a[href="/contact/delete-packages?package=owner/popular"]'));
+
+            $this->client->loginUser($stranger);
+            $crawler = $this->client->request('GET', '/packages/owner/popular');
+            self::assertCount(0, $crawler->filter('a[href="/packages/owner/popular/delete"]'));
+
+            $crawler = $this->client->request('GET', '/packages/owner/popular/delete');
+            self::assertResponseStatusCodeSame(403);
+            self::assertCount(0, $crawler->filter('a[href*="/contact/delete-packages"]'));
+        } finally {
+            $redis->del($keys);
+        }
+    }
+
+    public function testDeletionRequestPageSendsMaintainersWhoCanDeleteBackToThePackage(): void
+    {
+        $owner = self::createUser('owner', 'owner@example.org');
+        $package = self::createPackage('owner/small', 'https://example.com/owner/small', maintainers: [$owner]);
+        $this->store($owner, $package);
+
+        $this->client->request('GET', '/packages/owner/small/delete');
+        self::assertResponseRedirects('/login/');
+
+        $this->client->loginUser($owner);
+        $crawler = $this->client->request('GET', '/packages/owner/small');
+        self::assertCount(1, $crawler->filter('form.delete'));
+        self::assertCount(0, $crawler->filter('a[href="/packages/owner/small/delete"]'));
+
+        $this->client->request('GET', '/packages/owner/small/delete');
+        self::assertResponseRedirects('/packages/owner/small');
+    }
+
     /**
      * The constraint message stays plain text because three consumers render it with three different
      * escaping rules, so the support workflow has to be offered by the template instead.

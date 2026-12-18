@@ -173,6 +173,9 @@
                                             {{ form_widget(deleteForm._token) }}
                                             <input class="dropdown-item text-danger" type="submit" value="Delete" />
                                         </form></li>
+                                    {% elseif deleteBlocked|default(false) %}
+                                        <li><hr class="dropdown-divider"></li>
+                                        <li><a class="dropdown-item text-danger" href="{{ path('delete_package_blocked', {name: package.name}) }}">Delete</a></li>
                                     {% endif %}
                                     {% if freezeCsrfToken is defined and not package.isFrozen() %}
                                         <li><button type="button" class="dropdown-item text-danger" data-bs-toggle="modal" data-bs-target="#freeze-package-modal">Freeze</button></li>

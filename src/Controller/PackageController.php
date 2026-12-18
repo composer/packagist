@@ -844,6 +844,8 @@ class PackageController extends Controller
                 ? $this->createTransferPackageForm($package)->createView() : null;
             $data['deleteForm'] = $advancedAccountProtection->isGrantedOrConfirmable(PackageActions::Delete, $package)
                 ? $this->createDeletePackageForm($package)->createView() : null;
+            // maintainers past the download limit still get a Delete entry, which explains the support route
+            $data['deleteBlocked'] = $data['deleteForm'] === null && $user !== null && $package->isMaintainer($user);
         } else {
             $data['hasVersionSecurityAdvisories'] = [];
             $data['hasVersionsFlaggedAsMalware'] = [];
@@ -1230,6 +1232,20 @@ class PackageController extends Controller
         }
 
         return new Response('Invalid form input', Response::HTTP_BAD_REQUEST);
+    }
+
+    #[Route(path: '/packages/{name:package}/delete', name: 'delete_package_blocked', requirements: ['name' => Package::PACKAGE_NAME_REGEX], methods: ['GET'])]
+    public function deletePackageBlockedAction(#[MapEntity] Package $package, AdvancedAccountProtection $advancedAccountProtection, #[CurrentUser] User $user): Response
+    {
+        if (!$package->isMaintainer($user)) {
+            throw $this->createAccessDeniedException();
+        }
+
+        if ($advancedAccountProtection->isGrantedOrConfirmable(PackageActions::Delete, $package)) {
+            return $this->redirectToRoute('view_package', ['name' => $package->getName()]);
+        }
+
+        return $this->render('package/delete_blocked.html.twig', ['package' => $package], new Response(status: Response::HTTP_FORBIDDEN));
     }
 
     #[Route(path: '/packages/{name:package}/maintainers/', name: 'add_maintainer', requirements: ['name' => Package::PACKAGE_NAME_REGEX])]

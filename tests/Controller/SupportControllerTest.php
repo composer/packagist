@@ -951,6 +951,23 @@ class SupportControllerTest extends IntegrationTestCase
         self::assertSame(['owner/thing'], $crawler->filter('input[name="package_deletion_request[packageNames][]"]')->extract(['value']));
     }
 
+    public function testDeletePackagesPreselectsOnlyAnOwnPackageFromTheLink(): void
+    {
+        $user = self::createUser('owner', 'owner@example.org');
+        $stranger = self::createUser('stranger', 'stranger@example.org');
+        $this->store($user, $stranger);
+        $this->store(self::createPackage('owner/one', 'https://example.org/owner/one', maintainers: [$user]));
+        $this->store(self::createPackage('owner/two', 'https://example.org/owner/two', maintainers: [$user]));
+        $this->store(self::createPackage('stranger/thing', 'https://example.org/stranger/thing', maintainers: [$stranger]));
+
+        $this->client->loginUser($user);
+        $crawler = $this->client->request('GET', '/contact/delete-packages?package=owner/two');
+        self::assertSame(['owner/two'], $crawler->filter('input[name="package_deletion_request[packageNames][]"]:checked')->extract(['value']));
+
+        $crawler = $this->client->request('GET', '/contact/delete-packages?package=stranger/thing');
+        self::assertSame([], $crawler->filter('input[name="package_deletion_request[packageNames][]"]:checked')->extract(['value']));
+    }
+
     public function testDeletePackagesStoresTheTickedPackages(): void
     {
         $user = self::createUser('owner', 'owner@example.org');
