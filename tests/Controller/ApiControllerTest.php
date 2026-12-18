@@ -171,7 +171,7 @@ class ApiControllerTest extends IntegrationTestCase
         $this->assertSame([$package->getName()], $body['skipped']);
     }
 
-    public function testOnlyGitHubSignedHooksSetTheRemoteId(): void
+    public function testHooksLeaveSettingTheRemoteIdToTheUpdater(): void
     {
         $user = self::createUser();
         $apiTokenPackage = self::createPackage('acme/api-token', 'https://github.com/acme/api-token', maintainers: [$user]);
@@ -198,7 +198,18 @@ class ApiControllerTest extends IntegrationTestCase
 
         $this->assertNull($this->reloadPackage($apiTokenPackage)->getRemoteId());
         $this->assertNull($this->reloadPackage($userSignedPackage)->getRemoteId());
-        $this->assertSame('github.com/12347', $this->reloadPackage($githubSignedPackage)->getRemoteId());
+        $this->assertNull($this->reloadPackage($githubSignedPackage)->getRemoteId());
+    }
+
+    public function testGitHubHookIgnoresAPackageWhoseUrlNowServesAnotherRepository(): void
+    {
+        $package = self::createPackage('acme/lib', 'https://github.com/acme/lib', 'github.com/1');
+        $this->store($package);
+
+        $push = json_encode(['repository' => ['id' => 9, 'url' => 'https://github.com/acme/lib']], \JSON_THROW_ON_ERROR);
+        $this->client->request('POST', '/api/github', [], [], ['HTTP_X-GitHub-Event' => 'push', 'HTTP_X-Hub-Signature-256' => 'sha256='.hash_hmac('sha256', $push, self::githubWebhookSecret()), 'CONTENT_TYPE' => 'application/json'], $push);
+        $this->assertEquals(Response::HTTP_FORBIDDEN, $this->client->getResponse()->getStatusCode(), $this->client->getResponse()->getContent());
+        $this->assertSame(0, self::getEM()->getRepository(Job::class)->count(['packageId' => $package->getId()]));
     }
 
     public function testGitHubSignedHooksDoNotSetTheRemoteIdOfADeletedRepository(): void

@@ -791,7 +791,8 @@ class ApiController extends Controller
         $url = 'https://github.com/'.$path;
 
         $packageRepo = $this->getEM()->getRepository(Package::class);
-        $packages = $packageRepo->findBy(['repository' => $url]);
+        // the repository at a package's URL may since have been replaced by another one
+        $packages = array_filter($packageRepo->findBy(['repository' => $url]), static fn (Package $package) => '' === $remoteId || null === $package->getRemoteId() || $package->getRemoteId() === $remoteId);
         $movedPackageIds = null;
 
         // maybe url changed, look up by remoteId
@@ -828,15 +829,6 @@ class ApiController extends Controller
                     if ($package->getFreezeReason() === PackageFreezeReason::Gone) {
                         $package->unfreeze();
                     }
-                }
-            }
-        }
-
-        // a user-signed payload can carry any repository id, so only GitHub's own hook may set it (the crawler sets it otherwise)
-        if (null === $user && '' !== $remoteId) {
-            foreach ($packages as $package) {
-                if (!$package->getRemoteId() && !$package->isRemoteRepositoryGone()) {
-                    $package->setRemoteId($remoteId);
                 }
             }
         }
