@@ -249,7 +249,6 @@ class ApiControllerTest extends IntegrationTestCase
         $victim = self::createPackage('victim/lib', 'https://github.com/victim/lib', 'github.com/1', [$user]);
         $this->store($user, $victim);
         self::getContainer()->set('http_client', new MockHttpClient(static fn (string $method, string $url) => match ($url) {
-            'https://api.github.com/repos/victim/lib' => new MockResponse('{"id":1}'),
             'https://api.github.com/repositories/1' => new MockResponse('{"id":1,"html_url":"https://github.com/victim/lib"}'),
             default => new MockResponse('{"id":2}'),
         }));

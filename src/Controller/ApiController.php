@@ -42,8 +42,6 @@ use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\EventListener\AbstractSessionListener;
-use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
-use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Routing\RouterInterface;
 use Symfony\Component\Security\Http\Attribute\CurrentUser;
@@ -803,24 +801,6 @@ class ApiController extends Controller
         if (!$packages && $remoteId !== '') {
             $packages = $packageRepo->findBy(['remoteId' => $remoteId]);
             $movedPackageIds = [];
-
-            // the remote id was provided by a user, and not by github directly, so we cannot fully trust it and should verify with github that the URL matches that id
-            if (\count($packages) > 0 && $user !== null) {
-                $fallbackToken = $this->fallbackGitHubAuthProvider->getAuthToken();
-                if (null !== $fallbackToken) {
-                    $options = ['auth_bearer' => $fallbackToken];
-                } else {
-                    $options = [];
-                }
-                $response = $this->httpClient->request('GET', 'https://api.github.com/repos/'.$path, $options);
-                if ($response->getStatusCode() === 404) {
-                    throw new NotFoundHttpException('Repo does not exist on github, where did this come from?!');
-                }
-                $data = json_decode((string) $response->getContent(), true);
-                if ('github.com/'.$data['id'] !== $remoteId) {
-                    throw new BadRequestHttpException('remoteId '.$remoteId.' does not match the repo URL '.$path);
-                }
-            }
         }
 
         if ($user) {
