@@ -1,8 +1,8 @@
-import { liteClient as algoliasearch } from 'algoliasearch/lite';
 import instantsearch from 'instantsearch.js';
+import { liteClient as algoliasearch } from 'algoliasearch/lite';
 import historyRouter from 'instantsearch.js/es/lib/routers/history';
-import { connectSearchBox, connectCurrentRefinements } from 'instantsearch.js/es/connectors';
-import { hits, pagination, clearRefinements, menu, refinementList, configure, panel } from 'instantsearch.js/es/widgets';
+import { connectSearchBox, connectCurrentRefinements, connectRefinementList } from 'instantsearch.js/es/connectors';
+import { hits, pagination, clearRefinements, menu, numericMenu, refinementList, toggleRefinement, configure, panel } from 'instantsearch.js/es/widgets';
 
 // this file is imported by app.js ahead of every other module, so an unguarded lookup here would
 // take out view.js, the tooltips and the bootstrap data-api handlers on any page without the search
@@ -77,10 +77,26 @@ function toggleHero(hasSearch) {
     }
 }
 
+// The URL holds a range key rather than a timestamp so shared links stay meaningful. Starts are
+// rounded to the UTC day so the menu options keep matching the refinement for the whole day.
+var RELEASED_RANGES = [
+    { key: 'week', label: 'Past week', days: 7 },
+    { key: 'month', label: 'Past month', days: 30 },
+    { key: '3months', label: 'Past 3 months', days: 90 },
+    { key: 'year', label: 'Past year', days: 365 },
+];
+function releasedValue(range) {
+    var startOfToday = Math.floor(Date.now() / 86400000) * 86400;
+    return (startOfToday - range.days * 86400) + ':';
+}
+function findReleasedRange(predicate) {
+    return RELEASED_RANGES.filter(predicate)[0];
+}
+
 // Show search container on initial load if URL has search params
 var urlParams = new URLSearchParams(window.location.search);
 var hasQuery = (urlParams.get('query') || '').trim() !== '' || (urlParams.get('q') || '').trim() !== '';
-var hasFilters = urlParams.get('type') || urlParams.get('tags');
+var hasFilters = urlParams.get('type') || urlParams.get('tags') || urlParams.get('license') || urlParams.get('released') || urlParams.get('vendor') || urlParams.get('hide_abandoned');
 if (!isSearchPage && !hasQuery && hasFilters) {
     // Redirect to canonical /search/ URL with the filter params
     location.replace('/search/' + location.search);
@@ -96,8 +112,13 @@ var opts = {
         var searchResults = document.querySelector('#search-container');
 
         var hasQuery = indexState.query && indexState.query.trim() !== '';
+        var refined = indexState.refinementList || {};
         var hasFilters = (indexState.menu && indexState.menu.type)
-            || (indexState.refinementList && indexState.refinementList.tags && indexState.refinementList.tags.length > 0);
+            || (refined.tags && refined.tags.length > 0)
+            || (refined['meta.license'] && refined['meta.license'].length > 0)
+            || (refined.package_organisation && refined.package_organisation.length > 0)
+            || (indexState.toggle && indexState.toggle.abandoned)
+            || (indexState.numericMenu && Object.keys(indexState.numericMenu).length > 0);
         var hasSearch = hasQuery || (isSearchPage && hasFilters);
 
         toggleHero(hasSearch);
@@ -140,10 +161,17 @@ var opts = {
         stateMapping: {
             stateToRoute: function (uiState) {
                 var indexUiState = uiState[indexName] || {};
+                var refined = indexUiState.refinementList || {};
                 return {
                     query: indexUiState.query && indexUiState.query.replace(/([^\s])--/g, '$1-'),
                     type: indexUiState.menu && indexUiState.menu.type,
-                    tags: indexUiState.refinementList && indexUiState.refinementList.tags && indexUiState.refinementList.tags.join('~'),
+                    tags: refined.tags && refined.tags.join('~'),
+                    license: refined['meta.license'] && refined['meta.license'].join('~'),
+                    released: indexUiState.numericMenu && indexUiState.numericMenu['meta.released_ts']
+                        ? (findReleasedRange(function (range) { return releasedValue(range) === indexUiState.numericMenu['meta.released_ts']; }) || {}).key
+                        : undefined,
+                    vendor: refined.package_organisation && refined.package_organisation.join('~'),
+                    hide_abandoned: indexUiState.toggle && indexUiState.toggle.abandoned ? '1' : undefined,
                     page: indexUiState.page,
                 };
             },
@@ -152,9 +180,15 @@ var opts = {
                     routeState.query = routeState.q;
                 }
 
+                var releasedRange = findReleasedRange(function (range) { return range.key === routeState.released; });
+
                 var hasQuery = routeState.query && routeState.query.trim() !== '';
                 var hasFilters = (routeState.type && routeState.type !== '')
-                    || (routeState.tags && routeState.tags !== '');
+                    || (routeState.tags && routeState.tags !== '')
+                    || (routeState.license && routeState.license !== '')
+                    || releasedRange
+                    || (routeState.vendor && routeState.vendor !== '')
+                    || routeState.hide_abandoned === '1';
                 if (!hasQuery && !(isSearchPage && hasFilters)) {
                     return { [indexName]: {} };
                 }
@@ -167,7 +201,11 @@ var opts = {
                         },
                         refinementList: {
                             tags: routeState.tags && routeState.tags.replace(/[\s-]+/g, ' ').split('~'),
+                            'meta.license': routeState.license && routeState.license.split('~'),
+                            package_organisation: routeState.vendor && routeState.vendor.split('~'),
                         },
+                        toggle: routeState.hide_abandoned === '1' ? { abandoned: true } : undefined,
+                        numericMenu: releasedRange ? { 'meta.released_ts': releasedValue(releasedRange) } : undefined,
                         page: routeState.page,
                     }
                 };
@@ -241,12 +279,24 @@ var customCurrentRefinements = connectCurrentRefinements(function (renderOptions
         wrapper.style.display = items.length > 0 ? '' : 'none';
     }
 
+    var attributeLabels = { tags: 'tag', 'meta.license': 'license', package_organisation: 'vendor' };
+    function chipText(item, refinement) {
+        if (item.attribute === 'abandoned') {
+            return 'abandoned: hidden';
+        }
+        if (item.attribute === 'meta.released_ts') {
+            var range = findReleasedRange(function (r) { return parseInt(releasedValue(r), 10) === refinement.value; });
+            return 'released: ' + (range ? range.label.toLowerCase() : refinement.label);
+        }
+
+        return (attributeLabels[item.attribute] || item.attribute) + ': ' + refinement.label;
+    }
+
     var html = '';
     items.forEach(function (item) {
-        var label = item.attribute === 'tags' ? 'tag' : item.attribute;
         item.refinements.forEach(function (refinement) {
             html += '<span class="badge bg-primary active-filter-item">'
-                + escapeHtml(label) + ': ' + escapeHtml(refinement.label)
+                + escapeHtml(chipText(item, refinement))
                 + '<button type="button" class="btn-close btn-close-white active-filter-remove" aria-label="Remove filter" data-attribute="' + escapeHtml(item.attribute) + '" data-value="' + escapeHtml(refinement.label) + '"></button>'
                 + '</span>';
         });
@@ -275,6 +325,54 @@ var panelRefinementList = panel({
     templates: { header: function () { return 'Tags'; } },
     hidden: function (_ref) { return _ref.items.length === 0; },
 })(refinementList);
+var panelLicense = panel({
+    templates: { header: function () { return 'License'; } },
+    hidden: function (_ref) { return _ref.items.length === 0; },
+})(refinementList);
+// no sidebar panel, the vendor filter is only reachable via ?vendor= links such as the vendor page's search form
+var virtualVendorFilter = connectRefinementList(function () {});
+var panelReleased = panel({ templates: { header: function () { return 'Released'; } } })(numericMenu);
+
+
+// html is htm bound to the Preact copy instantsearch bundles: interpolations are rendered as text and
+// Highlight turns the escaped <mark> markup into nodes, so nothing here is injected as raw HTML
+function packageHit(hit, html, components) {
+    var hasHighlight = function (attribute) { return hit._highlightResult && hit._highlightResult[attribute]; };
+    var name = hasHighlight('name') ? components.Highlight({ hit: hit, attribute: 'name' }) : hit.name;
+    var description = hasHighlight('description') ? components.Highlight({ hit: hit, attribute: 'description' }) : (hit.description || '');
+
+    var replacement = null;
+    if (hit.replacementPackageUrl) {
+        replacement = html` See <a href=${hit.replacementPackageUrl} rel="nofollow noindex">${hit.replacementPackage}</a>`;
+    } else if (hit.replacementPackage) {
+        replacement = ' See ' + hit.replacementPackage;
+    }
+
+    return html`
+        <div data-url=${hit.url} class="col-12 package-item">
+            <div class="row">
+                <div class="col-md-9 col-xl-10">
+                    <p class="float-end language">${hit.language || ''}</p>
+                    <h4 class="font-bold">
+                        <a href=${hit.url} tabindex="2" rel="nofollow noindex">${name}</a>
+                        ${hit.extension ? html`<span title="PIE installable extension package">🥧</span>` : null}
+                        ${hit.virtual ? html` <small>(Virtual Package)</small>` : null}
+                    </h4>
+                    <p>${description}</p>
+                    ${hit.abandoned ? html`<p class="abandoned"><i class="bi bi-exclamation-circle-fill"></i> Abandoned!${replacement}</p>` : null}
+                </div>
+                <div class="col-md-3 col-xl-2">
+                    ${hit.meta ? html`
+                        <p class="metadata">
+                            <span class="metadata-block"><i class="bi bi-download"></i> ${hit.meta.downloads_formatted}</span>
+                            <span class="metadata-block"><i class="bi bi-star-fill"></i> ${hit.meta.favers_formatted}</span>
+                        </p>
+                    ` : null}
+                </div>
+            </div>
+        </div>
+    `;
+}
 
 search.addWidgets([
     customSearchBox({}),
@@ -307,50 +405,7 @@ search.addWidgets([
         },
         templates: {
             empty: function () { return 'No packages found.'; },
-            item: function (hit) {
-                var abandonedHtml = '';
-                if (hit.abandoned) {
-                    var replacementHtml = '';
-                    if (hit.replacementPackageUrl) {
-                        replacementHtml = ` See <a href="${escapeHtml(hit.replacementPackageUrl)}" rel="nofollow noindex">${escapeHtml(hit.replacementPackage)}</a>`;
-                    } else if (hit.replacementPackage) {
-                        replacementHtml = ` See ${escapeHtml(hit.replacementPackage)}`;
-                    }
-                    abandonedHtml = `<p class="abandoned"><i class="bi bi-exclamation-circle-fill"></i> Abandoned!${replacementHtml}</p>`;
-                }
-
-                var virtualHtml = hit.virtual ? '<small>(Virtual Package)</small>' : '';
-                var extensionHtml = hit.extension ? '<span title="PIE installable extension package">🥧</span>' : '';
-
-                var metaHtml = '';
-                if (hit.meta) {
-                    metaHtml = `<p class="metadata">
-                        <span class="metadata-block"><i class="bi bi-download"></i> ${escapeHtml(hit.meta.downloads_formatted)}</span>
-                        <span class="metadata-block"><i class="bi bi-star-fill"></i> ${escapeHtml(hit.meta.favers_formatted)}</span>
-                    </p>`;
-                }
-
-                // _highlightResult is already escaped by instantsearch (escapeHTML), raw hit fields are not
-                var nameHighlight = hit._highlightResult && hit._highlightResult.name ? hit._highlightResult.name.value : escapeHtml(hit.name);
-                var descHighlight = hit._highlightResult && hit._highlightResult.description ? hit._highlightResult.description.value : escapeHtml(hit.description || '');
-
-                return `<div data-url="${escapeHtml(hit.url)}" class="col-12 package-item">
-                    <div class="row">
-                        <div class="col-md-9 col-xl-10">
-                            <p class="float-end language">${escapeHtml(hit.language || '')}</p>
-                            <h4 class="font-bold">
-                                <a href="${escapeHtml(hit.url)}" tabindex="2" rel="nofollow noindex">${nameHighlight}</a>${extensionHtml}
-                                ${virtualHtml}
-                            </h4>
-                            <p>${descHighlight}</p>
-                            ${abandonedHtml}
-                        </div>
-                        <div class="col-md-3 col-xl-2">
-                            ${metaHtml}
-                        </div>
-                    </div>
-                </div>`;
-            },
+            item: function (hit, params) { return packageHit(hit, params.html, params.components); },
         },
         cssClasses: {
             root: 'packages',
@@ -380,12 +435,46 @@ search.addWidgets([
         },
     }),
 
-    customCurrentRefinements({}),
+    customCurrentRefinements({ excludedAttributes: ['query'] }),
 
     panelMenu({
         container: '.search-facets-type',
         attribute: 'type',
         limit: 15,
+    }),
+
+    toggleRefinement({
+        container: '.search-facets-abandoned',
+        attribute: 'abandoned',
+        on: 0,
+        templates: {
+            labelText: function () { return 'Hide abandoned packages'; },
+        },
+        cssClasses: {
+            checkbox: 'form-check-input',
+        },
+    }),
+
+    virtualVendorFilter({ attribute: 'package_organisation' }),
+
+    panelLicense({
+        container: '.search-facets-license',
+        attribute: 'meta.license',
+        limit: 10,
+        showMore: true,
+        cssClasses: {
+            checkbox: 'form-check-input',
+        },
+    }),
+
+    panelReleased({
+        container: '.search-facets-released',
+        attribute: 'meta.released_ts',
+        items: [
+            { label: 'Any time' },
+        ].concat(RELEASED_RANGES.map(function (range) {
+            return { label: range.label, start: parseInt(releasedValue(range), 10) };
+        })),
     }),
 
     panelRefinementList({

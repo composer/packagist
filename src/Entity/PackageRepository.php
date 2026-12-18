@@ -703,6 +703,43 @@ class PackageRepository extends ServiceEntityRepository
     }
 
     /**
+     * License comes from the default branch; releasedAt is when the newest non-dev version was
+     * added to Packagist (createdAt), as the release date in the metadata is maintainer-controlled.
+     *
+     * @param list<int> $ids
+     *
+     * @return array<int, array{releasedAt: \DateTimeImmutable|null, license: list<string>}>
+     */
+    public function getPackagesLatestReleaseMetadata(array $ids): array
+    {
+        if (\count($ids) === 0) {
+            return [];
+        }
+
+        $rows = $this->getEntityManager()->getConnection()->fetchAllAssociative(
+            'SELECT package_id AS pid,
+                 MAX(CASE WHEN development = 0 THEN createdAt END) AS releasedAt,
+                 MAX(CASE WHEN defaultBranch = 1 THEN CAST(license AS CHAR) END) AS license
+             FROM package_version
+             WHERE package_id IN (:ids) AND softDeletedAt IS NULL
+             GROUP BY package_id',
+            ['ids' => $ids],
+            ['ids' => ArrayParameterType::INTEGER],
+        );
+
+        $byId = [];
+        foreach ($rows as $row) {
+            $license = null !== $row['license'] ? json_decode((string) $row['license'], true) : null;
+            $byId[(int) $row['pid']] = [
+                'releasedAt' => null !== $row['releasedAt'] ? new \DateTimeImmutable((string) $row['releasedAt']) : null,
+                'license' => \is_array($license) ? array_values(array_filter(array_map(strval(...), $license))) : [],
+            ];
+        }
+
+        return $byId;
+    }
+
+    /**
      * @param string   $name   Package name to find the dependents of
      * @param int|null $type   One of Dependent::TYPE_*
      * @param bool     $cached Pass false when the count must match a row list queried alongside it
