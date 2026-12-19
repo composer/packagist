@@ -24,6 +24,7 @@ use App\QueryFilter\AuditLog\UserFilter;
 use App\QueryFilter\AuditLog\VendorFilter;
 use App\QueryFilter\QueryFilterInterface;
 use App\Service\IpGeolocator;
+use App\Service\IpLookupFailedException;
 use Pagerfanta\Doctrine\ORM\QueryAdapter;
 use Pagerfanta\Pagerfanta;
 use Symfony\Component\HttpFoundation\JsonResponse;
@@ -45,7 +46,11 @@ class AdminAuditLogController extends Controller
             throw $this->createNotFoundException('Not an IP address');
         }
 
-        $location = $geolocator->locate($ip);
+        try {
+            $location = $geolocator->lookup($ip);
+        } catch (IpLookupFailedException) {
+            return new JsonResponse(['error' => 'The lookup failed, try again later'], Response::HTTP_SERVICE_UNAVAILABLE);
+        }
 
         return new JsonResponse($location === null ? ['location' => null] : ['location' => [
             'countryCode' => $location->countryCode,

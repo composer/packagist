@@ -43,7 +43,22 @@ class IpGeolocator
         return $this->token !== '';
     }
 
+    /**
+     * Null for a failed lookup as well, for pages that just leave the location out.
+     */
     public function locate(?string $ip): ?IpLocation
+    {
+        try {
+            return $this->lookup($ip);
+        } catch (IpLookupFailedException) {
+            return null;
+        }
+    }
+
+    /**
+     * @throws IpLookupFailedException so a failure, which is not cached, can be told apart from an IP without country
+     */
+    public function lookup(?string $ip): ?IpLocation
     {
         if (!$this->isAvailable() || $ip === null || filter_var($ip, \FILTER_VALIDATE_IP) === false) {
             return null;
@@ -74,7 +89,7 @@ class IpGeolocator
             // The message holds the URL, and so the IP, which only auditors may see
             $this->logger->warning('IPinfo lookup failed', ['exception_class' => $e::class, 'status' => $e instanceof HttpExceptionInterface ? $e->getResponse()->getStatusCode() : null]);
 
-            return null;
+            throw new IpLookupFailedException('IPinfo lookup failed');
         }
     }
 }

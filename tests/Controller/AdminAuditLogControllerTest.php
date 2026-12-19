@@ -150,6 +150,25 @@ class AdminAuditLogControllerTest extends IntegrationTestCase
         static::assertSame(['location' => null], json_decode((string) $this->client->getResponse()->getContent(), true));
     }
 
+    public function testFailedIpLookupIsReportedSoItCanBeRetried(): void
+    {
+        $auditor = self::createUser('auditor', 'auditor@example.com', roles: ['ROLE_AUDITOR']);
+        $this->store($auditor);
+        $client = new MockHttpClient([
+            new MockResponse('', ['http_code' => 429]),
+            new MockResponse((string) json_encode(['country_code' => 'DE', 'country' => 'Germany'])),
+        ]);
+        self::getContainer()->set(IpGeolocator::class, new IpGeolocator($client, new ArrayAdapter(), new NullLogger(), 'secret'));
+
+        $this->client->loginUser($auditor);
+        $this->client->request('GET', '/admin/ip-info/203.0.113.7');
+        static::assertResponseStatusCodeSame(503);
+
+        $this->client->request('GET', '/admin/ip-info/203.0.113.7');
+        static::assertResponseIsSuccessful();
+        static::assertSame('Germany', json_decode((string) $this->client->getResponse()->getContent(), true)['location']['country'] ?? null);
+    }
+
     private function givenPasswordChangeFrom(User $user, string $ip): void
     {
         $record = AuditRecord::passwordChanged($user, $user);

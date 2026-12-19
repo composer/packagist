@@ -13,6 +13,7 @@
 namespace App\Tests\Service;
 
 use App\Service\IpGeolocator;
+use App\Service\IpLookupFailedException;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\AbstractLogger;
 use Psr\Log\NullLogger;
@@ -120,5 +121,18 @@ class IpGeolocatorTest extends TestCase
         self::assertNull($geolocator->locate('203.0.113.7'));
         self::assertNull($geolocator->locate('203.0.113.7'));
         self::assertSame('United States', $geolocator->locate('203.0.113.7')?->country);
+    }
+
+    public function testLookupTellsAFailureApartFromAnIpWithoutCountry(): void
+    {
+        $client = new MockHttpClient([
+            new MockResponse((string) json_encode(['ip' => '10.0.0.1', 'bogon' => true])),
+            new MockResponse('', ['http_code' => 429]),
+        ]);
+        $geolocator = new IpGeolocator($client, new ArrayAdapter(), new NullLogger(), 'secret');
+
+        self::assertNull($geolocator->lookup('10.0.0.1'));
+        $this->expectException(IpLookupFailedException::class);
+        $geolocator->lookup('203.0.113.7');
     }
 }
