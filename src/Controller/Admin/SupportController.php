@@ -27,6 +27,7 @@ use App\Model\PackageManager;
 use App\Security\SecondFactorManager;
 use App\Security\Voter\AdminActions;
 use App\Security\Voter\PackageActions;
+use App\Service\IpGeolocator;
 use App\Support\Attributes\LostTotpAttributes;
 use App\Support\Attributes\PackageDeletionAttributes;
 use App\Support\Attributes\PackageTransferAttributes;
@@ -134,7 +135,7 @@ class SupportController extends Controller
     }
 
     #[Route(path: '/admin/support/{publicId}', name: 'admin_support_request', methods: ['GET'])]
-    public function show(SupportRiskAssessor $riskAssessor, AuditLogDisplayFactory $displayFactory, FavoriteManager $favMgr, DownloadManager $dlMgr, string $publicId): Response
+    public function show(SupportRiskAssessor $riskAssessor, AuditLogDisplayFactory $displayFactory, FavoriteManager $favMgr, DownloadManager $dlMgr, IpGeolocator $geolocator, string $publicId): Response
     {
         $request = $this->findRequest($publicId);
 
@@ -193,6 +194,9 @@ class SupportController extends Controller
             $context['risk'] = $profile;
             $context['riskAuditDisplays'] = $displayFactory->build($profile->recentSecurityEvents);
             $context['previousRequests'] = $this->supportRequests->findPreviousTwoFactorRequests($request);
+            if ($this->isGranted('ROLE_AUDITOR')) {
+                $context['ipLocation'] = $geolocator->locate($request->ip);
+            }
             // Resolved here rather than in Twig, whose date() hands back a DateTime.
             $context['coolingOffElapsed'] = $request->attributesOf(LostTotpAttributes::class)->isApprovable(new \DateTimeImmutable());
         }
