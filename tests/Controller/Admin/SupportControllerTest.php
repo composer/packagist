@@ -448,6 +448,34 @@ class SupportControllerTest extends IntegrationTestCase
      * The count comes from a grouped query rather than the message collection, so it is the kind of
      * thing that can silently come back empty while every row still renders a plausible "0".
      */
+    public function testRequesterWithAdvancedAccountProtectionIsMarked(): void
+    {
+        [$admin, $request, $requester] = $this->givenTransferRequest();
+        $requester->enableAdvancedAccountProtection(new \DateTimeImmutable());
+        $this->store($requester);
+
+        $this->client->loginUser($admin);
+        $crawler = $this->client->request('GET', '/admin/support/');
+        self::assertCount(1, $crawler->filter('tbody tr')->first()->filter('[data-test="aap-badge"]'));
+
+        $crawler = $this->client->request('GET', '/admin/support/'.$request->publicId);
+        self::assertCount(1, $crawler->filter('.package-header [data-test="aap-badge"]'));
+    }
+
+    public function testRequesterWithoutAdvancedAccountProtectionIsNotMarked(): void
+    {
+        [$admin, $request] = $this->givenTransferRequest();
+
+        $this->client->loginUser($admin);
+        $crawler = $this->client->request('GET', '/admin/support/');
+        self::assertCount(1, $crawler->filter('tbody tr'));
+        self::assertCount(0, $crawler->filter('[data-test="aap-badge"]'));
+
+        $crawler = $this->client->request('GET', '/admin/support/'.$request->publicId);
+        self::assertResponseIsSuccessful();
+        self::assertCount(0, $crawler->filter('[data-test="aap-badge"]'));
+    }
+
     public function testQueueShowsTheRealNoteCountPerRow(): void
     {
         [$admin, $request] = $this->givenTransferRequest();
