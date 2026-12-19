@@ -148,6 +148,31 @@ class SupportControllerTest extends IntegrationTestCase
         self::assertFalse($message->internal);
     }
 
+    /** Confirming on send would throw away what was typed, while the actions that change things still ask. */
+    public function testNotesAndRepliesNeedNoRecentConfirmation(): void
+    {
+        [$admin, $request] = $this->givenTransferRequest();
+        $this->loginWithAdvancedAccountProtection($admin);
+        $crawler = $this->client->request('GET', '/admin/support/'.$request->publicId);
+        $this->proveRecentConfirmation($admin, age: 3600);
+
+        $this->client->submit($crawler->selectButton('Send reply')->form(['contents' => 'All three packages are yours now.']));
+        self::assertResponseRedirects('/admin/support/'.$request->publicId);
+        $this->client->submit($crawler->selectButton('Add note')->form(['contents' => 'Checked the vendor.']));
+        self::assertResponseRedirects('/admin/support/'.$request->publicId);
+
+        self::getEM()->clear();
+        $messages = self::getEM()->getRepository(SupportRequestMessage::class)->findBy(['request' => $request->id->toBinary()]);
+        self::assertSame(['All three packages are yours now.', 'Checked the vendor.'], array_map(static fn (SupportRequestMessage $m): string => $m->contents, $messages));
+
+        $this->client->request('POST', '/admin/support/'.$request->publicId.'/status', [
+            'token' => $this->csrfTokenFor($request),
+            'status' => 'resolved',
+        ]);
+        self::assertStringContainsString('/profile/security/confirm', (string) $this->client->getResponse()->headers->get('Location'));
+        self::assertSame(SupportRequestStatus::Open, $this->reload($request)->status);
+    }
+
     public function testResolveThenReopen(): void
     {
         [$admin, $request] = $this->givenTransferRequest();

@@ -41,6 +41,7 @@ class AdvancedAccountProtectionVoterTest extends TestCase
 {
     private User $user;
     private bool $requiresConfirmation = true;
+    private bool $mustEnable = false;
 
     protected function setUp(): void
     {
@@ -89,6 +90,20 @@ class AdvancedAccountProtectionVoterTest extends TestCase
         self::assertSame(VoterInterface::ACCESS_ABSTAIN, $this->voter()->vote($this->token(), null, [AccountActions::EnableAdvancedAccountProtection->value]));
     }
 
+    public function testActionsNotSensitiveUnlessMustEnableAreOnlyVetoedUntilTheModeIsOn(): void
+    {
+        self::assertSame(VoterInterface::ACCESS_ABSTAIN, $this->voter()->vote($this->token(), null, [AccountActions::SubmitSupportRequest->value]));
+
+        $this->mustEnable = true;
+        $vote = new Vote();
+        self::assertSame(VoterInterface::ACCESS_DENIED, $this->voter()->vote($this->token(), null, [AccountActions::SubmitSupportRequest->value], $vote));
+        self::assertSame([AdvancedAccountProtection::MUST_ENABLE], $vote->reasons);
+        self::assertSame(AccountActions::SubmitSupportRequest->value, $vote->reAuthenticationAttribute);
+        // Plain NotSensitive actions stay reachable, as turning the mode on goes through them
+        self::assertSame(VoterInterface::ACCESS_ABSTAIN, $this->voter()->vote($this->token(), null, [AccountActions::EnableAdvancedAccountProtection->value]));
+        self::assertSame(VoterInterface::ACCESS_ABSTAIN, $this->voter()->vote($this->token(), null, [AdminActions::WriteSupportMessages->value]));
+    }
+
     public function testActionValuesAreUniqueAndPrefixedByTheirEnum(): void
     {
         $seen = [];
@@ -128,6 +143,7 @@ class AdvancedAccountProtectionVoterTest extends TestCase
     {
         $advancedAccountProtection = $this->createStub(AdvancedAccountProtection::class);
         $advancedAccountProtection->method('requiresConfirmation')->willReturn($this->requiresConfirmation);
+        $advancedAccountProtection->method('mustEnable')->willReturn($this->mustEnable);
 
         return new AdvancedAccountProtectionVoter($advancedAccountProtection);
     }
