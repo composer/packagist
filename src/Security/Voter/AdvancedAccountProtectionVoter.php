@@ -60,6 +60,14 @@ class AdvancedAccountProtectionVoter implements CacheableVoterInterface
 
         $sensitive = array_find($attributes, self::isSensitive(...));
         if (!\is_string($sensitive)) {
+            $mustEnable = array_find($attributes, self::isRefusedUntilEnabled(...));
+            if (\is_string($mustEnable) && $this->advancedAccountProtection->mustEnable($user)) {
+                $vote?->addReason(AdvancedAccountProtection::MUST_ENABLE);
+                $vote?->requestReAuthentication($mustEnable);
+
+                return self::ACCESS_DENIED;
+            }
+
             return self::ACCESS_ABSTAIN;
         }
 
@@ -100,6 +108,23 @@ class AdvancedAccountProtectionVoter implements CacheableVoterInterface
 
         return $sensitive[$attribute] ??= array_any(self::ACTION_ENUMS, static fn (string $enum): bool => ($case = $enum::tryFrom($attribute)) !== null
             && new \ReflectionEnumBackedCase($enum, $case->name)->getAttributes(NotSensitive::class) === []);
+    }
+
+    private static function isRefusedUntilEnabled(mixed $attribute): bool
+    {
+        if (!\is_string($attribute)) {
+            return false;
+        }
+
+        foreach (self::ACTION_ENUMS as $enum) {
+            if (null !== $case = $enum::tryFrom($attribute)) {
+                $marker = new \ReflectionEnumBackedCase($enum, $case->name)->getAttributes(NotSensitive::class)[0] ?? null;
+
+                return $marker?->newInstance()->unlessMustEnable ?? false;
+            }
+        }
+
+        return false;
     }
 
     public static function isAction(string $attribute): bool

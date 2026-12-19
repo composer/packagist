@@ -40,7 +40,7 @@ class AdminVoter extends Voter
             AdminActions::ManageSecurityAdvisories => ['ROLE_ADMIN_SECURITY_ADVISORIES'],
             AdminActions::CreateOrganization => ['ROLE_ADMIN_ORGS'],
             // Each request type has its own role, checked against the request itself in the controller
-            AdminActions::HandleSupportRequests => array_map(static fn (SupportRequestType $type): string => $type->requiredRole(), SupportRequestType::cases()),
+            AdminActions::HandleSupportRequests, AdminActions::WriteSupportMessages => array_map(static fn (SupportRequestType $type): string => $type->requiredRole(), SupportRequestType::cases()),
         };
 
         return array_any($roles, fn (string $role): bool => $this->accessDecisionManager->decide($token, [$role]));

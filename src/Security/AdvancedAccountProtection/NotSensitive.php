@@ -19,4 +19,10 @@ namespace App\Security\AdvancedAccountProtection;
 #[\Attribute(\Attribute::TARGET_CLASS_CONSTANT)]
 final class NotSensitive
 {
+    /**
+     * @param bool $unlessMustEnable still refused while a rule requires the account to turn the mode on
+     */
+    public function __construct(public readonly bool $unlessMustEnable = false)
+    {
+    }
 }

@@ -50,4 +50,8 @@ enum AccountActions: string
     case ManageFavorites = 'account_manage_favorites';
     #[NotSensitive]
     case DeclineOrganizationInvitation = 'account_decline_organization_invitation';
+    // Getting the form takes ContactSupport, see SupportController::handleRequestForm(). Accounts a
+    // rule requires to turn the mode on must still do so first
+    #[NotSensitive(unlessMustEnable: true)]
+    case SubmitSupportRequest = 'account_submit_support_request';
 }
