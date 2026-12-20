@@ -1589,12 +1589,9 @@ input:focus:user-invalid, textarea:focus:user-invalid, select:focus:user-invalid
     border-radius: 3px;
     text-shadow: none;
     font-weight: 600;
-    color: var(--color-light-grey);
     --bs-btn-font-size: 14px;
-}
-.btn:hover {
-    background: var(--color-secondary);
-    color: #fff;
+    // a .btn without a themed variant (or with an unthemed bootstrap one) must stay readable
+    @include btn-variant(var(--color-slate), var(--color-slate-dark), var(--color-brand-dark));
 }
 .btn-group-xs .btn,
 .btn-xs {
@@ -1647,6 +1644,20 @@ input:focus:user-invalid, textarea:focus:user-invalid, select:focus:user-invalid
 .btn-warning { @include btn-variant(var(--color-warning), var(--color-brand-orange)); }
 .btn-inverse { @include btn-variant(#454e5c, #303339); }
 .btn-github { @include btn-variant(#24292f, #101418); }
+
+.btn-link {
+    --bs-btn-color: #B34E22;
+    --bs-btn-bg: transparent;
+    --bs-btn-border-color: transparent;
+    --bs-btn-hover-color: var(--color-brand-dark);
+    --bs-btn-hover-bg: transparent;
+    --bs-btn-hover-border-color: transparent;
+    --bs-btn-active-color: var(--color-brand-dark);
+    --bs-btn-active-bg: transparent;
+    --bs-btn-active-border-color: transparent;
+    border-bottom: 0;
+    font-weight: inherit;
+}
 
 .btn.disabled {
     border-bottom-color: #e1e1e8;
