@@ -95,8 +95,8 @@ class SecurityNavigationTest extends IntegrationTestCase
             '/profile/security' => 'Overview',
             '/profile/security/password' => 'Change password',
             '/profile/security/authenticator' => 'Authenticator app',
-            '/profile/security/keys' => 'Passkeys and security keys',
-            '/profile/security/advanced-account-protection' => 'Advanced Account Protection',
+            '/profile/security/keys' => "Passkeys and security keys\u{a0}Beta",
+            '/profile/security/advanced-account-protection' => "Advanced Account Protection\u{a0}Beta",
             '/profile/security/audit-log' => 'Audit log',
         ];
         foreach ($pages as $url => $label) {
@@ -121,6 +121,41 @@ class SecurityNavigationTest extends IntegrationTestCase
                 self::assertCount(1, $menu->filter('a[aria-current="page"]'), $headerMenu);
                 self::assertSame($isOverview ? 'Security' : $label, $menu->filter('a[aria-current="page"]')->text(), $headerMenu);
             }
+        }
+    }
+
+    public function testBetaFeaturesAreMarkedAsBeta(): void
+    {
+        $this->user->addRole('ROLE_BETA_USER');
+        self::getEM()->flush();
+        $this->client->loginUser($this->user);
+
+        $crawler = $this->client->request('GET', '/profile/security');
+        foreach (['nav[aria-label="Account settings"]', 'header .nav-user-menu', 'header .mobile-account-menu'] as $menu) {
+            $marked = $crawler->filter($menu.' a:has(.badge-beta)')->each(static fn ($link) => $link->attr('href'));
+            sort($marked);
+            self::assertSame(['/organizations', '/profile/security/advanced-account-protection', '/profile/security/keys'], $marked, $menu);
+        }
+        // The non-breaking space keeps the badge on the same line as the label's last word
+        self::assertSame("My organizations\u{a0}Beta", $crawler->filter('nav[aria-label="Account settings"] a[href="/organizations"]')->text());
+        self::assertSame("Passkeys and security keys\u{a0}Beta", $crawler->filter('#passkeys-heading')->text());
+        self::assertSelectorExists('#passkeys-heading .badge-beta');
+        self::assertSelectorExists('#advanced-account-protection-heading .badge-beta');
+        self::assertSelectorNotExists('#authenticator-heading .badge-beta');
+        self::assertSelectorNotExists('#password-heading .badge-beta');
+
+        foreach (['/profile/security/keys' => 'h3', '/profile/security/advanced-account-protection' => 'h3', '/organizations' => 'h3'] as $url => $heading) {
+            $this->client->request('GET', $url);
+            self::assertResponseIsSuccessful();
+            self::assertSelectorTextSame($heading.' .badge-beta', 'Beta');
+        }
+        $this->client->request('GET', '/profile/security/authenticator');
+        self::assertSelectorNotExists('.security-settings .badge-beta');
+
+        // These pages render the profile menu with the default menu template
+        foreach (['/profile/', '/users/alice/packages/', '/users/alice/favorites/'] as $url) {
+            $crawler = $this->client->request('GET', $url);
+            self::assertSame(['/organizations'], $crawler->filter('ul.nav-tabs.flex-column a:has(.badge-beta)')->each(static fn ($link) => $link->attr('href')), $url);
         }
     }
 
@@ -236,7 +271,7 @@ class SecurityNavigationTest extends IntegrationTestCase
         $this->client->loginUser($this->user);
 
         $crawler = $this->client->request('GET', '/profile/security');
-        self::assertSelectorTextContains('[aria-labelledby="passkeys-heading"] .badge', 'Not set up');
+        self::assertSelectorTextContains('[aria-labelledby="passkeys-heading"] .badge:not(.badge-beta)', 'Not set up');
         self::assertSame('/profile/security/keys', $crawler->selectLink('Set up a passkey or security key')->attr('href'));
     }
 

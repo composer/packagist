@@ -1,7 +1,8 @@
 {% extends '@KnpMenu/menu.html.twig' %}
+{% import "macros.html.twig" as packagist %}
 
 {#
-    Labels are always escaped: icons, counts and dividers come from item extras instead of HTML in the label.
+    Labels are always escaped: icons, counts, beta badges and dividers come from item extras instead of HTML in the label.
 #}
 {% block spanElement %}
     {%- if item.extra('divider', false) -%}
@@ -15,4 +16,5 @@
     {%- if item.extra('icon', null) is not null %}<span class="icon-{{ item.extra('icon') }}" aria-hidden="true"></span>{% endif -%}
     {{ parent() }}
     {%- if item.extra('count', 0) > 0 %} <span class="badge bg-warning">{{ item.extra('count') }}</span>{% endif -%}
+    {%- if item.extra('beta', false) %}{{ packagist.betaBadge() }}{% endif -%}
 {% endblock %}
