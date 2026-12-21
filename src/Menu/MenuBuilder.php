@@ -43,15 +43,12 @@ class MenuBuilder
 
         $this->addProfileMenu($menu);
         $menu->addChild('hr', [
-            'label' => '<hr>',
-            'labelAttributes' => ['class' => 'normal'],
-            'extras' => ['safe_label' => true, 'translation_domain' => false],
+            'extras' => ['divider' => true, 'translation_domain' => false],
         ]);
         $menu->addChild($this->translator->trans('menu.logout'), [
-            'label' => '<span class="icon-off"></span>'.$this->translator->trans('menu.logout'),
             'uri' => $this->logoutUrlGenerator->getLogoutPath(),
             'attributes' => ['class' => 'menu-logout'],
-            'extras' => ['safe_label' => true, 'translation_domain' => false],
+            'extras' => ['icon' => 'off', 'translation_domain' => false],
         ]);
 
         return $menu;
@@ -74,43 +71,37 @@ class MenuBuilder
 
         if ($this->security->isGranted('ROLE_ADMIN_FILTER_LISTS')) {
             $menu->addChild('Filter lists', [
-                'label' => '<span class="icon-archive"></span>Filter lists',
                 'route' => 'admin_filter_lists',
-                'extras' => ['safe_label' => true, 'translation_domain' => false],
+                'extras' => ['icon' => 'archive', 'translation_domain' => false],
             ]);
         }
         if ($this->security->isGranted('ROLE_ADMIN_SECURITY_ADVISORIES')) {
             $menu->addChild('Blocked advisories', [
-                'label' => '<span class="icon-shield"></span>Blocked advisories',
                 'route' => 'admin_security_advisories',
-                'extras' => ['safe_label' => true, 'translation_domain' => false],
+                'extras' => ['icon' => 'shield', 'translation_domain' => false],
             ]);
         }
         if ($this->security->isGranted('ROLE_DISABLE_PACKAGES')) {
             $menu->addChild('Suspect packages', [
-                'label' => '<span class="icon-traffic-cone"></span>Suspect packages',
                 'route' => 'view_spam',
-                'extras' => ['safe_label' => true, 'translation_domain' => false],
+                'extras' => ['icon' => 'traffic-cone', 'translation_domain' => false],
             ]);
         }
         if ($this->security->isGranted('ROLE_DISABLE_USERS')) {
             $menu->addChild('Users', [
-                'label' => '<span class="icon-vcard"></span>Users',
                 'route' => 'admin_users',
-                'extras' => ['safe_label' => true, 'translation_domain' => false],
+                'extras' => ['icon' => 'vcard', 'translation_domain' => false],
             ]);
             $menu->addChild('Frozen users', [
-                'label' => '<span class="icon-lock"></span>Frozen users',
                 'route' => 'admin_frozen_users',
-                'extras' => ['safe_label' => true, 'translation_domain' => false],
+                'extras' => ['icon' => 'lock', 'translation_domain' => false],
             ]);
         }
         if ($this->security->isGranted('ROLE_ADMIN_ORGS')) {
             $menu->addChild('Organizations', [
-                'label' => '<span class="icon-users"></span>Organizations',
                 'route' => 'admin_organization_list',
                 'extras' => [
-                    'safe_label' => true,
+                    'icon' => 'users',
                     'translation_domain' => false,
                     'routes' => [
                         ['route' => 'admin_organization_list'],
@@ -123,10 +114,10 @@ class MenuBuilder
         if ($visibleSupportTypes !== []) {
             $openCount = $this->supportRequests->countOpen($visibleSupportTypes);
             $menu->addChild('Support', [
-                'label' => '<span class="icon-megaphone"></span>Support'.($openCount > 0 ? ' <span class="badge bg-warning">'.$openCount.'</span>' : ''),
                 'route' => 'admin_support_requests',
                 'extras' => [
-                    'safe_label' => true,
+                    'icon' => 'megaphone',
+                    'count' => $openCount,
                     'translation_domain' => false,
                     'routes' => [
                         ['route' => 'admin_support_requests'],
@@ -137,9 +128,8 @@ class MenuBuilder
         }
         if ($this->security->isGranted('ROLE_AUDITOR')) {
             $menu->addChild('Audit log', [
-                'label' => '<span class="icon-back-in-time"></span>Audit log',
                 'route' => 'admin_audit_log',
-                'extras' => ['safe_label' => true, 'translation_domain' => false],
+                'extras' => ['icon' => 'back-in-time', 'translation_domain' => false],
             ]);
         }
 
@@ -157,17 +147,15 @@ class MenuBuilder
         }
 
         $menu->addChild($this->translator->trans('menu.organization_overview'), [
-            'label' => '<span class="icon-chart"></span>'.$this->translator->trans('menu.organization_overview'),
             'route' => 'organization_show',
             'routeParameters' => ['organization' => $slug],
-            'extras' => ['safe_label' => true, 'translation_domain' => false],
+            'extras' => ['icon' => 'chart', 'translation_domain' => false],
         ]);
         $menu->addChild($this->translator->trans('menu.organization_teams'), [
-            'label' => '<span class="icon-users"></span>'.$this->translator->trans('menu.organization_teams'),
             'route' => 'organization_teams',
             'routeParameters' => ['organization' => $slug],
             'extras' => [
-                'safe_label' => true,
+                'icon' => 'users',
                 'translation_domain' => false,
                 'routes' => [
                     ['route' => 'organization_teams', 'parameters' => ['organization' => $slug]],
@@ -180,11 +168,10 @@ class MenuBuilder
             ],
         ]);
         $menu->addChild($this->translator->trans('menu.organization_members'), [
-            'label' => '<span class="icon-user"></span>'.$this->translator->trans('menu.organization_members'),
             'route' => 'organization_members',
             'routeParameters' => ['organization' => $slug],
             'extras' => [
-                'safe_label' => true,
+                'icon' => 'user',
                 'translation_domain' => false,
                 'routes' => [
                     ['route' => 'organization_members', 'parameters' => ['organization' => $slug]],
@@ -197,17 +184,15 @@ class MenuBuilder
             ],
         ]);
         $menu->addChild($this->translator->trans('menu.organization_settings'), [
-            'label' => '<span class="icon-tools"></span>'.$this->translator->trans('menu.organization_settings'),
             'route' => 'organization_settings',
             'routeParameters' => ['organization' => $slug],
-            'extras' => ['safe_label' => true, 'translation_domain' => false],
+            'extras' => ['icon' => 'tools', 'translation_domain' => false],
         ]);
 
         $menu->addChild($this->translator->trans('menu.organization_audit_log'), [
-            'label' => '<span class="icon-back-in-time"></span>'.$this->translator->trans('menu.organization_audit_log'),
             'route' => 'organization_audit_log',
             'routeParameters' => ['organization' => $slug],
-            'extras' => ['safe_label' => true, 'translation_domain' => false],
+            'extras' => ['icon' => 'back-in-time', 'translation_domain' => false],
         ]);
 
         return $menu;
@@ -227,40 +212,34 @@ class MenuBuilder
     private function addProfileMenu(ItemInterface $menu): void
     {
         $menu->addChild($this->translator->trans('menu.profile'), [
-            'label' => '<span class="icon-vcard"></span>'.$this->translator->trans('menu.profile'),
             'route' => 'my_profile',
-            'extras' => ['safe_label' => true, 'translation_domain' => false],
+            'extras' => ['icon' => 'vcard', 'translation_domain' => false],
         ]);
         $menu->addChild($this->translator->trans('menu.settings'), [
-            'label' => '<span class="icon-tools"></span>'.$this->translator->trans('menu.settings'),
             'route' => 'edit_profile',
-            'extras' => ['safe_label' => true, 'translation_domain' => false],
+            'extras' => ['icon' => 'tools', 'translation_domain' => false],
         ]);
         $this->addSecurityMenu($menu);
         $menu->addChild($this->translator->trans('menu.my_packages'), [
-            'label' => '<span class="icon-box"></span>'.$this->translator->trans('menu.my_packages'),
             'route' => 'user_packages',
             'routeParameters' => ['name' => $this->username],
-            'extras' => ['safe_label' => true, 'translation_domain' => false],
+            'extras' => ['icon' => 'box', 'translation_domain' => false],
         ]);
         if ($this->security->isGranted('ROLE_BETA_ORGS')) {
             $menu->addChild($this->translator->trans('menu.my_organizations'), [
-                'label' => '<span class="icon-users"></span>'.$this->translator->trans('menu.my_organizations'),
                 'route' => 'organization_list',
-                'extras' => ['safe_label' => true, 'translation_domain' => false],
+                'extras' => ['icon' => 'users', 'translation_domain' => false],
             ]);
         }
         $menu->addChild($this->translator->trans('menu.my_favorites'), [
-            'label' => '<span class="icon-star"></span>'.$this->translator->trans('menu.my_favorites'),
             'route' => 'user_favorites',
             'routeParameters' => ['name' => $this->username],
-            'extras' => ['safe_label' => true, 'translation_domain' => false],
+            'extras' => ['icon' => 'star', 'translation_domain' => false],
         ]);
         if ($this->hasAdminAccess()) {
             $menu->addChild('Admin', [
-                'label' => '<span class="icon-cogs"></span>Admin',
                 'route' => 'admin_index',
-                'extras' => ['safe_label' => true, 'translation_domain' => false],
+                'extras' => ['icon' => 'cogs', 'translation_domain' => false],
             ]);
         }
     }
@@ -268,9 +247,8 @@ class MenuBuilder
     private function addSecurityMenu(ItemInterface $menu): void
     {
         $security = $menu->addChild($this->translator->trans('menu.security'), [
-            'label' => '<span class="icon-lock"></span>'.$this->translator->trans('menu.security'),
             'route' => 'security_overview',
-            'extras' => ['safe_label' => true, 'translation_domain' => false],
+            'extras' => ['icon' => 'lock', 'translation_domain' => false],
         ]);
         $security->addChild($this->translator->trans('menu.change_password'), [
             'route' => 'change_password',

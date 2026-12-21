@@ -1,0 +1,18 @@
+{% extends '@KnpMenu/menu.html.twig' %}
+
+{#
+    Labels are always escaped: icons, counts and dividers come from item extras instead of HTML in the label.
+#}
+{% block spanElement %}
+    {%- if item.extra('divider', false) -%}
+        <hr>
+    {%- else -%}
+        {{ parent() }}
+    {%- endif -%}
+{% endblock %}
+
+{% block label %}
+    {%- if item.extra('icon', null) is not null %}<span class="icon-{{ item.extra('icon') }}" aria-hidden="true"></span>{% endif -%}
+    {{ parent() }}
+    {%- if item.extra('count', 0) > 0 %} <span class="badge bg-warning">{{ item.extra('count') }}</span>{% endif -%}
+{% endblock %}

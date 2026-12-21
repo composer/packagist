@@ -17,7 +17,7 @@
     <div class="row">
         {% if isActualUser %}
             <nav class="col-lg-3 d-none d-lg-block" aria-label="Account settings">
-                {{ knp_menu_render('profile_menu', {template: 'menu/nested.html.twig', currentClass: 'active', ancestorClass: 'active', depth: 2, allow_safe_labels: true}) }}
+                {{ knp_menu_render('profile_menu', {template: 'menu/nested.html.twig', currentClass: 'active', ancestorClass: 'active', depth: 2}) }}
             </nav>
         {% endif %}
         <section class="security-settings {{ isActualUser ? 'col-lg-9' : 'col-12' }}">
