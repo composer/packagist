@@ -70,6 +70,21 @@ class SecurityNavigationTest extends IntegrationTestCase
         }
     }
 
+    public function testMenuIconsAndDividerComeFromItemExtras(): void
+    {
+        $crawler = $this->client->request('GET', '/profile/');
+        $sidebarProfile = $crawler->filter('ul.nav-tabs.flex-column a[href="/profile/"]');
+        self::assertSame('Profile', $sidebarProfile->text());
+        self::assertCount(1, $sidebarProfile->filter('span.icon-vcard[aria-hidden="true"]'));
+
+        foreach (['header .nav-user-menu', 'header .mobile-account-menu'] as $headerMenu) {
+            $menu = $crawler->filter($headerMenu);
+            self::assertCount(1, $menu->filter('ul.list-unstyled > li > hr'), $headerMenu);
+            self::assertCount(0, $menu->filter('span hr'), $headerMenu);
+            self::assertCount(1, $menu->filter('li.menu-logout > a > span.icon-off[aria-hidden="true"]'), $headerMenu);
+        }
+    }
+
     public function testSecurityNavigationGroupsPasswordAndSecondFactorSettings(): void
     {
         $this->user->addRole('ROLE_BETA_USER');

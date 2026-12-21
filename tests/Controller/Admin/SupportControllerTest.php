@@ -77,6 +77,36 @@ class SupportControllerTest extends IntegrationTestCase
         self::assertStringNotContainsString($lostTotp->publicId, $html);
     }
 
+    public function testAdminMenuShowsNoCountWithoutOpenRequests(): void
+    {
+        $admin = self::createUser('pkgadmin', 'pkgadmin@example.org', roles: ['ROLE_EDIT_PACKAGES']);
+        $this->store($admin);
+
+        $this->client->loginUser($admin);
+        $crawler = $this->client->request('GET', '/admin/support/');
+        $link = $crawler->filter('ul.nav-tabs a[href="/admin/support/"]');
+        self::assertSame('Support', $link->text());
+        self::assertCount(1, $link->filter('span.icon-megaphone[aria-hidden="true"]'));
+        self::assertCount(0, $link->filter('.badge'));
+    }
+
+    public function testAdminMenuShowsTheOpenRequestCount(): void
+    {
+        $admin = self::createUser('pkgadmin', 'pkgadmin@example.org', roles: ['ROLE_EDIT_PACKAGES']);
+        $requester = self::createUser('requester', 'requester@example.org');
+        $otherRequester = self::createUser('other', 'other@example.org');
+        $this->store($admin, $requester, $otherRequester);
+        $this->store(
+            SupportRequest::create($requester, 'Please move it.', new PackageTransferAttributes(['acme/thing'])),
+            SupportRequest::create($otherRequester, 'And this one.', new PackageTransferAttributes(['acme/other'])),
+        );
+
+        $this->client->loginUser($admin);
+        $crawler = $this->client->request('GET', '/admin/support/');
+        self::assertSame('Support 2', $crawler->filter('ul.nav-tabs a[href="/admin/support/"]')->text());
+        self::assertSame('2', $crawler->filter('ul.nav-tabs a[href="/admin/support/"] .badge.bg-warning')->text());
+    }
+
     public function testDetailOfAnUnactionableTypeIsDenied(): void
     {
         $admin = self::createUser('pkgadmin', 'pkgadmin@example.org', roles: ['ROLE_EDIT_PACKAGES']);
