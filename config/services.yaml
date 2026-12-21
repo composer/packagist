@@ -84,7 +84,7 @@ services:
             $clock: '@webauthn.clock'
             $allowFailures: false
 
-    Graze\DogStatsD\Client: ~
+    DataDog\DogStatsd: ~
 
     App\ArgumentResolver\:
         resource: '../src/ArgumentResolver/*.php'

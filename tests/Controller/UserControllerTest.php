@@ -33,6 +33,15 @@ class UserControllerTest extends IntegrationTestCase
         $this->client->loginUser($user);
 
         $crawler = $this->client->request('GET', \sprintf('/users/%s/totp/enable', $user->getUsername()));
+        if ($admin) {
+            // Elevated accounts must turn on Advanced Account Protection, which replaces authenticator apps
+            $this->assertResponseRedirects('/profile/security/advanced-account-protection');
+            self::getEM()->clear();
+            self::assertFalse(self::getEM()->getRepository(User::class)->find($user->getId())?->isTotpAuthenticationEnabled());
+
+            return;
+        }
+
         $form = $crawler->selectButton('Enable authenticator app')->form();
         $form->setValues([
             'enable_totp_auth[code]' => 123456,
@@ -81,7 +90,11 @@ class UserControllerTest extends IntegrationTestCase
 
         $actor = $deletedByAdmin ? $admin : $bob;
         $actorName = $actor->getUsernameCanonical();
-        $this->client->loginUser($actor);
+        if ($deletedByAdmin) {
+            $this->loginWithAdvancedAccountProtection($actor);
+        } else {
+            $this->client->loginUser($actor);
+        }
         $crawler = $this->client->request('GET', '/users/bob/');
         $form = $crawler->selectButton('Delete Account Permanently')->form();
 
@@ -106,7 +119,7 @@ class UserControllerTest extends IntegrationTestCase
         $this->store($admin, $bob);
         $userId = $bob->getId();
 
-        $this->client->loginUser($admin);
+        $this->loginWithAdvancedAccountProtection($admin);
 
         // Freeze
         $crawler = $this->client->request('GET', '/users/bob/');
@@ -236,6 +249,123 @@ class UserControllerTest extends IntegrationTestCase
 
         self::getEM()->clear();
         $this->assertTrue(self::getEM()->getRepository(User::class)->find($userId)->isFrozen());
+    }
+
+    public function testGrantAndRemoveBetaAccessAsAdmin(): void
+    {
+        $admin = self::createUser('admin', 'admin@example.org', roles: ['ROLE_ADMIN']);
+        $bob = self::createUser('bob', 'bob@example.org');
+        $this->store($admin, $bob);
+        $userId = $bob->getId();
+
+        $this->loginWithAdvancedAccountProtection($admin);
+        $crawler = $this->client->request('GET', '/users/bob/');
+        $this->client->submit($crawler->filter('[data-test="beta-access-form"]')->selectButton('Grant')->form());
+        $this->assertResponseRedirects('/users/bob/');
+
+        $em = self::getEM();
+        $em->clear();
+        $this->assertTrue($em->getRepository(User::class)->find($userId)->hasRole('ROLE_BETA_USER'));
+
+        $crawler = $this->client->request('GET', '/users/bob/');
+        $this->client->submit($crawler->filter('[data-test="beta-access-form"]')->selectButton('Remove')->form());
+        $this->assertResponseRedirects('/users/bob/');
+
+        $em->clear();
+        $this->assertFalse($em->getRepository(User::class)->find($userId)->hasRole('ROLE_BETA_USER'));
+    }
+
+    public function testRemovingBetaRoleFromAdminSaysTheyKeepAccess(): void
+    {
+        $admin = self::createUser('admin', 'admin@example.org', roles: ['ROLE_ADMIN']);
+        $otherAdmin = self::createUser('otheradmin', 'otheradmin@example.org', roles: ['ROLE_ADMIN', 'ROLE_BETA_USER']);
+        $this->store($admin, $otherAdmin);
+
+        $this->loginWithAdvancedAccountProtection($admin);
+        $crawler = $this->client->request('GET', '/users/otheradmin/');
+        $this->client->submit($crawler->filter('[data-test="beta-access-form"]')->selectButton('Remove')->form());
+        $this->assertResponseRedirects('/users/otheradmin/');
+        $this->client->followRedirect();
+        $this->assertSelectorTextContains('body', 'who still has beta access through their other roles');
+        $this->assertSelectorTextContains('[data-test="beta-access-badge"]', 'Yes');
+
+        self::getEM()->clear();
+        $this->assertFalse(self::getEM()->getRepository(User::class)->find($otherAdmin->getId())->hasRole('ROLE_BETA_USER'));
+    }
+
+    public function testInheritedBetaAccessShowsBadgeWithoutToggle(): void
+    {
+        $admin = self::createUser('admin', 'admin@example.org', roles: ['ROLE_ADMIN']);
+        $otherAdmin = self::createUser('otheradmin', 'otheradmin@example.org', roles: ['ROLE_ADMIN']);
+        $bob = self::createUser('bob', 'bob@example.org');
+        $this->store($admin, $otherAdmin, $bob);
+
+        $this->loginWithAdvancedAccountProtection($admin);
+        $this->client->request('GET', '/users/otheradmin/');
+        $this->assertResponseIsSuccessful();
+        $this->assertSelectorTextContains('[data-test="beta-access-badge"]', 'Yes');
+        $this->assertSelectorNotExists('[data-test="beta-access-form"]');
+
+        // Granting the role directly would change nothing, so it is refused
+        $crawler = $this->client->request('GET', '/users/bob/');
+        $this->assertSelectorTextContains('[data-test="beta-access-badge"]', 'No');
+        $token = $crawler->filter('[data-test="beta-access-form"] input[name="_token"]')->attr('value');
+        $this->client->request('POST', '/users/otheradmin/beta-access', ['_token' => $token, 'grant' => '1']);
+        $this->assertResponseRedirects('/users/otheradmin/');
+
+        $em = self::getEM();
+        $em->clear();
+        $this->assertFalse($em->getRepository(User::class)->find($otherAdmin->getId())->hasRole('ROLE_BETA_USER'));
+    }
+
+    public function testBetaAccessRejectsInvalidCsrfToken(): void
+    {
+        $admin = self::createUser('admin', 'admin@example.org', roles: ['ROLE_ADMIN']);
+        $bob = self::createUser('bob', 'bob@example.org');
+        $this->store($admin, $bob);
+        $userId = $bob->getId();
+
+        $this->loginWithAdvancedAccountProtection($admin);
+        $this->client->request('POST', '/users/bob/beta-access', ['_token' => 'x', 'grant' => '1']);
+        $this->assertResponseRedirects('/users/bob/');
+
+        $em = self::getEM();
+        $em->clear();
+        $this->assertFalse($em->getRepository(User::class)->find($userId)->hasRole('ROLE_BETA_USER'));
+    }
+
+    public function testAdminWithoutAdvancedAccountProtectionCannotManageBetaAccess(): void
+    {
+        $admin = self::createUser('admin', 'admin@example.org', roles: ['ROLE_ADMIN']);
+        $bob = self::createUser('bob', 'bob@example.org');
+        $this->store($admin, $bob);
+        $userId = $bob->getId();
+
+        $this->client->loginUser($admin);
+        $this->client->request('POST', '/users/bob/beta-access', ['_token' => 'x', 'grant' => '1']);
+        $this->assertResponseRedirects();
+        self::assertStringNotContainsString('/users/bob/', (string) $this->client->getResponse()->headers->get('Location'));
+
+        self::getEM()->clear();
+        $this->assertFalse(self::getEM()->getRepository(User::class)->find($userId)->hasRole('ROLE_BETA_USER'));
+    }
+
+    public function testNonAdminCannotManageBetaAccess(): void
+    {
+        $mod = self::createUser('mod', 'mod@example.org', roles: ['ROLE_DISABLE_USERS']);
+        $bob = self::createUser('bob', 'bob@example.org');
+        $this->store($mod, $bob);
+        $userId = $bob->getId();
+
+        $this->client->loginUser($mod);
+        $this->client->request('GET', '/users/bob/');
+        $this->assertSelectorNotExists('[data-test="beta-access-form"]');
+
+        $this->client->request('POST', '/users/bob/beta-access', ['_token' => 'x', 'grant' => '1']);
+        $this->assertResponseStatusCodeSame(403);
+
+        self::getEM()->clear();
+        $this->assertFalse(self::getEM()->getRepository(User::class)->find($userId)->hasRole('ROLE_BETA_USER'));
     }
 
     public function testMarkSpammerRouteIsGone(): void

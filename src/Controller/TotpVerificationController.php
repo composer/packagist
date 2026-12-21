@@ -16,6 +16,7 @@ use App\Entity\User;
 use App\Form\Type\VerifyTotpType;
 use App\Security\SecondFactorProofStore;
 use App\Security\TwoFactorAuthRateLimiter;
+use App\Security\Voter\AccountActions;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\TooManyRequestsHttpException;
@@ -33,6 +34,7 @@ class TotpVerificationController extends Controller
     ) {
     }
 
+    #[IsGranted(AccountActions::ConfirmIdentity->value)]
     #[Route('/profile/security/verify-totp', name: 'user_verify_totp', methods: ['GET', 'POST'])]
     public function verify(Request $request, #[CurrentUser] User $user): Response
     {

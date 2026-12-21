@@ -32,6 +32,7 @@ use App\FilterList\RemoteFilterListEntry;
 use App\Log\AuditLogEventType;
 use App\Model\ProviderManager;
 use App\Package\PackageListCache;
+use App\Package\VcsRepositoryFactory;
 use App\SecurityAdvisory\AdvisoryBlockReason;
 use App\SecurityAdvisory\GitHubRepositorySecurityAdvisoriesSource;
 use App\SecurityAdvisory\GitHubSecurityAdvisoriesSource;
@@ -40,6 +41,9 @@ use App\SecurityAdvisory\Severity;
 use App\Service\Spam\FeatureExtractor;
 use App\Service\Spam\SpamClassifier;
 use App\Tests\IntegrationTestCase;
+use App\Tests\Package\Git\GitHttpBackendDownloader;
+use App\Tests\Package\Git\GitRepositoryBuilder;
+use Composer\Util\Http\Response as ComposerResponse;
 use Doctrine\DBAL\Driver\Exception as DriverExceptionInterface;
 use Doctrine\DBAL\Exception\ConnectionLost;
 use Doctrine\DBAL\Exception\DriverException;
@@ -48,6 +52,7 @@ use PHPUnit\Framework\Attributes\TestWith;
 use Predis\Client;
 use Psr\Log\NullLogger;
 use Symfony\Component\DomCrawler\Crawler;
+use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\StreamedJsonResponse;
@@ -231,6 +236,18 @@ class PackageControllerTest extends IntegrationTestCase
         self::assertSame($advisory->getUpdatedAt()->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\\TH:i:s\\Z'), $updated->attr('datetime'));
     }
 
+    public function testSecurityAdvisoryLookupIsPostedButAdvisoriesAreOnlyShownOnGet(): void
+    {
+        $this->client->request('GET', '/security-advisories/');
+        self::assertResponseIsSuccessful();
+
+        $this->client->request('POST', '/security-advisories/', ['id' => ' PKSA-abcd-efgh-ijkl ']);
+        self::assertResponseRedirects('/security-advisories/PKSA-abcd-efgh-ijkl');
+
+        $this->client->request('POST', '/security-advisories/PKSA-abcd-efgh-ijkl');
+        self::assertResponseStatusCodeSame(405);
+    }
+
     public function testPackagePageOmitsManagementFormsForVisitorsWhoCannotUseThem(): void
     {
         $owner = self::createUser('owner', 'owner@example.org');
@@ -287,6 +304,59 @@ class PackageControllerTest extends IntegrationTestCase
         self::assertResponseIsSuccessful();
         self::assertCount(0, $crawler->filter('.package form.force-update'));
         self::assertCount(0, $crawler->filter('.package[data-force-crawl]'));
+    }
+
+    public function testMaintainerOfAPopularPackageIsPointedToTheDeletionRequest(): void
+    {
+        $owner = self::createUser('owner', 'owner@example.org');
+        $stranger = self::createUser('stranger', 'stranger@example.org');
+        $package = self::createPackage('owner/popular', 'https://example.com/owner/popular', maintainers: [$owner]);
+        $this->store($owner, $stranger, $package);
+
+        $redis = $this->redis();
+        $keys = ['dl:'.$package->getId(), 'dl:'.$package->getId().':'.date('Ymd')];
+        $redis->set($keys[0], '500000');
+        $redis->set($keys[1], '10');
+
+        try {
+            $this->client->loginUser($owner);
+            $crawler = $this->client->request('GET', '/packages/owner/popular');
+            self::assertResponseIsSuccessful();
+            self::assertCount(0, $crawler->filter('form.delete'));
+            self::assertCount(1, $crawler->filter('a[href="/packages/owner/popular/delete"]'));
+
+            $crawler = $this->client->request('GET', '/packages/owner/popular/delete');
+            self::assertResponseStatusCodeSame(403);
+            self::assertCount(1, $crawler->filter('a[href="/contact/delete-packages?package=owner/popular"]'));
+
+            $this->client->loginUser($stranger);
+            $crawler = $this->client->request('GET', '/packages/owner/popular');
+            self::assertCount(0, $crawler->filter('a[href="/packages/owner/popular/delete"]'));
+
+            $crawler = $this->client->request('GET', '/packages/owner/popular/delete');
+            self::assertResponseStatusCodeSame(403);
+            self::assertCount(0, $crawler->filter('a[href*="/contact/delete-packages"]'));
+        } finally {
+            $redis->del($keys);
+        }
+    }
+
+    public function testDeletionRequestPageSendsMaintainersWhoCanDeleteBackToThePackage(): void
+    {
+        $owner = self::createUser('owner', 'owner@example.org');
+        $package = self::createPackage('owner/small', 'https://example.com/owner/small', maintainers: [$owner]);
+        $this->store($owner, $package);
+
+        $this->client->request('GET', '/packages/owner/small/delete');
+        self::assertResponseRedirects('/login/');
+
+        $this->client->loginUser($owner);
+        $crawler = $this->client->request('GET', '/packages/owner/small');
+        self::assertCount(1, $crawler->filter('form.delete'));
+        self::assertCount(0, $crawler->filter('a[href="/packages/owner/small/delete"]'));
+
+        $this->client->request('GET', '/packages/owner/small/delete');
+        self::assertResponseRedirects('/packages/owner/small');
     }
 
     /**
@@ -941,6 +1011,52 @@ class PackageControllerTest extends IntegrationTestCase
         self::assertFalse(self::getEM()->getRepository(Package::class)->find($packageId)->isFrozen());
     }
 
+    public function testFreezePackageRejectsInvalidCsrfToken(): void
+    {
+        $mod = self::createUser('mod', 'mod@example.org', roles: ['ROLE_DISABLE_PACKAGES']);
+        $package = self::createPackage('test/pkg', 'https://example.org/pkg');
+        $this->store($mod, $package);
+        $packageId = $package->getId();
+
+        $this->client->loginUser($mod);
+        $this->client->request('POST', '/package/test/pkg/freeze', ['reason' => 'spam', 'token' => 'invalid']);
+        self::assertResponseStatusCodeSame(403);
+
+        $this->client->request('POST', '/package/test/pkg/freeze', ['reason' => 'spam']);
+        self::assertResponseStatusCodeSame(403);
+
+        self::getEM()->clear();
+        self::assertFalse(self::getEM()->getRepository(Package::class)->find($packageId)->isFrozen());
+    }
+
+    public function testUnfreezePackageRejectsInvalidCsrfToken(): void
+    {
+        $mod = self::createUser('mod', 'mod@example.org', roles: ['ROLE_DISABLE_PACKAGES']);
+        $package = self::createPackage('test/pkg', 'https://example.org/pkg');
+        $package->freeze(PackageFreezeReason::Spam);
+        $this->store($mod, $package);
+        $packageId = $package->getId();
+
+        $this->client->loginUser($mod);
+        $this->client->request('POST', '/package/test/pkg/unfreeze', ['token' => 'invalid']);
+        self::assertResponseStatusCodeSame(403);
+
+        self::getEM()->clear();
+        self::assertTrue(self::getEM()->getRepository(Package::class)->find($packageId)->isFrozen());
+    }
+
+    public function testMarkVendorNotSpamRejectsInvalidCsrfToken(): void
+    {
+        $mod = self::createUser('mod', 'mod@example.org', roles: ['ROLE_DISABLE_PACKAGES']);
+        $this->store($mod);
+
+        $this->client->loginUser($mod);
+        $this->client->request('POST', '/admin/spam/nospam', ['vendor' => ['spammy'], 'token' => 'invalid']);
+        self::assertResponseStatusCodeSame(403);
+
+        self::assertNull(self::getEM()->getRepository(Vendor::class)->find('spammy'));
+    }
+
     public function testSpamListingShowsClassifierScoresWhenModelAvailable(): void
     {
         // Fixture weights: name token "widget" is strongly safe, "spam" strongly spammy.
@@ -1025,6 +1141,12 @@ class PackageControllerTest extends IntegrationTestCase
 
     public function testEdit(): void
     {
+        $projectRoot = GitRepositoryBuilder::createTempDir('package-edit-test');
+        $builder = new GitRepositoryBuilder($projectRoot.'/work');
+        $builder->commit(['composer.json' => '{"name":"test/pkg"}']);
+        $builder->publish($projectRoot, 'pkg.git');
+        VcsRepositoryFactory::$httpDownloaderFactory = static fn () => new GitHttpBackendDownloader($projectRoot);
+
         $user = self::createUser();
         $package = self::createPackage('test/pkg', 'https://example.com/test/pkg', maintainers: [$user]);
 
@@ -1041,13 +1163,59 @@ class PackageControllerTest extends IntegrationTestCase
 
         self::assertResponseIsSuccessful();
 
-        $form = $crawler->selectButton('Update')->form(['form[repository]' => 'https://github.com/composer/composer']);
+        $form = $crawler->selectButton('Update')->form(['form[repository]' => GitHttpBackendDownloader::BASE_URL.'pkg.git']);
         $this->client->submit($form);
         self::assertResponseRedirects();
         $crawler = $this->client->followRedirect();
 
         self::assertResponseIsSuccessful();
-        self::assertSame('github.com/composer/composer', $crawler->filter('.canonical')->text());
+        self::assertSame('8.8.8.8/pkg.git', $crawler->filter('.canonical')->text());
+
+        new Filesystem()->remove($projectRoot);
+    }
+
+    public function testEditKeepsTheRemoteIdsOfTheNewRepository(): void
+    {
+        $downloader = new GitHttpBackendDownloader(sys_get_temp_dir());
+        $downloader->interceptor = static fn (string $url): ComposerResponse => match ($url) {
+            'https://api.github.com/repos/acme/moved' => new ComposerResponse(['url' => $url], 200, [], (string) json_encode([
+                'id' => 123, 'owner' => ['id' => 456, 'login' => 'acme'], 'name' => 'moved', 'html_url' => 'https://github.com/acme/moved', 'default_branch' => 'main',
+            ])),
+            'https://api.github.com/repos/acme/moved/contents/composer.json?ref=main' => new ComposerResponse(['url' => $url], 200, [], (string) json_encode([
+                'encoding' => 'base64', 'content' => base64_encode('{"name":"test/pkg"}'),
+            ])),
+            'https://api.github.com/repos/acme/moved/commits/main' => new ComposerResponse(['url' => $url], 200, [], (string) json_encode([
+                'commit' => ['committer' => ['date' => '2026-01-01T00:00:00Z']],
+            ])),
+            'https://api.github.com/repos/acme/moved/tags?per_page=100' => new ComposerResponse(['url' => $url], 200, [], '[]'),
+            'https://api.github.com/repos/acme/moved/git/refs/heads?per_page=100' => new ComposerResponse(['url' => $url], 200, [], (string) json_encode([
+                ['ref' => 'refs/heads/main', 'object' => ['sha' => str_repeat('a', 40)]],
+            ])),
+            default => new ComposerResponse(['url' => $url], 404, [], '{}'),
+        };
+        VcsRepositoryFactory::$httpDownloaderFactory = static fn () => $downloader;
+
+        $user = self::createUser();
+        $package = self::createPackage('test/pkg', 'https://github.com/old/pkg', maintainers: [$user]);
+        $package->setRemoteId('github.com/1', '2');
+        $this->store($user, $package);
+
+        $this->client->loginUser($user);
+        $crawler = $this->client->request('GET', '/packages/test/pkg/edit');
+        $this->client->submit($crawler->selectButton('Update')->form(['form[repository]' => 'https://github.com/acme/moved']));
+        self::assertResponseRedirects();
+
+        $em = self::getEM();
+        $em->clear();
+        $package = $em->find(Package::class, $package->getId());
+        self::assertNotNull($package);
+        self::assertSame('github.com/123', $package->getRemoteId());
+        self::assertSame('456', $package->remoteOwnerId);
+
+        $record = $em->getRepository(AuditRecord::class)->findOneBy(['type' => AuditLogEventType::CanonicalUrlChanged->value, 'packageId' => $package->getId()]);
+        self::assertNotNull($record);
+        self::assertSame('2', $record->attributes['remote_owner_id_from']);
+        self::assertSame('456', $record->attributes['remote_owner_id_to']);
     }
 
     public function testCreateMaintainer(): void
@@ -1532,7 +1700,7 @@ class PackageControllerTest extends IntegrationTestCase
         $this->store($maintainer, $admin, $package, $target, $live);
         $targetId = $target->getId();
 
-        $this->client->loginUser($admin);
+        $this->loginWithAdvancedAccountProtection($admin);
         $crawler = $this->client->request('GET', '/packages/test/pkg');
         self::assertResponseIsSuccessful();
 
@@ -1568,6 +1736,24 @@ class PackageControllerTest extends IntegrationTestCase
                 'hiding an already soft-deleted version restamps it with the time of the hide'
             );
         }
+    }
+
+    public function testVersionActionsRejectAnInvalidCsrfToken(): void
+    {
+        $maintainer = self::createUser('owner', 'owner@example.org');
+        $package = self::createPackage('test/pkg', 'https://example.com/test/pkg', maintainers: [$maintainer]);
+        $version = self::createVersion($package, '1.0.0');
+        $this->store($maintainer, $package, $version);
+        $versionId = $version->getId();
+
+        $this->client->loginUser($maintainer);
+        $this->client->request('DELETE', '/versions/'.$versionId, ['_token' => 'invalid']);
+        self::assertResponseStatusCodeSame(403);
+        $this->client->request('DELETE', '/versions/'.$versionId);
+        self::assertResponseStatusCodeSame(403);
+
+        self::getEM()->clear();
+        self::assertFalse(self::getEM()->getRepository(Version::class)->find($versionId)->isSoftDeleted());
     }
 
     public function testAdminHideVersionDeniedForMaintainer(): void
@@ -1836,6 +2022,29 @@ class PackageControllerTest extends IntegrationTestCase
         self::assertCount(1, $crawler->filter('ul.versions .malware-alert'));
     }
 
+    public function testPackagePageKeepsMalwareNoticeWhileLatestStableIsDeletedFlaggedVersion(): void
+    {
+        // dev and pre-release versions above the flagged one do not supersede it
+        $crawler = $this->requestPackagePageWithFlaggedVersion(new \DateTimeImmutable('-8 days'), cleanVersions: ['1.0.0', '1.1.0-beta1', 'dev-main']);
+
+        self::assertCount(0, $crawler->filter('.alert-danger .bi-fire'));
+        $notice = $crawler->filter('.alert-warning.deleted-malware-notice');
+        self::assertCount(1, $notice);
+        self::assertStringContainsString('flagged as malware by Aikido', $notice->text());
+        self::assertStringNotContainsString('will be removed on', $notice->text());
+        self::assertStringContainsString('until a newer stable version is released', $notice->text());
+    }
+
+    public function testPackagePageMalwareNoticeExpiresOnceANewerStableExists(): void
+    {
+        $deletedAt = new \DateTimeImmutable('-1 day');
+        $crawler = $this->requestPackagePageWithFlaggedVersion($deletedAt, cleanVersions: ['1.0.0', '1.0.2']);
+
+        $notice = $crawler->filter('.alert-warning.deleted-malware-notice');
+        self::assertCount(1, $notice);
+        self::assertStringContainsString('will be removed on '.$deletedAt->modify('+7 days')->format('M j, Y'), $notice->text());
+    }
+
     public function testPackagePageMalwareBannerOnlyNamesSourcesFlaggingLiveVersions(): void
     {
         $package = self::createPackage('test/pkg', 'https://example.org/pkg');
@@ -1860,11 +2069,14 @@ class PackageControllerTest extends IntegrationTestCase
         self::assertCount(2, $crawler->filter('ul.versions .malware-alert'));
     }
 
-    private function requestPackagePageWithFlaggedVersion(?\DateTimeImmutable $deletedAt, VersionDeletionReason $reason = VersionDeletionReason::DeletedByMaintainer): Crawler
+    /**
+     * @param list<string> $cleanVersions
+     */
+    private function requestPackagePageWithFlaggedVersion(?\DateTimeImmutable $deletedAt, VersionDeletionReason $reason = VersionDeletionReason::DeletedByMaintainer, array $cleanVersions = ['1.0.0', '1.0.2']): Crawler
     {
         $package = self::createPackage('test/pkg', 'https://example.org/pkg');
         $package->setCrawledAt(new \DateTimeImmutable());
-        $clean = self::createVersion($package, '1.0.0');
+        $clean = array_map(static fn (string $v): Version => self::createVersion($package, $v), $cleanVersions);
         $flagged = self::createVersion($package, '1.0.1');
         if (null !== $deletedAt) {
             $flagged->setSoftDeletedAt($deletedAt);
@@ -1872,7 +2084,7 @@ class PackageControllerTest extends IntegrationTestCase
         }
         $entry = FilterListEntry::fromRemote(new RemoteFilterListEntry('test/pkg', '1.0.1', FilterLists::MALWARE, 'https://example.com/test/pkg', 'malware', FilterSources::AIKIDO));
 
-        $this->store($package, $clean, $flagged, $entry);
+        $this->store($package, ...$clean, ...[$flagged, $entry]);
 
         $crawler = $this->client->request('GET', '/packages/test/pkg');
         self::assertResponseIsSuccessful();
@@ -2474,7 +2686,7 @@ class PackageControllerTest extends IntegrationTestCase
         $token = $form->filter('input[name="token"]')->attr('value');
 
         $this->client->request('POST', '/packages/acme/forms/advisories/fetch', ['token' => 'invalid']);
-        self::assertResponseStatusCodeSame(400);
+        self::assertResponseStatusCodeSame(403);
         self::assertSame(0, $this->countRepositoryAdvisoryJobs());
 
         // a second fetch while the first is queued reuses it
@@ -2551,7 +2763,7 @@ class PackageControllerTest extends IntegrationTestCase
     {
         $maintainer = self::createUser('maintainer', 'maintainer@example.org');
         $other = self::createUser('other', 'other@example.org', githubId: '23456');
-        $admin = self::createUser('advisoryadmin', 'advisoryadmin@example.org', githubId: '34567', roles: ['ROLE_SECURITY_ADVISORY_ADMIN']);
+        $admin = self::createUser('advisoryadmin', 'advisoryadmin@example.org', githubId: '34567', roles: ['ROLE_ADMIN_SECURITY_ADVISORIES']);
         $package = self::createPackage('acme/forms', 'https://github.com/acme/forms', maintainers: [$maintainer]);
         $blocked = new SecurityAdvisory($this->fixedVersionAdvisory('GHSA-aaaa-aaaa-aaaa', '<=1.5.0'), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
         $published = new SecurityAdvisory($this->fixedVersionAdvisory('GHSA-bbbb-bbbb-bbbb', '<1.5.0'), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
@@ -2603,7 +2815,7 @@ class PackageControllerTest extends IntegrationTestCase
 
     public function testAdminsCanBlockAndUnblockAdvisories(): void
     {
-        $admin = self::createUser('advisoryadmin', 'advisoryadmin@example.org', roles: ['ROLE_SECURITY_ADVISORY_ADMIN']);
+        $admin = self::createUser('advisoryadmin', 'advisoryadmin@example.org', roles: ['ROLE_ADMIN_SECURITY_ADVISORIES']);
         $package = self::createPackage('acme/forms', 'https://github.com/acme/forms');
         $advisory = new SecurityAdvisory($this->fixedVersionAdvisory('GHSA-bbbb-bbbb-bbbb', '<1.5.0'), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
         $this->store($admin, $package, $advisory);
@@ -2614,7 +2826,7 @@ class PackageControllerTest extends IntegrationTestCase
         $token = $crawler->filter('form[action$="/block"] input[name="token"]')->attr('value');
 
         $this->client->request('POST', '/admin/security-advisories/'.$id.'/block', ['token' => 'invalid', 'reason' => 'Disputed']);
-        self::assertResponseStatusCodeSame(400);
+        self::assertResponseStatusCodeSame(403);
         $this->client->request('POST', '/admin/security-advisories/'.$id.'/block', ['token' => $token, 'reason' => ' ']);
         self::assertResponseStatusCodeSame(400);
 

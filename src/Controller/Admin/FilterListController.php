@@ -26,6 +26,7 @@ use App\Form\Model\FilterListEntryBulkRequest;
 use App\Form\Model\FilterListEntryRequest;
 use App\Form\Type\FilterListEntryBulkType;
 use App\Form\Type\FilterListEntryType;
+use App\Security\Voter\AdminActions;
 use Pagerfanta\Doctrine\ORM\QueryAdapter;
 use Pagerfanta\Pagerfanta;
 use Symfony\Component\HttpFoundation\RedirectResponse;
@@ -35,9 +36,10 @@ use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Http\Attribute\CurrentUser;
+use Symfony\Component\Security\Http\Attribute\IsCsrfTokenValid;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 
-#[IsGranted('ROLE_FILTER_LIST_ADMIN')]
+#[IsGranted('ROLE_ADMIN_FILTER_LISTS')]
 class FilterListController extends Controller
 {
     public function __construct(
@@ -105,6 +107,7 @@ class FilterListController extends Controller
         ]);
     }
 
+    #[IsGranted(AdminActions::ManageFilterLists->value)]
     #[Route(path: '/admin/filter-lists/new', name: 'admin_filter_list_new', methods: ['GET', 'POST'])]
     public function new(Request $request): Response
     {
@@ -138,6 +141,7 @@ class FilterListController extends Controller
         ]);
     }
 
+    #[IsGranted(AdminActions::ManageFilterLists->value)]
     #[Route(path: '/admin/filter-lists/{publicId}/edit', name: 'admin_filter_list_edit', methods: ['GET', 'POST'])]
     public function edit(Request $request, string $publicId, AuditRecordRepository $auditRecordRepository, AuditLogDisplayFactory $auditLogDisplayFactory, #[CurrentUser] User $user): Response
     {
@@ -182,11 +186,11 @@ class FilterListController extends Controller
         ]);
     }
 
+    #[IsGranted(AdminActions::ManageFilterLists->value)]
+    #[IsCsrfTokenValid('admin_filter_list', tokenKey: 'token')]
     #[Route(path: '/admin/filter-lists/{publicId}/disable', name: 'admin_filter_list_disable', methods: ['POST'])]
-    public function disable(Request $request, string $publicId, #[CurrentUser] User $user): RedirectResponse
+    public function disable(string $publicId, #[CurrentUser] User $user): RedirectResponse
     {
-        $this->assertCsrf($request);
-
         $entry = $this->findEntry($publicId);
         if ($entry->isDisabled()) {
             $this->addFlash('warning', 'Entry is already disabled.');
@@ -206,11 +210,11 @@ class FilterListController extends Controller
         return $this->redirectToRoute('admin_filter_lists');
     }
 
+    #[IsGranted(AdminActions::ManageFilterLists->value)]
+    #[IsCsrfTokenValid('admin_filter_list', tokenKey: 'token')]
     #[Route(path: '/admin/filter-lists/{publicId}/enable', name: 'admin_filter_list_enable', methods: ['POST'])]
-    public function enable(Request $request, string $publicId, #[CurrentUser] User $user): RedirectResponse
+    public function enable(string $publicId, #[CurrentUser] User $user): RedirectResponse
     {
-        $this->assertCsrf($request);
-
         $entry = $this->findEntry($publicId);
         if (!$entry->isDisabled()) {
             $this->addFlash('warning', 'Entry is already enabled.');
@@ -230,11 +234,11 @@ class FilterListController extends Controller
         return $this->redirectToRoute('admin_filter_lists');
     }
 
+    #[IsGranted(AdminActions::ManageFilterLists->value)]
+    #[IsCsrfTokenValid('admin_filter_list', tokenKey: 'token')]
     #[Route(path: '/admin/filter-lists/bulk', name: 'admin_filter_list_bulk', methods: ['POST'])]
     public function bulk(Request $request, #[CurrentUser] User $user): RedirectResponse
     {
-        $this->assertCsrf($request);
-
         $action = $request->request->getString('action');
         if (!\in_array($action, ['enable', 'disable'], true)) {
             throw new BadRequestHttpException('Unknown bulk action');
@@ -295,12 +299,5 @@ class FilterListController extends Controller
         }
 
         return $entry;
-    }
-
-    private function assertCsrf(Request $request): void
-    {
-        if (!$this->isCsrfTokenValid('admin_filter_list', $request->request->getString('token'))) {
-            throw new BadRequestHttpException('Invalid CSRF token');
-        }
     }
 }

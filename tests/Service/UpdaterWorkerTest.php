@@ -39,9 +39,9 @@ use Composer\IO\IOInterface;
 use Composer\Repository\InvalidRepositoryException;
 use Composer\Repository\VcsRepository;
 use Composer\Util\HttpDownloader;
+use DataDog\DogStatsd as StatsDClient;
 use Doctrine\DBAL\Connection;
 use Doctrine\Persistence\ManagerRegistry;
-use Graze\DogStatsD\Client as StatsDClient;
 use Monolog\Level;
 use Psr\Log\NullLogger;
 use Seld\Signal\SignalHandler;
@@ -441,7 +441,7 @@ class UpdaterWorkerTest extends IntegrationTestCase
             new NullLogger(),
             $doctrine,
             $updater,
-            new Locker($doctrine),
+            self::getService(Locker::class),
             self::getService(Scheduler::class),
             self::getService(PackageManager::class),
             self::getService(DownloadManager::class),

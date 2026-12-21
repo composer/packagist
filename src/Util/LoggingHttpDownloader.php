@@ -18,7 +18,7 @@ use Composer\IO\IOInterface;
 use Composer\Pcre\Preg;
 use Composer\Util\Http\Response;
 use Composer\Util\HttpDownloader;
-use Graze\DogStatsD\Client as StatsDClient;
+use DataDog\DogStatsd as StatsDClient;
 use React\Promise\PromiseInterface;
 
 class LoggingHttpDownloader extends HttpDownloader

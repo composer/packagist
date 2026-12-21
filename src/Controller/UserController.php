@@ -29,6 +29,8 @@ use App\Model\RedisAdapter;
 use App\Security\SecondFactorManager;
 use App\Security\SecondFactorProofStore;
 use App\Security\TotpAuthManager;
+use App\Security\Voter\AccountActions;
+use App\Security\Voter\AdminActions;
 use App\Security\Voter\SecondFactorVoter;
 use App\Service\Scheduler;
 use Endroid\QrCode\Builder\Builder;
@@ -41,6 +43,7 @@ use Predis\Client as RedisClient;
 use Psr\Log\LoggerInterface;
 use Scheb\TwoFactorBundle\Security\TwoFactor\Provider\Totp\TotpAuthenticatorInterface;
 use Symfony\Bridge\Doctrine\Attribute\MapEntity;
+use Symfony\Bundle\SecurityBundle\Security;
 use Symfony\Component\Form\FormInterface;
 use Symfony\Component\HttpFoundation\RedirectResponse;
 use Symfony\Component\HttpFoundation\Request;
@@ -50,6 +53,7 @@ use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInterface;
 use Symfony\Component\Security\Core\Exception\BadCredentialsException;
 use Symfony\Component\Security\Http\Attribute\CurrentUser;
+use Symfony\Component\Security\Http\Attribute\IsCsrfTokenValid;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 use Symfony\Component\Security\Http\Event\LogoutEvent;
 use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
@@ -64,7 +68,7 @@ class UserController extends Controller
     {
     }
 
-    #[IsGranted('ROLE_USER')]
+    #[IsGranted(AccountActions::SyncGitHub->value)]
     #[Route(path: '/trigger-github-sync/', name: 'user_github_sync')]
     public function triggerGitHubSyncAction(#[CurrentUser] User $user): RedirectResponse
     {
@@ -89,7 +93,7 @@ class UserController extends Controller
         return $this->redirectToRoute('my_profile');
     }
 
-    #[IsGranted('ROLE_DISABLE_USERS')]
+    #[IsGranted(AdminActions::FreezeUser->value)]
     #[Route(path: '/users/{name}/freeze', name: 'freeze_user', methods: ['POST'])]
     public function freezeUserAction(Request $req, #[VarName('name')] User $user, #[CurrentUser] User $adminUser): RedirectResponse
     {
@@ -129,7 +133,7 @@ class UserController extends Controller
         return $this->redirectToRoute('user_profile', ['name' => $user->getUsername()]);
     }
 
-    #[IsGranted('ROLE_DISABLE_USERS')]
+    #[IsGranted(AdminActions::FreezeUser->value)]
     #[Route(path: '/users/{name}/unfreeze', name: 'unfreeze_user', methods: ['POST'])]
     public function unfreezeUserAction(Request $req, #[VarName('name')] User $user, #[CurrentUser] User $adminUser): RedirectResponse
     {
@@ -155,6 +159,50 @@ class UserController extends Controller
         }
 
         return $this->redirectToRoute('user_profile', ['name' => $user->getUsername()]);
+    }
+
+    #[IsGranted(AdminActions::ManageBetaAccess->value)]
+    #[Route(path: '/users/{name}/beta-access', name: 'admin_user_beta_access', methods: ['POST'])]
+    public function betaAccessAction(Request $req, #[VarName('name')] User $user, Security $security): RedirectResponse
+    {
+        $redirect = $this->redirectToRoute('user_profile', ['name' => $user->getUsername()]);
+
+        if (!$this->isCsrfTokenValid('beta_access', $req->request->getString('_token'))) {
+            $this->addFlash('error', 'Invalid CSRF token, please try again.');
+
+            return $redirect;
+        }
+
+        $grant = $req->request->getBoolean('grant');
+        if ($grant && $security->isGrantedForUser($user, 'ROLE_BETA_USER')) {
+            $this->addFlash('warning', $user->getUsername().' already has beta access.');
+
+            return $redirect;
+        }
+        if (!$grant && !$user->hasRole('ROLE_BETA_USER')) {
+            $this->addFlash('warning', $user->getUsername().' does not have the beta role.');
+
+            return $redirect;
+        }
+
+        if ($grant) {
+            $user->addRole('ROLE_BETA_USER');
+        } else {
+            $user->removeRole('ROLE_BETA_USER');
+        }
+
+        $this->getEM()->persist($user);
+        $this->getEM()->flush();
+
+        if ($grant) {
+            $this->addFlash('success', $user->getUsername().' has been granted beta access.');
+        } elseif ($security->isGrantedForUser($user, 'ROLE_BETA_USER')) {
+            $this->addFlash('success', 'Removed the beta role from '.$user->getUsername().', who still has beta access through their other roles.');
+        } else {
+            $this->addFlash('success', $user->getUsername().' no longer has beta access.');
+        }
+
+        return $redirect;
     }
 
     /**
@@ -211,14 +259,10 @@ class UserController extends Controller
         return $this->render('user/favorites.html.twig', ['packages' => $paginator, 'user' => $user]);
     }
 
-    #[IsGranted('ROLE_USER')]
+    #[IsGranted(AccountActions::ManageFavorites->value, 'user')]
     #[Route(path: '/users/{name}/favorites/', name: 'user_add_fav', defaults: ['_format' => 'json'], methods: ['POST'])]
-    public function postFavoriteAction(Request $req, #[VarName('name')] User $user, #[CurrentUser] User $loggedUser, FavoriteManager $favoriteManager): Response
+    public function postFavoriteAction(Request $req, #[VarName('name')] User $user, FavoriteManager $favoriteManager): Response
     {
-        if ($user->getId() !== $loggedUser->getId()) {
-            throw $this->createAccessDeniedException('You can only change your own favorites');
-        }
-
         $packageName = $req->request->getString('package');
         $package = $this->getEM()
             ->getRepository(Package::class)
@@ -233,34 +277,24 @@ class UserController extends Controller
         return new Response('{"status": "success"}', Response::HTTP_CREATED);
     }
 
-    #[IsGranted('ROLE_USER')]
+    #[IsGranted(AccountActions::ManageFavorites->value, 'user')]
     #[Route(path: '/users/{name}/favorites/{package}', name: 'user_remove_fav', defaults: ['_format' => 'json'], requirements: ['package' => Package::PACKAGE_NAME_REGEX], methods: ['DELETE'])]
     public function deleteFavoriteAction(
         #[VarName('name')]
         User $user,
-        #[CurrentUser]
-        User $loggedUser,
         #[MapEntity(mapping: ['package' => 'name'])]
         Package $package,
         FavoriteManager $favoriteManager,
     ): Response {
-        if ($user->getId() !== $loggedUser->getId()) {
-            throw $this->createAccessDeniedException('You can only change your own favorites');
-        }
-
         $favoriteManager->removeFavorite($user, $package);
 
         return new Response('{"status": "success"}', Response::HTTP_NO_CONTENT);
     }
 
-    #[IsGranted('ROLE_USER')]
+    #[IsGranted(AccountActions::DeleteAccount->value, 'user')]
     #[Route(path: '/users/{name}/delete', name: 'user_delete', methods: ['POST'])]
     public function deleteUserAction(#[VarName('name')] User $user, #[CurrentUser] User $loggedUser, Request $req, TokenStorageInterface $storage, EventDispatcherInterface $mainEventDispatcher): RedirectResponse
     {
-        if (!$this->isGranted('ROLE_ADMIN') && $user->getId() !== $loggedUser->getId()) {
-            throw $this->createAccessDeniedException('You cannot delete this user');
-        }
-
         if (\count($user->getPackages()) > 0) {
             throw $this->createAccessDeniedException('The user has packages so it can not be deleted');
         }
@@ -305,7 +339,7 @@ class UserController extends Controller
         }
 
         return $this->render(
-            'user/configure_totp_auth.html.twig',
+            'user/security_overview.html.twig',
             ['user' => $user, 'backup_code' => null]
         );
     }
@@ -315,17 +349,17 @@ class UserController extends Controller
     public function securityOverview(Request $req, #[CurrentUser] User $user): Response
     {
         return $this->render(
-            'user/configure_totp_auth.html.twig',
+            'user/security_overview.html.twig',
             ['user' => $user, 'backup_code' => $req->getSession()->remove('backup_code')]
         );
     }
 
-    #[IsGranted('ROLE_USER')]
+    #[IsGranted(AccountActions::RegenerateBackupCode->value)]
+    #[IsCsrfTokenValid('regenerate_backup_code')]
     #[Route('/profile/security/backup-code', name: 'user_regenerate_backup_code', methods: ['POST'])]
     public function regenerateBackupCode(Request $request, #[CurrentUser] User $user, SecondFactorManager $secondFactors): Response
     {
-        if (!$this->isCsrfTokenValid('regenerate_backup_code', $request->request->getString('_token'))
-            || !$secondFactors->canUseBackupCodes($user) || !$user->hasSecondFactorAuthenticationEnabled()) {
+        if (!$secondFactors->canUseBackupCodes($user) || !$user->hasSecondFactorAuthenticationEnabled()) {
             throw $this->createAccessDeniedException();
         }
 
@@ -347,7 +381,7 @@ class UserController extends Controller
 
         $request->getSession()->remove('backup_code');
 
-        return $this->render('user/configure_totp_auth.html.twig', ['user' => $user, 'backup_code' => $code], new Response(headers: ['Cache-Control' => 'private, no-store']));
+        return $this->render('user/security_overview.html.twig', ['user' => $user, 'backup_code' => $code], new Response(headers: ['Cache-Control' => 'private, no-store']));
     }
 
     #[IsGranted('ROLE_USER')]
@@ -357,7 +391,7 @@ class UserController extends Controller
         return $this->render('user/authenticator.html.twig', ['user' => $user]);
     }
 
-    #[IsGranted('ROLE_USER')]
+    #[IsGranted(AccountActions::EnableTotp->value, 'user')]
     #[Route(path: '/users/{name}/totp/enable', name: 'user_totp_enable', methods: ['GET', 'POST'])]
     public function enableTotpAuthAction(
         Request $req,
@@ -367,12 +401,14 @@ class UserController extends Controller
         TotpAuthManager $authManager,
         SecondFactorProofStore $secondFactorProofStore,
     ): Response {
-        if ($user->getId() !== $loggedUser->getId()) {
-            throw $this->createAccessDeniedException('You cannot change this user\'s two-factor authentication settings');
-        }
-
         if ($user->isTotpAuthenticationEnabled()) {
             throw $this->createAccessDeniedException('Two-factor authentication is already enabled');
+        }
+
+        if ($user->hasAdvancedAccountProtection()) {
+            $this->addFlash('error', 'Authenticator apps cannot be used while Advanced Account Protection is on.');
+
+            return $this->redirectToRoute('security_authenticator');
         }
 
         if ($user->getWebAuthnCredentials() !== [] && !$this->isGranted(SecondFactorVoter::IS_AUTHENTICATED_2FA_RECENTLY)) {
@@ -467,14 +503,11 @@ class UserController extends Controller
         );
     }
 
-    #[IsGranted('ROLE_USER')]
+    #[IsGranted(AccountActions::DisableTotp->value, 'user')]
+    #[IsCsrfTokenValid('disable_totp', tokenKey: 'token', methods: ['POST'])]
     #[Route(path: '/users/{name}/totp/disable', name: 'user_totp_disable', methods: ['GET', 'POST'])]
     public function disableTotpAuthAction(Request $req, #[VarName('name')] User $user, #[CurrentUser] User $loggedUser, TotpAuthManager $authManager): Response
     {
-        if (!$this->isGranted('ROLE_DISABLE_2FA') && $user->getId() !== $loggedUser->getId()) {
-            throw $this->createAccessDeniedException('You cannot change this user\'s two-factor authentication settings');
-        }
-
         if (!$user->isTotpAuthenticationEnabled()) {
             return $this->redirectToRoute('user_totp_configure', ['name' => $user->getUsername()]);
         }
@@ -489,10 +522,6 @@ class UserController extends Controller
         }
 
         if ($req->isMethod('POST')) {
-            if (!$this->isCsrfTokenValid('disable_totp', $req->request->getString('token'))) {
-                throw $this->createAccessDeniedException('Invalid CSRF token.');
-            }
-
             try {
                 $authManager->disableTotpAuthentication($user, $loggedUser, $user->getId() === $loggedUser->getId() ? 'Manually disabled' : 'Disabled on request from user');
             } catch (BadCredentialsException|ServiceUnavailableHttpException $e) {

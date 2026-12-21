@@ -1,0 +1,29 @@
+{% extends 'knp_menu.html.twig' %}
+
+{#
+    Only the branch leading to the current page is expanded. With the `collapsible` option (an id prefix),
+    every branch is rendered as a Bootstrap collapse instead, opened on the current branch.
+#}
+{% block list %}
+    {%- set expanded = item.level == 0 or matcher.isCurrent(item) or matcher.isAncestor(item, options.matchingDepth) -%}
+    {%- if options.collapsible|default(false) and item.level > 0 -%}
+        {%- set listAttributes = listAttributes|merge({
+            id: options.collapsible ~ '-' ~ item.name|slug|lower,
+            class: (listAttributes.class|default('') ~ ' collapse' ~ (expanded ? ' show' : ''))|trim,
+        }) -%}
+        {{ parent() }}
+    {%- elseif expanded -%}
+        {{ parent() }}
+    {%- endif -%}
+{% endblock %}
+
+{% block linkElement %}
+    {%- import 'knp_menu.html.twig' as knp_menu -%}
+    {%- set linkAttributes = matcher.isCurrent(item) ? item.linkAttributes|merge({'aria-current': 'page'}) : item.linkAttributes -%}
+    <a href="{{ item.uri }}"{{ knp_menu.attributes(linkAttributes) }}>{{ block('label') }}</a>
+    {%- if options.collapsible|default(false) and item.level > 0 and item.hasChildren and item.displayChildren and options.depth is not same as(0) -%}
+        {%- set submenuId = options.collapsible ~ '-' ~ item.name|slug|lower -%}
+        {%- set expanded = matcher.isCurrent(item) or matcher.isAncestor(item, options.matchingDepth) -%}
+        <button type="button" class="submenu-toggle{{ expanded ? '' : ' collapsed' }}" data-bs-toggle="collapse" data-bs-target="#{{ submenuId }}" aria-controls="{{ submenuId }}" aria-expanded="{{ expanded ? 'true' : 'false' }}" aria-label="{{ 'menu.toggle_submenu'|trans({'%item%': item.name}) }}"></button>
+    {%- endif -%}
+{%- endblock %}

@@ -36,6 +36,19 @@ Check `composer.json` for exact versions.
   without a user, 403 from `ApiAccessDeniedHandler` otherwise
 - Inactive accounts are rejected by `App\Security\UserChecker`, as on the website
 
+## Authorization
+- Authorize what users do through action attributes, not roles: the `*Actions` enums listed in
+  `AdvancedAccountProtectionVoter::ACTION_ENUMS` (`PackageActions`, `OrganizationActions`, `AccountActions`,
+  `AdminActions`), via `#[IsGranted(...->value)]` or `denyAccessUnlessGranted()`. `ActionCoverageTest` fails for a route that
+  can change something without one
+- Every action is a sensitive action under Advanced Account Protection (a recent confirmation with a
+  qualifying authenticator is required, see `AdvancedAccountProtection::getQualifyingAuthenticators()`)
+  unless its enum case is marked `#[NotSensitive]`. `AdvancedAccountProtectionVoter` vetoes those, which is
+  why the access decision strategy is unanimous
+- To decide whether to show an action, use `is_granted_or_confirmable()` (Twig) or
+  `AdvancedAccountProtection::isGrantedOrConfirmable()`, so actions that only need a recent
+  confirmation stay on the page
+
 ## Conventions
 
 - Prefer modern PHP features:
@@ -110,6 +123,12 @@ Check `composer.json` for exact versions.
 
 ## Testing
 - Run `composer phpstan` for PHPStan and `composer test -- --filter <test suite>` to run tests
+- Run the full suite with `composer test-parallel` (4 ParaTest workers, each with its own
+  `packagist_test<N>` database and Redis databases). The bootstrap only rebuilds a test schema
+  when entity mappings or migrations changed, otherwise it empties the tables; `QUICK=1` skips
+  even that. Workers share no state except the
+  MySQL server: use `Locker` (it namespaces lock names per worker), not raw `GET_LOCK` names
+- Tests run with `APP_DEBUG=0`, and the bootstrap clears the test cache at the start of each run
 - Tests that need the app extend `App\Tests\IntegrationTestCase`; others extend
   `KernelTestCase` or plain `TestCase`.
 - Avoid the "composer" vendor name for packages/repos in tests, as validation blocks it

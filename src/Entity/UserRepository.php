@@ -12,6 +12,7 @@
 
 namespace App\Entity;
 
+use App\Security\WebAuthn\CredentialType;
 use Composer\Pcre\Preg;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\ORM\Query;
@@ -31,13 +32,12 @@ class UserRepository extends ServiceEntityRepository
     }
 
     /**
-     * Base query for the admin user directory; rows are `[0 => User, 'packageCount' => int]`.
+     * Base query for the admin user directory; rows are User entities.
      * App\QueryFilter\User filters narrow it on the `u` alias.
      */
     public function getUsersQueryBuilder(bool $orderByFrozenAt = false): QueryBuilder
     {
         $qb = $this->createQueryBuilder('u')
-            ->addSelect('SIZE(u.packages) AS packageCount')
             ->orderBy($orderByFrozenAt ? 'u.frozenAt' : 'u.id', \SortDirection::Descending);
 
         if ($orderByFrozenAt) {
@@ -45,6 +45,34 @@ class UserRepository extends ServiceEntityRepository
         }
 
         return $qb;
+    }
+
+    /**
+     * @param list<int> $userIds
+     *
+     * @return array<int, list<CredentialType>> the types of each user's active WebAuthn credentials, by user id
+     */
+    public function getWebAuthnCredentialTypes(array $userIds): array
+    {
+        if ($userIds === []) {
+            return [];
+        }
+
+        /** @var list<array{userId: int|string, credentialType: CredentialType|string}> $rows */
+        $rows = $this->getEntityManager()->createQueryBuilder()
+            ->select('DISTINCT IDENTITY(c.user) AS userId, c.credentialType')
+            ->from(WebAuthnCredential::class, 'c')
+            ->where('c.user IN (:ids)')
+            ->andWhere('c.revokedAt IS NULL')
+            ->setParameter('ids', $userIds)
+            ->getQuery()->getScalarResult();
+
+        $types = [];
+        foreach ($rows as $row) {
+            $types[(int) $row['userId']][] = $row['credentialType'] instanceof CredentialType ? $row['credentialType'] : CredentialType::from($row['credentialType']);
+        }
+
+        return $types;
     }
 
     public function refreshIfSessionIsCurrent(User $user): bool

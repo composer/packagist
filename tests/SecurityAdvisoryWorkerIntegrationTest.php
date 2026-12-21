@@ -798,12 +798,10 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
 
     private function repositoryWorker(GitHubRepositorySecurityAdvisoriesSource $repositorySource): SecurityAdvisoryWorker
     {
-        $doctrine = self::getService(ManagerRegistry::class);
-
         return new SecurityAdvisoryWorker(
-            new Locker($doctrine),
+            self::getService(Locker::class),
             new NullLogger(),
-            $doctrine,
+            self::getService(ManagerRegistry::class),
             [],
             new SecurityAdvisoryResolver(),
             static::getContainer()->get(SecurityAdvisoryUpdateListener::class),
@@ -829,7 +827,7 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
         };
 
         $worker = new SecurityAdvisoryWorker(
-            new Locker($doctrine),
+            self::getService(Locker::class),
             new NullLogger(),
             $doctrine,
             [$sourceName => $source],

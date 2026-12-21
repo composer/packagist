@@ -12,20 +12,24 @@
 
 namespace App\Security\Voter;
 
+use App\Security\AdvancedAccountProtection\NotSensitive;
+
 enum PackageActions: string
 {
-    case Create = 'create';
-    case Edit = 'edit';
-    case AddMaintainer = 'add_maintainer';
-    case RemoveMaintainer = 'remove_maintainer';
-    case TransferPackage = 'transfer_package';
-    case Abandon = 'abandon';
-    case Delete = 'delete';
-    case DeleteVersion = 'delete_version';
-    case ViewHiddenVersion = 'view_hidden_version';
-    case RecoverVersion = 'recover_version';
-    case AdminDeleteVersion = 'admin_delete_version';
-    case AdminSubmit = 'admin_submit';
-    case HideVersion = 'hide_version';
-    case Update = 'update';
+    case Create = 'package_create';
+    case Edit = 'package_edit';
+    case AddMaintainer = 'package_add_maintainer';
+    case RemoveMaintainer = 'package_remove_maintainer';
+    case TransferPackage = 'package_transfer';
+    case Abandon = 'package_abandon';
+    case Delete = 'package_delete';
+    case DeleteVersion = 'package_delete_version';
+    #[NotSensitive]
+    case ViewHiddenVersion = 'package_view_hidden_version';
+    case RecoverVersion = 'package_recover_version';
+    case AdminDeleteVersion = 'package_admin_delete_version';
+    case AdminSubmit = 'package_admin_submit';
+    case HideVersion = 'package_hide_version';
+    #[NotSensitive]
+    case Update = 'package_update';
 }

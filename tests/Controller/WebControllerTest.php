@@ -16,6 +16,7 @@ use App\Entity\Package;
 use App\Search\Query;
 use App\Tests\IntegrationTestCase;
 use App\Tests\Search\AlgoliaMock;
+use PHPUnit\Framework\Attributes\TestWith;
 use Predis\Client as RedisClient;
 use Predis\ClientException;
 use Symfony\Component\Clock\Clock;
@@ -43,6 +44,24 @@ class WebControllerTest extends IntegrationTestCase
         // the content block must render whether or not the blog feed returned anything
         static::assertSame('Installing PHP Dependencies', $crawler->filter('#getting-started')->text());
         static::assertSame('Publishing Packages', $crawler->filter('#how-to-submit-packages')->text());
+    }
+
+    #[TestWith(['/'])]
+    #[TestWith(['/search/'])]
+    #[TestWith(['/explore/'])]
+    #[TestWith(['/feeds/'])]
+    #[TestWith(['/packages/'])]
+    #[TestWith(['/profile/'])]
+    #[TestWith(['/users/someone/packages.json'])]
+    #[TestWith(['/packages/acme/foo/stats/all.json'])]
+    public function testPagesOnlyRespondToGet(string $url): void
+    {
+        $this->client->request('POST', $url);
+        static::assertResponseStatusCodeSame(405);
+        static::assertResponseHeaderSame('Allow', 'GET');
+
+        $this->client->request('HEAD', $url);
+        static::assertNotSame(405, $this->client->getResponse()->getStatusCode());
     }
 
     public function testSearchQueryPrefillsSearchBox(): void

@@ -33,7 +33,7 @@
                         <td><code>{{ organization.slug }}</code></td>
                         <td>{{ packagist.date(organization.createdAt, 'Y-m-d', true) }}</td>
                         <td class="text-end">
-                            {% if is_granted(enum('App\\Security\\Voter\\OrganizationActions').Edit.value, organization) %}
+                            {% if is_granted_or_confirmable(organization_action('edit'), organization) %}
                                 <a href="{{ path('organization_settings', { organization: organization.slug }) }}" class="btn btn-secondary btn-sm">Settings</a>
                             {% endif %}
                         </td>

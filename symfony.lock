@@ -137,9 +137,6 @@
             "config/packages/google_recaptcha.yaml"
         ]
     },
-    "graze/dog-statsd": {
-        "version": "0.4.2"
-    },
     "guzzlehttp/guzzle": {
         "version": "6.5.5"
     },
@@ -196,9 +193,6 @@
     },
     "monolog/monolog": {
         "version": "1.26.0"
-    },
-    "myclabs/deep-copy": {
-        "version": "1.10.2"
     },
     "nelmio/cors-bundle": {
         "version": "1.5",

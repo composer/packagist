@@ -113,3 +113,10 @@
         <time class="js-date" datetime="{{ date|date('Y-m-d\\TH:i:s\\Z', 'UTC') }}"{% if short %} data-date-short{% endif %}{% if title %} title="{{ title }}"{% endif %}>{{ date|date(format, 'UTC') }}{% if not short %} UTC{% endif %}</time>
     {%- endif -%}
 {% endmacro %}
+
+{# Marks an account with Advanced Account Protection on, e.g. next to its username, for whoever weighs what it asks for #}
+{% macro aapBadge(user) %}
+    {%- if user.hasAdvancedAccountProtection -%}
+        <span class="badge text-bg-success" title="Advanced Account Protection is on: sensitive actions require a hardware security key" data-test="aap-badge"><span class="bi bi-shield-lock-fill"></span> AAP</span>
+    {%- endif -%}
+{% endmacro %}

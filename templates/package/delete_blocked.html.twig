@@ -1,0 +1,30 @@
+{% extends "layout.html.twig" %}
+
+{% block title %}{{ package.name }} - {{ parent() }}{% endblock %}
+
+{% block content %}
+<h2 class="title">
+    <a href="{{ path("view_vendor", {vendor: package.vendor}) }}">{{ package.vendor }}/</a><a href="{{ path("view_package", {name: package.name}) }}">{{ package.packageName }}</a>
+</h2>
+
+<section class="row">
+    <div class="col-lg-8">
+        <div class="alert alert-warning">
+            <p>
+                This package is too widely used to be deleted by its maintainers: projects still install it,
+                and deleting it would break their builds.
+            </p>
+            <p>
+                If you no longer maintain it, consider
+                {% if is_granted_or_confirmable(package_action('abandon'), package) and not package.isAbandoned() %}
+                    <a href="{{ path('abandon_package', {name: package.name}) }}">marking it as abandoned</a>
+                {% else %}
+                    marking it as abandoned
+                {% endif %}
+                instead, so its users get a warning and can move on. If it really has to go, ask us and we will look at it with you.
+            </p>
+            <a class="btn btn-primary" href="{{ path('support_delete_packages', {package: package.name}) }}">Request deletion</a>
+        </div>
+    </div>
+</section>
+{% endblock %}

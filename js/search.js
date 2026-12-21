@@ -114,12 +114,13 @@ var opts = {
         }
 
         // Security advisory redirect
-        if (indexState.query && (
-            indexState.query.match(/^PKSA-.{14}$/) ||
-            indexState.query.match(/^GHSA-.{14}$/) ||
-            indexState.query.match(/^CVE-\d{4}-\d+$/)
-        )) {
-            document.location.href = "/security-advisories/" + indexState.query;
+        var advisoryId = indexState.query ? indexState.query.trim() : '';
+        if (
+            advisoryId.match(/^PKSA-.{14}$/) ||
+            advisoryId.match(/^GHSA-.{14}$/) ||
+            advisoryId.match(/^CVE-\d{4}-\d+$/)
+        ) {
+            document.location.href = "/security-advisories/" + encodeURIComponent(advisoryId);
             return;
         }
 

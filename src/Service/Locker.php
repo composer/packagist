@@ -16,55 +16,65 @@ use App\Util\DoctrineTrait;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Connections\PrimaryReadReplicaConnection;
 use Doctrine\Persistence\ManagerRegistry;
+use Symfony\Component\DependencyInjection\Attribute\Autowire;
 
 class Locker
 {
     use DoctrineTrait;
 
-    public function __construct(private ManagerRegistry $doctrine)
+    public function __construct(
+        private ManagerRegistry $doctrine,
+        // MySQL locks are server-wide, so parallel test workers on their own databases would share them
+        #[Autowire('%env(default::TEST_TOKEN)%')]
+        private ?string $testToken = null,
+    ) {
+    }
+
+    public function lockName(string $id): string
     {
+        return $this->testToken !== null && $this->testToken !== '' ? 'test'.$this->testToken.'_'.$id : $id;
     }
 
     public function lockPackageUpdate(int $packageId, int $timeout = 0): bool
     {
         $this->ensurePrimaryConnection();
 
-        return (bool) $this->getConn()->fetchOne('SELECT GET_LOCK(:id, :timeout)', ['id' => 'package_update_'.$packageId, 'timeout' => $timeout]);
+        return (bool) $this->getConn()->fetchOne('SELECT GET_LOCK(:id, :timeout)', ['id' => $this->lockName('package_update_'.$packageId), 'timeout' => $timeout]);
     }
 
     public function unlockPackageUpdate(int $packageId): void
     {
         $this->ensurePrimaryConnection();
 
-        $this->getConn()->fetchOne('SELECT RELEASE_LOCK(:id)', ['id' => 'package_update_'.$packageId]);
+        $this->getConn()->fetchOne('SELECT RELEASE_LOCK(:id)', ['id' => $this->lockName('package_update_'.$packageId)]);
     }
 
     public function lockSecurityAdvisory(string $processId, int $timeout = 0): bool
     {
         $this->ensurePrimaryConnection();
 
-        return (bool) $this->getConn()->fetchOne('SELECT GET_LOCK(:id, :timeout)', ['id' => 'security_advisory_'.$processId, 'timeout' => $timeout]);
+        return (bool) $this->getConn()->fetchOne('SELECT GET_LOCK(:id, :timeout)', ['id' => $this->lockName('security_advisory_'.$processId), 'timeout' => $timeout]);
     }
 
     public function unlockSecurityAdvisory(string $processId): void
     {
         $this->ensurePrimaryConnection();
 
-        $this->getConn()->fetchOne('SELECT RELEASE_LOCK(:id)', ['id' => 'security_advisory_'.$processId]);
+        $this->getConn()->fetchOne('SELECT RELEASE_LOCK(:id)', ['id' => $this->lockName('security_advisory_'.$processId)]);
     }
 
     public function lockFilterList(string $processId, int $timeout = 0): bool
     {
         $this->ensurePrimaryConnection();
 
-        return (bool) $this->getConn()->fetchOne('SELECT GET_LOCK(:id, :timeout)', ['id' => 'filter_list_'.$processId, 'timeout' => $timeout]);
+        return (bool) $this->getConn()->fetchOne('SELECT GET_LOCK(:id, :timeout)', ['id' => $this->lockName('filter_list_'.$processId), 'timeout' => $timeout]);
     }
 
     public function unlockFilterList(string $processId): void
     {
         $this->ensurePrimaryConnection();
 
-        $this->getConn()->fetchOne('SELECT RELEASE_LOCK(:id)', ['id' => 'filter_list_'.$processId]);
+        $this->getConn()->fetchOne('SELECT RELEASE_LOCK(:id)', ['id' => $this->lockName('filter_list_'.$processId)]);
     }
 
     public function lockCommand(string $command, int $timeout = 0): bool
@@ -73,7 +83,7 @@ class Locker
 
         return (bool) $this->getConn()->fetchOne(
             'SELECT GET_LOCK(:id, :timeout)',
-            ['id' => $command, 'timeout' => $timeout]
+            ['id' => $this->lockName($command), 'timeout' => $timeout]
         );
     }
 
@@ -83,7 +93,7 @@ class Locker
 
         $this->getConn()->fetchOne(
             'SELECT RELEASE_LOCK(:id)',
-            ['id' => $command]
+            ['id' => $this->lockName($command)]
         );
     }
 

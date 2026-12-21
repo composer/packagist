@@ -951,6 +951,23 @@ class SupportControllerTest extends IntegrationTestCase
         self::assertSame(['owner/thing'], $crawler->filter('input[name="package_deletion_request[packageNames][]"]')->extract(['value']));
     }
 
+    public function testDeletePackagesPreselectsOnlyAnOwnPackageFromTheLink(): void
+    {
+        $user = self::createUser('owner', 'owner@example.org');
+        $stranger = self::createUser('stranger', 'stranger@example.org');
+        $this->store($user, $stranger);
+        $this->store(self::createPackage('owner/one', 'https://example.org/owner/one', maintainers: [$user]));
+        $this->store(self::createPackage('owner/two', 'https://example.org/owner/two', maintainers: [$user]));
+        $this->store(self::createPackage('stranger/thing', 'https://example.org/stranger/thing', maintainers: [$stranger]));
+
+        $this->client->loginUser($user);
+        $crawler = $this->client->request('GET', '/contact/delete-packages?package=owner/two');
+        self::assertSame(['owner/two'], $crawler->filter('input[name="package_deletion_request[packageNames][]"]:checked')->extract(['value']));
+
+        $crawler = $this->client->request('GET', '/contact/delete-packages?package=stranger/thing');
+        self::assertSame([], $crawler->filter('input[name="package_deletion_request[packageNames][]"]:checked')->extract(['value']));
+    }
+
     public function testDeletePackagesStoresTheTickedPackages(): void
     {
         $user = self::createUser('owner', 'owner@example.org');
@@ -1145,6 +1162,95 @@ class SupportControllerTest extends IntegrationTestCase
 
         $this->assertResponseRedirects();
         self::assertStringContainsString('/login', (string) $this->client->getResponse()->headers->get('Location'));
+    }
+
+    public function testProtectedAccountMustConfirmBeforeGettingARequestForm(): void
+    {
+        $user = $this->givenProtectedAccountWithExpiredConfirmation();
+
+        $this->client->request('GET', '/contact/package-transfer');
+
+        $this->assertRedirectsToConfirmation();
+    }
+
+    /** Confirming on submit would throw away what was typed, so the form needs no second confirmation. */
+    public function testRequestIsKeptWhenTheConfirmationExpiresWhileTyping(): void
+    {
+        $user = self::createUser('mover', 'mover@example.org');
+        $this->store($user);
+        $this->loginWithAdvancedAccountProtection($user);
+
+        $crawler = $this->client->request('GET', '/contact/package-transfer');
+        $form = $crawler->selectButton('Send request')->form([
+            'package_transfer_request[packageNames]' => 'acme/console',
+            'package_transfer_request[description]' => 'The current maintainer has not replied in six months.',
+        ]);
+        $this->proveRecentConfirmation($user, age: 3600);
+        $this->client->submit($form);
+
+        $this->assertResponseRedirects('/contact');
+        $request = $this->findRequest($user, SupportRequestType::PackageTransfer);
+        self::assertNotNull($request);
+        self::assertSame(['acme/console'], $request->attributesOf(PackageTransferAttributes::class)->packageNames);
+    }
+
+    /** Re-rendering the form would hand out its CSRF token, and with it a way past the confirmation. */
+    public function testPostWithoutAValidFormTokenMustConfirm(): void
+    {
+        $user = $this->givenProtectedAccountWithExpiredConfirmation();
+
+        $this->client->request('POST', '/contact/package-transfer');
+        $this->assertRedirectsToConfirmation();
+
+        $this->client->request('POST', '/contact/package-transfer', ['package_transfer_request' => [
+            'packageNames' => 'acme/console',
+            'description' => 'The current maintainer has not replied in six months.',
+            '_token' => 'forged',
+        ]]);
+        $this->assertRedirectsToConfirmation();
+
+        self::assertNull($this->findRequest($user, SupportRequestType::PackageTransfer));
+    }
+
+    public function testAccountRequiredToTurnOnProtectionCannotSubmitAFormItAlreadyHas(): void
+    {
+        $user = self::createUser('mover', 'mover@example.org');
+        $this->store($user);
+        $this->client->loginUser($user);
+
+        $crawler = $this->client->request('GET', '/contact/package-transfer');
+        $form = $crawler->selectButton('Send request')->form([
+            'package_transfer_request[packageNames]' => 'acme/console',
+            'package_transfer_request[description]' => 'The current maintainer has not replied in six months.',
+        ]);
+
+        // A rule now requires the account to turn Advanced Account Protection on
+        $user = self::getEM()->find(User::class, $user->getId());
+        self::assertNotNull($user);
+        $user->addRole('ROLE_ADMIN');
+        $this->store($user);
+        $this->client->loginUser($user);
+
+        $this->client->submit($form);
+
+        $this->assertResponseRedirects();
+        self::assertNull($this->findRequest($user, SupportRequestType::PackageTransfer));
+    }
+
+    private function givenProtectedAccountWithExpiredConfirmation(): User
+    {
+        $user = self::createUser('mover', 'mover@example.org');
+        $this->store($user);
+        $this->loginWithAdvancedAccountProtection($user);
+        $this->proveRecentConfirmation($user, age: 3600);
+
+        return $user;
+    }
+
+    private function assertRedirectsToConfirmation(): void
+    {
+        $this->assertResponseRedirects();
+        $this->assertStringContainsString('/profile/security/confirm', (string) $this->client->getResponse()->headers->get('Location'));
     }
 
     private function findRequest(User $user, SupportRequestType $type): ?SupportRequest

@@ -35,6 +35,7 @@ use App\HtmlSanitizer\ReadmeLinkSanitizer;
 use App\Model\PackageManager;
 use App\Model\ProviderManager;
 use App\Model\VersionIdCache;
+use App\Package\Vcs\ForgejoDriver;
 use App\SecurityAdvisory\GitHubRepositorySecurityAdvisoriesSource;
 use App\Service\Scheduler;
 use App\Service\VersionCache;
@@ -114,7 +115,7 @@ class Updater
      * "$flags & UPDATE_SOURCE_DIST_URL" branch in updateInformation().
      *
      * Used after a repo rename/move (CLI --update-source-dist-url, the "Update All" UI button,
-     * or the post-rename detection path in ApiController::findGitHubPackagesByRepository()).
+     * the Updater following a moved repository, or a GitHub hook for a repository GitHub confirms has moved).
      */
     public const UPDATE_SOURCE_DIST_URL = 1;
     public const DELETE_BEFORE = 2;
@@ -252,6 +253,8 @@ class Updater
             $io->writeError('Repository moved to '.$movedTo.', updating the package URL');
             $package->moveRepositoryTo($movedTo);
             $flags |= self::UPDATE_SOURCE_DIST_URL;
+            // the flag rebuilds dev versions from what the repository loads, which must not be the cache's stubs
+            $versionCache?->clearVersions();
         }
 
         $rootIdentifier = $driver->getRootIdentifier();
@@ -431,15 +434,32 @@ class Updater
 
             // auto-recover versions still present upstream that had been auto-soft-deleted as missing.
             // Admin/maintainer-pulled rows (deletionReason in (admin, maintainer)) stay soft-deleted.
-            $recovered = (int) $em->getConnection()->executeStatement(
-                'UPDATE package_version
-                    SET updatedAt = :now, softDeletedAt = NULL, deletionReason = NULL, deletionReasonText = NULL, internalDeletionReasonText = NULL
+            $toRecover = $em->getConnection()->fetchAllAssociative(
+                'SELECT id, development FROM package_version
                     WHERE id IN (:ids)
                       AND softDeletedAt IS NOT NULL
                       AND (deletionReason IS NULL OR deletionReason = :autoReason)',
-                ['now' => date('Y-m-d H:i:s'), 'autoReason' => VersionDeletionReason::AutoDeletedMissing->value, 'ids' => $idsToMarkUpdated],
+                ['autoReason' => VersionDeletionReason::AutoDeletedMissing->value, 'ids' => $idsToMarkUpdated],
                 ['ids' => ArrayParameterType::INTEGER]
             );
+            $recovered = 0;
+            foreach ($toRecover as $row) {
+                // conditions repeated as the web soft-delete/recover actions don't take the update lock
+                if ($this->changeAutoDeletion(
+                    'UPDATE package_version
+                        SET updatedAt = :now, softDeletedAt = NULL, deletionReason = NULL, deletionReasonText = NULL, internalDeletionReasonText = NULL
+                        WHERE id = :id
+                          AND softDeletedAt IS NOT NULL
+                          AND (deletionReason IS NULL OR deletionReason = :autoReason)',
+                    ['now' => date('Y-m-d H:i:s'), 'autoReason' => VersionDeletionReason::AutoDeletedMissing->value, 'id' => $row['id']],
+                    $versionRepository,
+                    (int) $row['id'],
+                    (bool) $row['development'],
+                    recovered: true,
+                )) {
+                    $recovered++;
+                }
+            }
             if ($recovered > 0) {
                 // a soft-deleted version reappeared upstream and is back in the dump => dumpable change
                 $dumpableChanged = true;
@@ -484,13 +504,18 @@ class Updater
                 // 1-day grace window for dev rows and is meaningless noise for stable rows.
                 // Unflags the default branch too, as not every reader skips soft-deleted rows.
                 if (null === $version['softDeletedAt']) {
-                    $em->getConnection()->executeStatement(
-                        'UPDATE package_version SET softDeletedAt = :now, deletionReason = :reason, defaultBranch = 0 WHERE id = :id',
-                        ['now' => date('Y-m-d H:i:s'), 'reason' => VersionDeletionReason::AutoDeletedMissing->value, 'id' => $version['id']]
-                    );
-                    // a version disappeared upstream and is now excluded from the dump => dumpable change
-                    $dumpableChanged = true;
-                    $committedWrites = true;
+                    if ($this->changeAutoDeletion(
+                        'UPDATE package_version SET softDeletedAt = :now, deletionReason = :reason, defaultBranch = 0 WHERE id = :id AND softDeletedAt IS NULL',
+                        ['now' => date('Y-m-d H:i:s'), 'reason' => VersionDeletionReason::AutoDeletedMissing->value, 'id' => $version['id']],
+                        $versionRepository,
+                        (int) $version['id'],
+                        $isDev,
+                        recovered: false,
+                    )) {
+                        // a version disappeared upstream and is now excluded from the dump => dumpable change
+                        $dumpableChanged = true;
+                        $committedWrites = true;
+                    }
                 }
             }
 
@@ -755,6 +780,38 @@ class Updater
         ]);
 
         return $version;
+    }
+
+    /**
+     * Runs a soft-delete/recover UPDATE and its audit record in one transaction, so neither commits without the other.
+     * Dev rows are not audited: branch churn is routine, and the purge a day later is audited by VersionRepository::remove()
+     *
+     * @param array<string, mixed> $params
+     *
+     * @return bool whether the row changed
+     */
+    private function changeAutoDeletion(string $sql, array $params, VersionRepository $versionRepository, int $versionId, bool $isDev, bool $recovered): bool
+    {
+        $em = $this->getEM();
+
+        return $em->getConnection()->transactional(static function () use ($em, $sql, $params, $versionRepository, $versionId, $isDev, $recovered): bool {
+            if ((int) $em->getConnection()->executeStatement($sql, $params) === 0) {
+                return false;
+            }
+            if ($isDev) {
+                return true;
+            }
+            $version = $versionRepository->find($versionId);
+            if (null === $version) {
+                return true;
+            }
+
+            $em->getRepository(AuditRecord::class)->insert($recovered
+                ? AuditRecord::versionRecovered($version, VersionDeletionReason::AutoDeletedMissing, null)
+                : AuditRecord::versionSoftDeleted($version, VersionDeletionReason::AutoDeletedMissing, null, null, null));
+
+            return true;
+        });
     }
 
     /**
@@ -1094,11 +1151,13 @@ class Updater
             $composerInfo = $driver->getComposerInformation($driver->getRootIdentifier());
             if (isset($composerInfo['readme']) && \is_string($composerInfo['readme'])) {
                 $readmeFile = $composerInfo['readme'];
+            } elseif ($driver instanceof ForgejoDriver) {
+                $readmeFile = $driver->findReadmeFile($driver->getRootIdentifier()) ?? 'README.md';
             } else {
                 $readmeFile = 'README.md';
             }
 
-            $ext = substr($readmeFile, (int) strrpos($readmeFile, '.'));
+            $ext = strtolower(substr($readmeFile, (int) strrpos($readmeFile, '.')));
             if ($ext === $readmeFile) {
                 $ext = '.txt';
             }

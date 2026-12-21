@@ -45,6 +45,7 @@ use Symfony\Component\HttpKernel\KernelEvents;
 use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
 use Symfony\Component\Security\Core\Authentication\Token\RememberMeToken;
 use Symfony\Component\Security\Core\Exception\BadCredentialsException;
+use Symfony\Component\Security\Csrf\TokenStorage\SessionTokenStorage;
 use Webauthn\MetadataService\Statement\StatusReport;
 
 class WebAuthnControllerTest extends IntegrationTestCase
@@ -111,7 +112,7 @@ class WebAuthnControllerTest extends IntegrationTestCase
 
         $crawler = $this->client->request('GET', '/profile/security');
         self::assertSelectorTextContains('[aria-labelledby="passkeys-heading"] .badge', 'Enabled');
-        self::assertSelectorExists('.security-tabs a[href="/profile/security/keys"]');
+        self::assertSelectorExists('nav[aria-label="Account settings"] a[href="/profile/security/keys"]');
         self::assertSame('/profile/security/keys', $crawler->selectLink('View passkeys and security keys')->attr('href'));
     }
 
@@ -962,6 +963,8 @@ class WebAuthnControllerTest extends IntegrationTestCase
         $this->register();
         $user = $this->freshUser();
         $user->setBackupCode('keep1234');
+        // Elevated accounts must use Advanced Account Protection, which has no authenticator apps
+        $user->setRoles(['ROLE_BETA_USER']);
         self::getEM()->flush();
 
         $this->client->request('GET', '/users/keys/totp/enable');
@@ -1012,6 +1015,7 @@ class WebAuthnControllerTest extends IntegrationTestCase
         $this->register();
         $user = $this->freshUser();
         $user->setTotpSecret('JBSWY3DPEHPK3PXP');
+        $user->setRoles(['ROLE_BETA_USER']);
         self::getEM()->flush();
         $this->client->loginUser($user);
         $this->client->request('GET', '/users/keys/totp/disable');
@@ -1040,6 +1044,7 @@ class WebAuthnControllerTest extends IntegrationTestCase
         $user = $this->freshUser();
         $user->setTotpSecret('JBSWY3DPEHPK3PXP');
         $user->setBackupCode('keep1234');
+        $user->setRoles(['ROLE_BETA_USER']);
         self::getEM()->flush();
         $this->client->loginUser($user);
         $this->client->request('GET', '/users/keys/totp/disable');
@@ -1051,6 +1056,8 @@ class WebAuthnControllerTest extends IntegrationTestCase
         self::assertFalse($this->freshUser()->isTotpAuthenticationEnabled());
         self::assertTrue($this->freshUser()->hasSecondFactorAuthenticationEnabled());
         self::assertTrue($this->freshUser()->isBackupCode('keep1234'));
+        $this->freshUser()->addRole('ROLE_ADMIN');
+        self::getEM()->flush();
         $this->beginLogin();
         $this->finishLoginWithKey();
         $this->client->request('GET', '/profile/security/keys');
@@ -1238,8 +1245,20 @@ class WebAuthnControllerTest extends IntegrationTestCase
         self::assertInstanceOf(RememberMeToken::class, self::getContainer()->get('security.token_storage')->getToken());
         self::assertSelectorNotExists('form[data-webauthn="register"]');
         self::assertSelectorTextContains('a[href="/login/"]', 'Sign in again to add your first key');
+
+        // Signing back in from the remember-me cookie clears the session's CSRF tokens, so the stale one sends the user to log in
         $this->client->request('POST', $path, [
             '_token' => $this->csrf, 'name' => 'My key', 'kind' => $kind, 'credential' => $credential,
+        ]);
+        self::assertResponseRedirects('/login/');
+
+        // The page renders no enrollment form, so plant a valid token to reach the session strength check
+        $session = $this->client->getSession();
+        self::assertNotNull($session);
+        $session->set(SessionTokenStorage::SESSION_NAMESPACE.'/webauthn', 'remembered-session-token');
+        $session->save();
+        $this->client->request('POST', $path, [
+            '_token' => 'remembered-session-token', 'name' => 'My key', 'kind' => $kind, 'credential' => $credential,
         ]);
         self::assertResponseRedirects('/login/');
         self::getEM()->clear();
@@ -1398,7 +1417,7 @@ class WebAuthnControllerTest extends IntegrationTestCase
         $this->finishLoginWithKey();
         $crawler = $this->client->request('GET', '/profile/security/keys');
         self::assertResponseIsSuccessful();
-        self::assertSelectorExists('.security-tabs a[href="/profile/security/keys"]');
+        self::assertSelectorExists('nav[aria-label="Account settings"] a[href="/profile/security/keys"]');
         self::assertSelectorNotExists('form[data-webauthn="register"]');
         $crawler = $this->client->click($crawler->selectLink('Remove')->link());
         self::assertResponseIsSuccessful();
@@ -1425,6 +1444,8 @@ class WebAuthnControllerTest extends IntegrationTestCase
         $this->client->request('GET', '/profile/security/keys');
         self::assertResponseIsSuccessful();
         self::assertSelectorExists('form[data-webauthn="register"]');
+        $this->freshUser()->setRoles(['ROLE_BETA_USER']);
+        self::getEM()->flush();
         $crawler = $this->client->request('GET', '/users/keys/totp/disable');
         self::assertResponseIsSuccessful();
         $this->client->submit($crawler->selectButton('Remove authenticator app')->form());
@@ -1577,14 +1598,14 @@ class WebAuthnControllerTest extends IntegrationTestCase
             $user = $this->freshUser();
             $user->addRole('ROLE_DISABLE_2FA');
             self::getEM()->flush();
-            $this->client->loginUser($user);
+            $this->loginWithAdvancedAccountProtection($user);
             $crawler = $this->client->request('GET', $path);
             $this->client->submit($crawler->selectButton('Remove all second factors and resolve')->form());
             self::assertResponseStatusCodeSame(403);
             self::assertTrue($this->freshUser()->hasVerifiedHardwareKey());
         }
 
-        $this->client->loginUser($admin);
+        $this->loginWithAdvancedAccountProtection($admin);
         $crawler = $this->client->request('GET', $path);
         self::assertSelectorTextContains('body', 'Passkey or security key added');
         self::assertSelectorTextContains('.alert-danger', 'a passkey or security key was added, in the last 7 days.');

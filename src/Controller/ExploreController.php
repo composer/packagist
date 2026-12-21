@@ -30,7 +30,7 @@ use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 #[Route(path: '/explore')]
 class ExploreController extends Controller
 {
-    #[Route(path: '/', name: 'browse')]
+    #[Route(path: '/', name: 'browse', methods: ['GET'])]
     public function exploreAction(RedisClient $redis): Response
     {
         $pkgRepo = $this->getEM()->getRepository(Package::class);
@@ -65,7 +65,7 @@ class ExploreController extends Controller
         ]);
     }
 
-    #[Route(path: '/popular.{_format}', name: 'browse_popular', defaults: ['_format' => 'html'])]
+    #[Route(path: '/popular.{_format}', name: 'browse_popular', methods: ['GET'], defaults: ['_format' => 'html'])]
     public function popularAction(Request $req, RedisClient $redis, FavoriteManager $favMgr, DownloadManager $dlMgr): Response
     {
         $perPage = $req->query->getInt('per_page', 15);

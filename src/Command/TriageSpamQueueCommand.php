@@ -20,8 +20,8 @@ use App\Entity\VendorRepository;
 use App\Service\Locker;
 use App\Service\Spam\SpamClassifier;
 use App\Util\DoctrineTrait;
+use DataDog\DogStatsd;
 use Doctrine\Persistence\ManagerRegistry;
-use Graze\DogStatsD\Client;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
@@ -50,7 +50,7 @@ class TriageSpamQueueCommand extends Command
         private readonly SpamClassifier $spamClassifier,
         private readonly Locker $locker,
         private readonly LoggerInterface $logger,
-        private readonly Client $statsd,
+        private readonly DogStatsd $statsd,
     ) {
         parent::__construct();
     }
@@ -147,7 +147,7 @@ class TriageSpamQueueCommand extends Command
             }
 
             if ($apply && $clearedVendors > 0) {
-                $this->statsd->increment('spam.triage.vendors_cleared', $clearedVendors);
+                $this->statsd->increment('spam.triage.vendors_cleared', value: $clearedVendors);
             }
 
             $output->writeln('');

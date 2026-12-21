@@ -13,9 +13,17 @@
 namespace App\Tests\Controller;
 
 use App\Entity\AuditRecord;
+use App\Entity\User;
 use App\Log\AuditLogEventType;
+use App\Service\IpGeolocator;
 use App\Tests\IntegrationTestCase;
+use App\Util\IpAddress;
+use Doctrine\DBAL\Connection;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Psr\Log\NullLogger;
+use Symfony\Component\Cache\Adapter\ArrayAdapter;
+use Symfony\Component\HttpClient\MockHttpClient;
+use Symfony\Component\HttpClient\Response\MockResponse;
 
 class AdminAuditLogControllerTest extends IntegrationTestCase
 {
@@ -31,7 +39,7 @@ class AdminAuditLogControllerTest extends IntegrationTestCase
         $crawler = $this->client->request('GET', '/admin/audit-log');
         static::assertResponseIsSuccessful();
 
-        $types = $crawler->filter('[data-test=log-type]')->each(fn ($element) => trim($element->text()));
+        $types = $crawler->filter('[data-test=log-type]')->each(static fn ($element) => trim($element->text()));
         static::assertContains('Organization created', $types);
 
         $link = $crawler->filter('a[href="/organizations/acme"]');
@@ -65,6 +73,124 @@ class AdminAuditLogControllerTest extends IntegrationTestCase
         static::assertCount(0, $crawler->filter('[data-test="log-search-link"]'));
     }
 
+    public function testAuditorCanLookUpAnIpOnDemand(): void
+    {
+        $auditor = self::createUser('auditor', 'auditor@example.com', roles: ['ROLE_AUDITOR']);
+        $this->store($auditor);
+        $this->givenPasswordChangeFrom($auditor, '203.0.113.7');
+        $ipinfo = $this->givenIpinfoResponse(['country_code' => 'DE', 'country' => 'Germany', 'asn' => 'AS64500', 'as_name' => 'Example Hosting']);
+
+        $this->client->loginUser($auditor);
+        $crawler = $this->client->request('GET', '/admin/audit-log');
+        static::assertResponseIsSuccessful();
+
+        // Both copies of the IP, the column and the one under the details on small screens
+        $buttons = $crawler->filter('[data-ip-info-url]');
+        static::assertSame(['/admin/ip-info/203.0.113.7', '/admin/ip-info/203.0.113.7'], $buttons->extract(['data-ip-info-url']));
+        static::assertSame(0, $ipinfo->getRequestsCount(), 'Lookups only happen on demand');
+
+        $this->client->request('GET', '/admin/ip-info/203.0.113.7');
+        static::assertResponseIsSuccessful();
+        static::assertSame(
+            ['location' => ['countryCode' => 'DE', 'country' => 'Germany', 'asn' => 'AS64500', 'asName' => 'Example Hosting']],
+            json_decode((string) $this->client->getResponse()->getContent(), true),
+        );
+    }
+
+    public function testNoLookupButtonWithoutAnIpinfoToken(): void
+    {
+        $auditor = self::createUser('auditor', 'auditor@example.com', roles: ['ROLE_AUDITOR']);
+        $this->store($auditor);
+        $this->givenPasswordChangeFrom($auditor, '203.0.113.7');
+
+        $this->client->loginUser($auditor);
+        $crawler = $this->client->request('GET', '/admin/audit-log');
+
+        static::assertResponseIsSuccessful();
+        static::assertSame('203.0.113.7', trim($crawler->filter('td.audit-log-ip')->text()));
+        static::assertCount(0, $crawler->filter('[data-ip-info-url]'));
+    }
+
+    public function testIpLookupIsForAuditorsOnly(): void
+    {
+        $moderator = self::createUser('moderator', 'moderator@example.com', roles: ['ROLE_EDIT_PACKAGES']);
+        $this->store($moderator);
+        $ipinfo = $this->givenIpinfoResponse(['country_code' => 'DE', 'country' => 'Germany']);
+
+        $this->client->loginUser($moderator);
+        $this->client->request('GET', '/admin/ip-info/203.0.113.7');
+
+        static::assertResponseStatusCodeSame(403);
+        static::assertSame(0, $ipinfo->getRequestsCount());
+    }
+
+    public function testIpLookupRejectsWhatIsNotAnIp(): void
+    {
+        $auditor = self::createUser('auditor', 'auditor@example.com', roles: ['ROLE_AUDITOR']);
+        $this->store($auditor);
+        $ipinfo = $this->givenIpinfoResponse(['country_code' => 'DE', 'country' => 'Germany']);
+
+        $this->client->loginUser($auditor);
+        $this->client->request('GET', '/admin/ip-info/1.2.3');
+
+        static::assertResponseStatusCodeSame(404);
+        static::assertSame(0, $ipinfo->getRequestsCount());
+    }
+
+    public function testIpLookupWithoutResult(): void
+    {
+        $auditor = self::createUser('auditor', 'auditor@example.com', roles: ['ROLE_AUDITOR']);
+        $this->store($auditor);
+        $this->givenIpinfoResponse(['ip' => '10.0.0.1', 'bogon' => true]);
+
+        $this->client->loginUser($auditor);
+        $this->client->request('GET', '/admin/ip-info/10.0.0.1');
+
+        static::assertResponseIsSuccessful();
+        static::assertSame(['location' => null], json_decode((string) $this->client->getResponse()->getContent(), true));
+    }
+
+    public function testFailedIpLookupIsReportedSoItCanBeRetried(): void
+    {
+        $auditor = self::createUser('auditor', 'auditor@example.com', roles: ['ROLE_AUDITOR']);
+        $this->store($auditor);
+        $client = new MockHttpClient([
+            new MockResponse('', ['http_code' => 429]),
+            new MockResponse((string) json_encode(['country_code' => 'DE', 'country' => 'Germany'])),
+        ]);
+        self::getContainer()->set(IpGeolocator::class, new IpGeolocator($client, new ArrayAdapter(), new NullLogger(), 'secret'));
+
+        $this->client->loginUser($auditor);
+        $this->client->request('GET', '/admin/ip-info/203.0.113.7');
+        static::assertResponseStatusCodeSame(503);
+
+        $this->client->request('GET', '/admin/ip-info/203.0.113.7');
+        static::assertResponseIsSuccessful();
+        static::assertSame('Germany', json_decode((string) $this->client->getResponse()->getContent(), true)['location']['country'] ?? null);
+    }
+
+    private function givenPasswordChangeFrom(User $user, string $ip): void
+    {
+        $record = AuditRecord::passwordChanged($user, $user);
+        self::getEM()->getRepository(AuditRecord::class)->insert($record);
+        // insert() takes the IP from the current request, and a test has none.
+        self::getService(Connection::class)->executeStatement(
+            'UPDATE audit_log SET ip = ? WHERE id = ?',
+            [IpAddress::stringToBinary($ip), $record->id->toBinary()],
+        );
+    }
+
+    /**
+     * @param array<string, string|bool> $body
+     */
+    private function givenIpinfoResponse(array $body): MockHttpClient
+    {
+        $client = new MockHttpClient(new MockResponse((string) json_encode($body)));
+        self::getContainer()->set(IpGeolocator::class, new IpGeolocator($client, new ArrayAdapter(), new NullLogger(), 'secret'));
+
+        return $client;
+    }
+
     #[DataProvider('filterProvider')]
     public function testViewAuditLogs(array $filters, array $expected): void
     {
@@ -83,7 +209,7 @@ class AdminAuditLogControllerTest extends IntegrationTestCase
         static::assertResponseIsSuccessful();
 
         $rows = $crawler->filter('[data-test=log-type]');
-        static::assertSame($expected, $rows->each(fn ($element) => trim($element->text())));
+        static::assertSame($expected, $rows->each(static fn ($element) => trim($element->text())));
     }
 
     public function testViewAuditLogsFilteredByUsername(): void
@@ -101,7 +227,7 @@ class AdminAuditLogControllerTest extends IntegrationTestCase
         // The search is case-insensitive and matches the record where naderman is the subject user.
         $crawler = $this->client->request('GET', '/admin/audit-log?'.http_build_query(['user' => 'NADERMAN']));
         static::assertResponseIsSuccessful();
-        $rowTexts = $crawler->filter('[data-test=log-type]')->each(fn ($element) => trim($element->text()));
+        $rowTexts = $crawler->filter('[data-test=log-type]')->each(static fn ($element) => trim($element->text()));
         static::assertContains('Maintainer added', $rowTexts);
 
         // A username with no records returns an empty, non-crashing result

@@ -95,10 +95,24 @@ class SecurityAdvisorySource
         return $this->aliases ?? [];
     }
 
-    public function update(RemoteSecurityAdvisory $advisory): void
+    /**
+     * @return bool whether anything changed
+     */
+    public function update(RemoteSecurityAdvisory $advisory): bool
     {
+        $oldAliases = $this->getAliases();
+        $newAliases = $advisory->aliases;
+        sort($oldAliases);
+        sort($newAliases);
+        // alias order follows the upstream API order, which can change without the advisory changing
+        if ($this->remoteId === $advisory->id && $this->severity === $advisory->severity && $oldAliases === $newAliases) {
+            return false;
+        }
+
         $this->remoteId = $advisory->id;
         $this->severity = $advisory->severity;
         $this->aliases = $advisory->aliases;
+
+        return true;
     }
 }

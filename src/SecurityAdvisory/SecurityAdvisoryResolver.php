@@ -80,7 +80,7 @@ class SecurityAdvisoryResolver
 
             foreach ($remoteAdvisories->getAdvisoriesForPackageName($advisory->getPackageName()) as $remoteAdvisory) {
                 if ($remoteAdvisory->id === $source->getRemoteId()) {
-                    $source->update($remoteAdvisory);
+                    $advisory->refreshSource($source, $remoteAdvisory);
                     break;
                 }
             }

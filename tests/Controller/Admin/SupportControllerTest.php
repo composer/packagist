@@ -22,6 +22,7 @@ use App\Entity\User;
 use App\Entity\UserFreezeReason;
 use App\Event\SecondFactorsResetEvent;
 use App\Log\AuditLogEventType;
+use App\Service\IpGeolocator;
 use App\Support\Attributes\AccountDeletionAttributes;
 use App\Support\Attributes\LostTotpAttributes;
 use App\Support\Attributes\PackageDeletionAttributes;
@@ -36,15 +37,20 @@ use App\Tests\IntegrationTestCase;
 use App\Util\IpAddress;
 use Doctrine\DBAL\Connection;
 use PHPUnit\Framework\Attributes\TestWith;
+use Psr\Log\NullLogger;
+use Symfony\Component\Cache\Adapter\ArrayAdapter;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
+use Symfony\Component\HttpClient\MockHttpClient;
+use Symfony\Component\HttpClient\Response\MockResponse;
 use Symfony\Component\HttpKernel\KernelEvents;
+use Symfony\Component\Security\Csrf\TokenStorage\SessionTokenStorage;
 
 class SupportControllerTest extends IntegrationTestCase
 {
     public function testQueueDeniedWithoutAnyActionableType(): void
     {
         // Reaches /admin/, but cannot action any kind of support request.
-        $mod = self::createUser('listmod', 'listmod@example.org', roles: ['ROLE_FILTER_LIST_ADMIN']);
+        $mod = self::createUser('listmod', 'listmod@example.org', roles: ['ROLE_ADMIN_FILTER_LISTS']);
         $this->store($mod);
 
         $this->client->loginUser($mod);
@@ -145,6 +151,31 @@ class SupportControllerTest extends IntegrationTestCase
         $message = $this->firstMessage($request);
         self::assertNotNull($message);
         self::assertFalse($message->internal);
+    }
+
+    /** Confirming on send would throw away what was typed, while the actions that change things still ask. */
+    public function testNotesAndRepliesNeedNoRecentConfirmation(): void
+    {
+        [$admin, $request] = $this->givenTransferRequest();
+        $this->loginWithAdvancedAccountProtection($admin);
+        $crawler = $this->client->request('GET', '/admin/support/'.$request->publicId);
+        $this->proveRecentConfirmation($admin, age: 3600);
+
+        $this->client->submit($crawler->selectButton('Send reply')->form(['contents' => 'All three packages are yours now.']));
+        self::assertResponseRedirects('/admin/support/'.$request->publicId);
+        $this->client->submit($crawler->selectButton('Add note')->form(['contents' => 'Checked the vendor.']));
+        self::assertResponseRedirects('/admin/support/'.$request->publicId);
+
+        self::getEM()->clear();
+        $messages = self::getEM()->getRepository(SupportRequestMessage::class)->findBy(['request' => $request->id->toBinary()]);
+        self::assertSame(['All three packages are yours now.', 'Checked the vendor.'], array_map(static fn (SupportRequestMessage $m): string => $m->contents, $messages));
+
+        $this->client->request('POST', '/admin/support/'.$request->publicId.'/status', [
+            'token' => $this->csrfTokenFor($request),
+            'status' => 'resolved',
+        ]);
+        self::assertStringContainsString('/profile/security/confirm', (string) $this->client->getResponse()->headers->get('Location'));
+        self::assertSame(SupportRequestStatus::Open, $this->reload($request)->status);
     }
 
     public function testResolveThenReopen(): void
@@ -401,7 +432,7 @@ class SupportControllerTest extends IntegrationTestCase
         $request = SupportRequest::create($requester, 'Please move it.', new PackageTransferAttributes(['acme/thing']));
         $this->store($request);
 
-        $this->client->loginUser($admin);
+        $this->loginWithAdvancedAccountProtection($admin);
         $this->client->request('POST', '/admin/support/'.$request->publicId.'/grant-second-factor-reset', ['token' => $this->csrfTokenFor($request)]);
 
         self::assertSame(400, $this->client->getResponse()->getStatusCode());
@@ -414,7 +445,7 @@ class SupportControllerTest extends IntegrationTestCase
         $this->client->loginUser($admin);
         $this->client->request('POST', '/admin/support/'.$request->publicId.'/status', ['status' => 'closed']);
 
-        self::assertSame(400, $this->client->getResponse()->getStatusCode());
+        self::assertSame(403, $this->client->getResponse()->getStatusCode());
         self::assertSame(SupportRequestStatus::Open, $this->reload($request)->status);
     }
 
@@ -422,6 +453,34 @@ class SupportControllerTest extends IntegrationTestCase
      * The count comes from a grouped query rather than the message collection, so it is the kind of
      * thing that can silently come back empty while every row still renders a plausible "0".
      */
+    public function testRequesterWithAdvancedAccountProtectionIsMarked(): void
+    {
+        [$admin, $request, $requester] = $this->givenTransferRequest();
+        $requester->enableAdvancedAccountProtection(new \DateTimeImmutable());
+        $this->store($requester);
+
+        $this->client->loginUser($admin);
+        $crawler = $this->client->request('GET', '/admin/support/');
+        self::assertCount(1, $crawler->filter('tbody tr')->first()->filter('[data-test="aap-badge"]'));
+
+        $crawler = $this->client->request('GET', '/admin/support/'.$request->publicId);
+        self::assertCount(1, $crawler->filter('.package-header [data-test="aap-badge"]'));
+    }
+
+    public function testRequesterWithoutAdvancedAccountProtectionIsNotMarked(): void
+    {
+        [$admin, $request] = $this->givenTransferRequest();
+
+        $this->client->loginUser($admin);
+        $crawler = $this->client->request('GET', '/admin/support/');
+        self::assertCount(1, $crawler->filter('tbody tr'));
+        self::assertCount(0, $crawler->filter('[data-test="aap-badge"]'));
+
+        $crawler = $this->client->request('GET', '/admin/support/'.$request->publicId);
+        self::assertResponseIsSuccessful();
+        self::assertCount(0, $crawler->filter('[data-test="aap-badge"]'));
+    }
+
     public function testQueueShowsTheRealNoteCountPerRow(): void
     {
         [$admin, $request] = $this->givenTransferRequest();
@@ -727,13 +786,52 @@ class SupportControllerTest extends IntegrationTestCase
         self::assertStringNotContainsString('203.0.113.7', (string) $this->client->getResponse()->getContent());
     }
 
+    public function testAuditorSeesTheCountryOfTheRequestIp(): void
+    {
+        [$admin, $request] = $this->givenTwoFactorRequest(ip: '203.0.113.7');
+        $admin->addRole('ROLE_AUDITOR');
+        $this->store($admin);
+        $this->givenIpinfoResponse(['country_code' => 'DE', 'country' => 'Germany', 'asn' => 'AS64500', 'as_name' => 'Example Hosting']);
+
+        $this->client->loginUser($admin);
+        $crawler = $this->client->request('GET', '/admin/support/'.$request->publicId);
+
+        self::assertResponseIsSuccessful();
+        $line = $crawler->filterXPath('//li[contains(., "Requested from")]');
+        self::assertSame('Requested from 203.0.113.7 (Germany, Example Hosting)', preg_replace('{\s+}', ' ', trim($line->text())));
+    }
+
+    public function testModeratorWithoutAuditorRoleDoesNotTriggerAnIpLookup(): void
+    {
+        [$admin, $request] = $this->givenTwoFactorRequest(ip: '203.0.113.7');
+        $ipinfo = $this->givenIpinfoResponse(['country_code' => 'DE', 'country' => 'Germany']);
+
+        $this->client->loginUser($admin);
+        $this->client->request('GET', '/admin/support/'.$request->publicId);
+
+        self::assertResponseIsSuccessful();
+        self::assertSame(0, $ipinfo->getRequestsCount());
+        self::assertStringNotContainsString('Germany', (string) $this->client->getResponse()->getContent());
+    }
+
+    /**
+     * @param array<string, string> $body
+     */
+    private function givenIpinfoResponse(array $body): MockHttpClient
+    {
+        $client = new MockHttpClient(new MockResponse((string) json_encode($body)));
+        self::getContainer()->set(IpGeolocator::class, new IpGeolocator($client, new ArrayAdapter(), new NullLogger(), 'secret'));
+
+        return $client;
+    }
+
     public function testDeleteAccountDeletesTheUserAndTheRequestAndNotifiesThem(): void
     {
         [$admin, $request, $requester] = $this->givenAccountDeletionRequest();
         $requesterId = $requester->getId();
         $this->store(SupportRequestMessage::internalNote($request, 'Checked their packages.', $admin));
 
-        $this->client->loginUser($admin);
+        $this->loginWithAdvancedAccountProtection($admin);
         $crawler = $this->client->request('GET', '/admin/support/'.$request->publicId);
 
         $this->client->enableProfiler();
@@ -765,7 +863,7 @@ class SupportControllerTest extends IntegrationTestCase
         [$admin, $request, $requester] = $this->givenAccountDeletionRequest();
         $this->store(self::createPackage('acme/kept', 'https://example.org/acme/kept', maintainers: [$requester]));
 
-        $this->client->loginUser($admin);
+        $this->loginWithAdvancedAccountProtection($admin);
         $crawler = $this->client->request('GET', '/admin/support/'.$request->publicId);
         self::assertCount(0, $crawler->selectButton('Delete account'));
 
@@ -784,7 +882,7 @@ class SupportControllerTest extends IntegrationTestCase
         $request->close(new \DateTimeImmutable());
         $this->store($request);
 
-        $this->client->loginUser($admin);
+        $this->loginWithAdvancedAccountProtection($admin);
         $crawler = $this->client->request('GET', '/admin/support/'.$request->publicId);
         self::assertCount(0, $crawler->selectButton('Delete account'));
 
@@ -804,7 +902,7 @@ class SupportControllerTest extends IntegrationTestCase
         $request = SupportRequest::create($requester, 'Please move it.', new PackageTransferAttributes(['acme/thing']));
         $this->store($request);
 
-        $this->client->loginUser($admin);
+        $this->loginWithAdvancedAccountProtection($admin);
         $this->client->request('POST', '/admin/support/'.$request->publicId.'/delete-account', ['token' => $this->csrfTokenFor($request)]);
 
         self::assertSame(400, $this->client->getResponse()->getStatusCode());
@@ -819,7 +917,7 @@ class SupportControllerTest extends IntegrationTestCase
         $this->store($moderator);
 
         $this->client->loginUser($moderator);
-        $this->client->request('POST', '/admin/support/'.$request->publicId.'/delete-account', ['token' => 'irrelevant']);
+        $this->client->request('POST', '/admin/support/'.$request->publicId.'/delete-account', ['token' => $this->plantCsrfToken()]);
 
         self::assertSame(403, $this->client->getResponse()->getStatusCode());
         self::getEM()->clear();
@@ -991,7 +1089,7 @@ class SupportControllerTest extends IntegrationTestCase
         $this->store($intruder);
 
         $this->client->loginUser($intruder);
-        $this->client->request('POST', '/admin/support/'.$request->publicId.'/unfreeze-package', ['package' => 'frosty/one']);
+        $this->client->request('POST', '/admin/support/'.$request->publicId.'/unfreeze-package', ['package' => 'frosty/one', 'token' => $this->plantCsrfToken()]);
 
         $this->assertResponseStatusCodeSame(403);
     }
@@ -1164,13 +1262,13 @@ class SupportControllerTest extends IntegrationTestCase
     /**
      * @return array{User, SupportRequest, User}
      */
-    private function givenTwoFactorRequest(?\DateTimeImmutable $approvableAt = null): array
+    private function givenTwoFactorRequest(?\DateTimeImmutable $approvableAt = null, ?string $ip = null): array
     {
         $admin = self::createUser('twofaadmin', 'twofaadmin@example.org', roles: ['ROLE_DISABLE_2FA']);
         $requester = $this->twoFactorUser();
         $this->store($admin, $requester);
 
-        $request = SupportRequest::create($requester, 'I dropped my phone in a lake.', LostTotpAttributes::fromCancelToken('token', $approvableAt));
+        $request = SupportRequest::create($requester, 'I dropped my phone in a lake.', LostTotpAttributes::fromCancelToken('token', $approvableAt), $ip);
         $this->store($request);
 
         return [$admin, $request, $requester];
@@ -1199,6 +1297,19 @@ class SupportControllerTest extends IntegrationTestCase
      * Reads the token out of the rendered form, the way a browser does. The token storage is
      * session-backed, so it cannot be minted outside a request.
      */
+    /**
+     * A valid token for users the request page shows no form to, so only their role can refuse the action.
+     */
+    private function plantCsrfToken(): string
+    {
+        $session = $this->client->getSession();
+        self::assertNotNull($session);
+        $session->set(SessionTokenStorage::SESSION_NAMESPACE.'/admin_support', 'planted-token');
+        $session->save();
+
+        return 'planted-token';
+    }
+
     private function csrfTokenFor(SupportRequest $request): string
     {
         $crawler = $this->client->request('GET', '/admin/support/'.$request->publicId);

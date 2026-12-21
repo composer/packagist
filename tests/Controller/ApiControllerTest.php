@@ -23,9 +23,11 @@ use App\Entity\UserFreezeReason;
 use App\Entity\Version;
 use App\Log\AuditLogEventType;
 use App\Model\VersionIdCache;
+use App\Package\VcsRepositoryFactory;
 use App\SecurityAdvisory\GitHubSecurityAdvisoriesSource;
 use App\SecurityAdvisory\RemoteSecurityAdvisory;
 use App\SecurityAdvisory\Severity;
+use App\Service\Locker;
 use App\Service\Scheduler;
 use App\Tests\IntegrationTestCase;
 use Doctrine\DBAL\DriverManager;
@@ -38,6 +40,9 @@ use Symfony\Component\HttpFoundation\Response;
 
 class ApiControllerTest extends IntegrationTestCase
 {
+    /** @var list<string>|null the GitHub API URLs requested, null until mocked */
+    private ?array $gitHubRequests = null;
+
     public function testGithubFailsOnGet(): void
     {
         $this->client->request('GET', '/api/github');
@@ -166,7 +171,7 @@ class ApiControllerTest extends IntegrationTestCase
         $this->assertSame([$package->getName()], $body['skipped']);
     }
 
-    public function testOnlyGitHubSignedHooksSetTheRemoteId(): void
+    public function testHooksLeaveSettingTheRemoteIdToTheUpdater(): void
     {
         $user = self::createUser();
         $apiTokenPackage = self::createPackage('acme/api-token', 'https://github.com/acme/api-token', maintainers: [$user]);
@@ -193,7 +198,18 @@ class ApiControllerTest extends IntegrationTestCase
 
         $this->assertNull($this->reloadPackage($apiTokenPackage)->getRemoteId());
         $this->assertNull($this->reloadPackage($userSignedPackage)->getRemoteId());
-        $this->assertSame('github.com/12347', $this->reloadPackage($githubSignedPackage)->getRemoteId());
+        $this->assertNull($this->reloadPackage($githubSignedPackage)->getRemoteId());
+    }
+
+    public function testGitHubHookIgnoresAPackageWhoseUrlNowServesAnotherRepository(): void
+    {
+        $package = self::createPackage('acme/lib', 'https://github.com/acme/lib', 'github.com/1');
+        $this->store($package);
+
+        $push = json_encode(['repository' => ['id' => 9, 'url' => 'https://github.com/acme/lib']], \JSON_THROW_ON_ERROR);
+        $this->client->request('POST', '/api/github', [], [], ['HTTP_X-GitHub-Event' => 'push', 'HTTP_X-Hub-Signature-256' => 'sha256='.hash_hmac('sha256', $push, self::githubWebhookSecret()), 'CONTENT_TYPE' => 'application/json'], $push);
+        $this->assertEquals(Response::HTTP_FORBIDDEN, $this->client->getResponse()->getStatusCode(), $this->client->getResponse()->getContent());
+        $this->assertSame(0, self::getEM()->getRepository(Job::class)->count(['packageId' => $package->getId()]));
     }
 
     public function testGitHubSignedHooksDoNotSetTheRemoteIdOfADeletedRepository(): void
@@ -216,6 +232,103 @@ class ApiControllerTest extends IntegrationTestCase
         $package = $this->reloadPackage($package);
         $this->assertNull($package->getRemoteId());
         $this->assertTrue($package->isRemoteRepositoryGone());
+    }
+
+    #[TestWith([false], 'JSON delivery resent as a form')]
+    #[TestWith([true], 'genuine form delivery')]
+    public function testGitHubHookOnlyActsOnTheSignedPayload(bool $formHook): void
+    {
+        $victim = self::createPackage('victim/lib', 'https://github.com/victim/lib', 'github.com/1');
+        $attacker = self::createPackage('attacker/own', 'https://github.com/attacker/own', 'github.com/2');
+        $this->store($victim, $attacker);
+
+        // GitHub signs a push to attacker/own, whose commit message hides a payload field
+        $forged = json_encode(['repository' => ['id' => 1, 'url' => 'https://github.com/attacker/copy']], \JSON_THROW_ON_ERROR);
+        $push = json_encode([
+            'repository' => ['id' => 2, 'url' => 'https://github.com/attacker/own'],
+            'head_commit' => ['message' => 'a&payload='.rawurlencode($forged).'&b'],
+        ], \JSON_THROW_ON_ERROR);
+        $this->sendSignedPush($formHook ? 'payload='.urlencode($push) : $push, 'application/x-www-form-urlencoded', self::githubWebhookSecret());
+
+        $this->assertSame('https://github.com/victim/lib', $this->reloadPackage($victim)->getRepository());
+        $this->assertSame(0, self::getEM()->getRepository(Job::class)->count(['packageId' => $victim->getId()]));
+        $this->assertSame(1, self::getEM()->getRepository(Job::class)->count(['packageId' => $attacker->getId()]));
+    }
+
+    #[TestWith(['attacker/copy/../../victim/lib', 'safe-api-token'], 'dot segments signed with the safe token')]
+    #[TestWith(['former-owner/lib', null], 'delivery replayed after a transfer')]
+    public function testGitHubHookLeavesUrlChangesToTheUpdater(string $path, ?string $token): void
+    {
+        $user = self::createUser();
+        $victim = self::createPackage('victim/lib', 'https://github.com/victim/lib', 'github.com/1', [$user]);
+        $this->store($user, $victim);
+        self::getContainer()->set('http_client', new MockHttpClient(static fn (string $method, string $url) => match ($url) {
+            'https://api.github.com/repositories/1' => new MockResponse('{"id":1,"html_url":"https://github.com/victim/lib"}'),
+            default => new MockResponse('{"id":2}'),
+        }));
+
+        $push = json_encode(['repository' => ['id' => 1, 'url' => 'https://github.com/'.$path]], \JSON_THROW_ON_ERROR);
+        $this->sendSignedPush($push, 'application/json', $token ?? self::githubWebhookSecret(), $token ? '?username=test' : '');
+
+        $this->assertSame('https://github.com/victim/lib', $this->reloadPackage($victim)->getRepository());
+        $this->assertSame(1, self::getEM()->getRepository(Job::class)->count(['packageId' => $victim->getId()]));
+    }
+
+    #[TestWith(['https://github.com/old-owner/lib', false], 'transferred')]
+    #[TestWith(['https://github.com/old-owner/lib', true], 'transferred while frozen as gone')]
+    #[TestWith(['https://www.github.com/old-owner/lib', false], 'legacy www URL')]
+    public function testGitHubHookFollowsAMoveGitHubConfirms(string $repository, bool $gone): void
+    {
+        $package = self::createPackage('acme/lib', $repository, 'github.com/1');
+        $package->setRemoteId('github.com/1', '100');
+        if ($gone) {
+            $package->freeze(PackageFreezeReason::Gone);
+        }
+        $devVersion = self::createVersion($package, 'dev-feature');
+        $this->store($package, $devVersion);
+        self::getContainer()->set('http_client', new MockHttpClient(static fn (string $method, string $url) => match ($url) {
+            'https://api.github.com/repositories/1' => new MockResponse('{"id":1,"html_url":"https://github.com/New-Owner/lib","owner":{"id":200}}'),
+            default => new MockResponse('', ['http_code' => 404]),
+        }));
+
+        // a replayed branch deletion must not remove anything before a crawl confirms it
+        $push = json_encode(['ref' => 'refs/heads/feature', 'deleted' => true, 'repository' => ['id' => 1, 'url' => 'https://github.com/new-owner/lib']], \JSON_THROW_ON_ERROR);
+        $this->sendSignedPush($push, 'application/json', self::githubWebhookSecret());
+        $this->assertArrayNotHasKey('branchDeletion', $this->decodeResponse());
+
+        $package = $this->reloadPackage($package);
+        $this->assertSame('https://github.com/New-Owner/lib', $package->getRepository());
+        $this->assertFalse($package->isFrozen());
+        $this->assertNotNull(self::getEM()->getRepository(Version::class)->find($devVersion->getId()));
+        $job = self::getEM()->getRepository(Job::class)->findOneBy(['packageId' => $package->getId()]);
+        $this->assertNotNull($job);
+        $this->assertTrue($job->getPayload()['update_source_dist_url']);
+        $this->assertSame('200', $package->remoteOwnerId);
+        $record = self::getEM()->getRepository(AuditRecord::class)->findOneBy(['type' => AuditLogEventType::CanonicalUrlChanged->value, 'packageId' => $package->getId()]);
+        $this->assertNotNull($record);
+        $this->assertSame(['100', '200'], [$record->attributes['remote_owner_id_from'], $record->attributes['remote_owner_id_to']]);
+    }
+
+    public function testHookWithAnEmptySignatureHeaderReadsTheFormPayload(): void
+    {
+        $user = self::createUser();
+        $package = self::createPackage('acme/lib', 'https://gitea.example.org/acme/lib', maintainers: [$user]);
+        $this->store($user, $package);
+
+        $payload = json_encode(['repository' => 'https://gitea.example.org/acme/lib'], \JSON_THROW_ON_ERROR);
+        $this->client->request('POST', '/api/update-package?username=test&apiToken=api-token', ['payload' => $payload], [], ['HTTP_X-Hub-Signature-256' => '']);
+        $this->assertEquals(Response::HTTP_ACCEPTED, $this->client->getResponse()->getStatusCode(), $this->client->getResponse()->getContent());
+        $this->assertSame(1, self::getEM()->getRepository(Job::class)->count(['packageId' => $package->getId()]));
+    }
+
+    private function sendSignedPush(string $body, string $contentType, string $secret, string $query = ''): void
+    {
+        VcsRepositoryFactory::$httpDownloaderFactory = static fn () => throw new \RuntimeException('No network in tests');
+        // the test client does not parse a raw form body into $_POST as PHP does
+        parse_str($contentType === 'application/x-www-form-urlencoded' ? $body : '', $form);
+
+        $this->client->request('POST', '/api/github'.$query, $form, [], ['HTTP_X-GitHub-Event' => 'push', 'HTTP_X-Hub-Signature-256' => 'sha256='.hash_hmac('sha256', $body, $secret), 'CONTENT_TYPE' => $contentType], $body);
+        $this->assertEquals(Response::HTTP_ACCEPTED, $this->client->getResponse()->getStatusCode(), $this->client->getResponse()->getContent());
     }
 
     #[TestWith([false], 'direct repository')]
@@ -270,6 +383,28 @@ class ApiControllerTest extends IntegrationTestCase
         $this->assertEquals(Response::HTTP_NOT_FOUND, $this->client->getResponse()->getStatusCode(), $this->client->getResponse()->getContent());
     }
 
+    public function testGitHubRepositoryAdvisoryHookOnlyActsOnTheSignedPayload(): void
+    {
+        $victim = self::createPackage('victim/lib', 'https://github.com/victim/lib', 'github.com/4242');
+        $attacker = self::createPackage('attacker/own', 'https://github.com/attacker/own', 'github.com/4243');
+        $this->store($victim, $attacker);
+
+        $scheduler = $this->createMock(Scheduler::class);
+        $scheduler->expects($this->once())->method('scheduleRepositorySecurityAdvisories')->with($attacker)->willReturn(new Job('advisory-job', 'security:repository-advisory', []));
+        static::$kernel->getContainer()->set('doctrine.orm.entity_manager', self::getEM());
+        static::$kernel->getContainer()->set(Scheduler::class, $scheduler);
+
+        $forged = json_encode(['action' => 'published', 'repository' => ['id' => 4242]], \JSON_THROW_ON_ERROR);
+        $body = json_encode([
+            'action' => 'published',
+            'repository' => ['id' => 4243, 'url' => 'https://github.com/attacker/own'],
+            'repository_advisory' => ['summary' => 'a&payload='.rawurlencode($forged).'&b'],
+        ], \JSON_THROW_ON_ERROR);
+        parse_str($body, $form);
+        $this->client->request('POST', '/api/github', $form, [], ['HTTP_X-GitHub-Event' => 'repository_advisory', 'HTTP_X-Hub-Signature-256' => 'sha256='.hash_hmac('sha256', $body, self::githubWebhookSecret()), 'CONTENT_TYPE' => 'application/x-www-form-urlencoded'], $body);
+        $this->assertEquals(Response::HTTP_ACCEPTED, $this->client->getResponse()->getStatusCode(), $this->client->getResponse()->getContent());
+    }
+
     /**
      * @param array<string, mixed> $payload
      */
@@ -293,7 +428,6 @@ class ApiControllerTest extends IntegrationTestCase
     #[TestWith(['push', ['ref' => 'refs/heads/feature/foo', 'deleted' => true], 'feature/foo', 'dev-feature/foo', 'dev-feature/foo'])]
     #[TestWith(['push', ['ref' => 'refs/heads/2.x', 'deleted' => true], '2.x', '2.x-dev', '2.9999999.9999999.9999999-dev'])]
     #[TestWith(['push', ['ref' => 'refs/heads/v1.5', 'deleted' => true], 'v1.5', 'v1.5.x-dev', '1.5.9999999.9999999-dev'])]
-    #[TestWith(['delete', ['ref' => 'feature/foo', 'ref_type' => 'branch'], 'feature/foo', 'dev-feature/foo', 'dev-feature/foo'])]
     public function testGithubHookBranchDeletionRemovesTheDevVersionWithoutACrawl(string $event, array $payload, string $branch, string $version, string $normalizedVersion): void
     {
         $user = self::createUser();
@@ -409,7 +543,7 @@ class ApiControllerTest extends IntegrationTestCase
         // an updater holds the package lock from its own connection while it crawls
         $updater = DriverManager::getConnection(self::getEM()->getConnection()->getParams());
         try {
-            $this->assertSame(1, (int) $updater->fetchOne('SELECT GET_LOCK(?, 0)', ['package_update_'.$package->getId()]));
+            $this->assertSame(1, (int) $updater->fetchOne('SELECT GET_LOCK(?, 0)', [self::getService(Locker::class)->lockName('package_update_'.$package->getId())]));
             $this->sendGitHubEvent('push', ['ref' => 'refs/heads/feature', 'deleted' => true]);
         } finally {
             $updater->close();
@@ -450,6 +584,7 @@ class ApiControllerTest extends IntegrationTestCase
      */
     #[TestWith(['push', ['ref' => 'refs/tags/v1.0.0', 'deleted' => true]])]
     #[TestWith(['delete', ['ref' => 'v1.0.0', 'ref_type' => 'tag']])]
+    #[TestWith(['delete', ['ref' => 'feature', 'ref_type' => 'branch']], 'unsigned event header, which a create event can be replayed under')]
     #[TestWith(['push', ['ref' => 'refs/heads/feature', 'deleted' => false, 'created' => true]])]
     #[TestWith(['push', ['ref' => 'refs/heads/feature', 'deleted' => false]])]
     public function testGithubHookPushesThatDoNotDeleteABranchScheduleAnUpdate(string $event, array $payload): void
@@ -474,11 +609,52 @@ class ApiControllerTest extends IntegrationTestCase
         $this->assertNotNull(self::getEM()->getRepository(Version::class)->find($versionId));
     }
 
+    #[TestWith([200], 'branch still on GitHub')]
+    #[TestWith([500], 'GitHub unavailable')]
+    public function testGithubHookBranchDeletionNeedsGitHubToConfirmTheBranchIsGone(int $status): void
+    {
+        $user = self::createUser();
+        $package = self::createPackage('test/'.bin2hex(random_bytes(10)), 'https://github.com/acme/widget', maintainers: [$user]);
+        $devVersion = self::createVersion($package, 'dev-feature/foo');
+        $this->store($user, $package, $devVersion, self::createVersion($package, 'dev-main', defaultBranch: true));
+        $versionId = $devVersion->getId();
+
+        $this->mockGitHubBranchLookups($status);
+        $scheduler = $this->createMock(Scheduler::class);
+        $scheduler->expects($this->once())->method('scheduleUpdate')->with($package)->willReturn(new Job('job', 'package:updates', []));
+        static::$kernel->getContainer()->set('doctrine.orm.entity_manager', self::getEM());
+        static::$kernel->getContainer()->set(Scheduler::class, $scheduler);
+
+        $this->sendGitHubEvent('push', ['ref' => 'refs/heads/feature/foo', 'deleted' => true]);
+        $this->assertEquals(Response::HTTP_ACCEPTED, $this->client->getResponse()->getStatusCode(), $this->client->getResponse()->getContent());
+        $this->assertArrayNotHasKey('branchDeletion', $this->decodeResponse());
+        $this->assertSame(['https://api.github.com/repos/acme/widget/branches/feature/foo'], $this->gitHubRequests);
+
+        self::getEM()->clear();
+        $this->assertNotNull(self::getEM()->getRepository(Version::class)->find($versionId));
+    }
+
+    /**
+     * Branch deletions are only applied once GitHub answers that the branch is gone
+     */
+    private function mockGitHubBranchLookups(int $status): void
+    {
+        $this->gitHubRequests = [];
+        self::getContainer()->set('http_client', new MockHttpClient(function (string $method, string $url) use ($status) {
+            $this->gitHubRequests[] = $url;
+
+            return new MockResponse('{}', ['http_code' => $status]);
+        }));
+    }
+
     /**
      * @param array<string, mixed> $payload
      */
     private function sendGitHubEvent(string $event, array $payload): void
     {
+        if (null === $this->gitHubRequests) {
+            $this->mockGitHubBranchLookups(404);
+        }
         $payload += ['repository' => ['url' => 'https://github.com/acme/widget']];
         $this->client->request('POST', '/api/github?username=test&apiToken=api-token', ['payload' => json_encode($payload, \JSON_THROW_ON_ERROR)], [], ['HTTP_X-GitHub-Event' => $event]);
     }
@@ -557,6 +733,7 @@ class ApiControllerTest extends IntegrationTestCase
     #[TestWith(['safe-api-token', false])]
     public function testGithubHookUserSignedBranchDeletionNeedsTheMainToken(string $secret, bool $expectRemoval): void
     {
+        $this->mockGitHubBranchLookups(404);
         $user = self::createUser();
         $package = self::createPackage('test/'.bin2hex(random_bytes(10)), 'https://github.com/acme/widget', maintainers: [$user]);
         $devVersion = self::createVersion($package, 'dev-feature');
@@ -795,6 +972,19 @@ class ApiControllerTest extends IntegrationTestCase
             $payload
         );
 
+        $this->assertEquals(Response::HTTP_ACCEPTED, $this->client->getResponse()->getStatusCode(), $this->client->getResponse()->getContent());
+    }
+
+    #[TestWith(['application/json; charset=utf-8'])]
+    #[TestWith(['application/x-json'])]
+    public function testJsonBodiesAcceptContentTypeVariants(string $contentType): void
+    {
+        $url = 'https://github.com/acme/widget';
+        $user = self::createUser();
+        $package = self::createPackage('acme/widget', $url, maintainers: [$user]);
+        $this->store($user, $package);
+
+        $this->client->request('POST', '/api/update-package', [], [], ['HTTP_Authorization' => 'Bearer test:api-token', 'CONTENT_TYPE' => $contentType], json_encode(['repository' => $url], \JSON_THROW_ON_ERROR));
         $this->assertEquals(Response::HTTP_ACCEPTED, $this->client->getResponse()->getStatusCode(), $this->client->getResponse()->getContent());
     }
 

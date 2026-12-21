@@ -20,7 +20,7 @@
                                 </div>
                                 <div class="col-md-5 col-xl-4">
                                     <p>
-                                        {% if is_granted('ROLE_FILTER_LIST_ADMIN') %}
+                                        {% if is_granted('ROLE_ADMIN_FILTER_LISTS') %}
                                             <a class="float-end" href="{{ path('admin_filter_list_edit', {publicId: entry.publicId}) }}" title="Edit entry"><span class="bi bi-pencil-fill"></span></a>
                                         {% endif %}
                                         {% if entry.source.url and entry.source.logo %}

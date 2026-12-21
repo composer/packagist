@@ -21,8 +21,8 @@ use App\Entity\PackageTransparencyLogRepository;
 use App\Entity\PackageTransparencyLogSearchRepository;
 use App\Log\TransparencyLogEventType;
 use App\Log\TransparencyLogScrubber;
+use DataDog\DogStatsd as StatsDClient;
 use Doctrine\Persistence\ManagerRegistry;
-use Graze\DogStatsD\Client as StatsDClient;
 use Psr\Log\LoggerInterface;
 use Seld\Signal\SignalHandler;
 use Symfony\Component\Uid\Ulid;
@@ -81,11 +81,11 @@ class TransparencyLogProjector
             // A run counts as "completed" even if some records failed, since failed records stay in
             // the queue for a later run. The increasing age of the oldest queued record will show
             // when the log falls behind.
-            $this->statsd->increment('packagist.transparency_log.projector.run', 1, 1, ['status' => 'completed']);
+            $this->statsd->increment('packagist.transparency_log.projector.run', tags: ['status' => 'completed']);
 
             return $projected;
         } catch (\Throwable $e) {
-            $this->statsd->increment('packagist.transparency_log.projector.run', 1, 1, ['status' => 'failed']);
+            $this->statsd->increment('packagist.transparency_log.projector.run', tags: ['status' => 'failed']);
 
             throw $e;
         } finally {
@@ -192,7 +192,7 @@ class TransparencyLogProjector
                 }
             } while (\count($pending) === self::BATCH_SIZE);
         } finally {
-            $this->statsd->increment('packagist.transparency_log.projector.log_entries_projected', $projected);
+            $this->statsd->increment('packagist.transparency_log.projector.log_entries_projected', value: $projected);
         }
 
         return $projected;

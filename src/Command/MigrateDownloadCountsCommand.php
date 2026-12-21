@@ -34,7 +34,7 @@ class MigrateDownloadCountsCommand extends Command
         private ManagerRegistry $doctrine,
         private DownloadManager $downloadManager,
         private Client $redis,
-        private \Graze\DogStatsD\Client $statsd,
+        private \DataDog\DogStatsd $statsd,
     ) {
         parent::__construct();
     }
@@ -52,7 +52,7 @@ class MigrateDownloadCountsCommand extends Command
         }
 
         $signal = SignalHandler::create(null, $this->logger);
-        $this->statsd->increment('nightly_job.start', 1, 1, ['job' => 'migrate-download-counts']);
+        $this->statsd->increment('nightly_job.start', tags: ['job' => 'migrate-download-counts']);
 
         try {
             // might be a large-ish dataset coming through here
@@ -114,7 +114,7 @@ class MigrateDownloadCountsCommand extends Command
             }
         } finally {
             $this->locker->unlockCommand(__CLASS__);
-            $this->statsd->increment('nightly_job.end', 1, 1, ['job' => 'migrate-download-counts']);
+            $this->statsd->increment('nightly_job.end', tags: ['job' => 'migrate-download-counts']);
         }
 
         return Command::SUCCESS;

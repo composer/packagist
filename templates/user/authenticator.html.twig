@@ -9,6 +9,8 @@
         <div class="form-actions">
             <a class="btn btn-danger" href="{{ path('user_totp_disable', {name: user.username}) }}">Remove authenticator app</a>
         </div>
+    {% elseif user.hasAdvancedAccountProtection %}
+        <p class="text-body-secondary">Authenticator apps cannot be used while <a href="{{ path('advanced_account_protection') }}">Advanced Account Protection</a> is on.</p>
     {% else %}
         <p class="text-body-secondary">No authenticator app is set up for your account.</p>
         <div class="form-actions">

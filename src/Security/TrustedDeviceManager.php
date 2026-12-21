@@ -12,6 +12,7 @@
 
 namespace App\Security;
 
+use App\Entity\User;
 use Scheb\TwoFactorBundle\Security\TwoFactor\Event\BackupCodeEvents;
 use Scheb\TwoFactorBundle\Security\TwoFactor\Trusted\TrustedDeviceManager as BaseTrustedDeviceManager;
 use Scheb\TwoFactorBundle\Security\TwoFactor\Trusted\TrustedDeviceTokenStorage;
@@ -37,8 +38,14 @@ class TrustedDeviceManager extends BaseTrustedDeviceManager
         $this->requests->getCurrentRequest()?->attributes->set(self::BACKUP_CODE_USED, true);
     }
 
+    public function isTrustedDevice(object $user, string $firewallName): bool
+    {
+        return !($user instanceof User && $user->hasAdvancedAccountProtection()) && parent::isTrustedDevice($user, $firewallName);
+    }
+
     public function canSetTrustedDevice(object $user, Request $request, string $firewallName): bool
     {
-        return !$request->attributes->getBoolean(self::BACKUP_CODE_USED) && parent::canSetTrustedDevice($user, $request, $firewallName);
+        return !($user instanceof User && $user->hasAdvancedAccountProtection())
+            && !$request->attributes->getBoolean(self::BACKUP_CODE_USED) && parent::canSetTrustedDevice($user, $request, $firewallName);
     }
 }

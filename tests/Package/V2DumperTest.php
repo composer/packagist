@@ -29,13 +29,14 @@ use App\Service\CdnClient;
 use App\Service\Locker;
 use App\Service\ReplicaClient;
 use App\Tests\IntegrationTestCase;
+use DataDog\DogStatsd as StatsDClient;
 use Doctrine\DBAL\DriverManager;
 use Doctrine\Persistence\ManagerRegistry;
-use Graze\DogStatsD\Client as StatsDClient;
 use Monolog\Handler\TestHandler;
 use Monolog\Logger;
 use Monolog\LogRecord;
 use Predis\Client as RedisClient;
+use Symfony\Component\Clock\MockClock;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\HttpClient\Exception\TimeoutException;
 use Symfony\Component\HttpClient\Exception\TransportException;
@@ -47,6 +48,7 @@ class V2DumperTest extends IntegrationTestCase
     private string $webDir;
     private string $buildDir;
     private V2Dumper $dumper;
+    private MockClock $clock;
 
     protected function setUp(): void
     {
@@ -64,6 +66,7 @@ class V2DumperTest extends IntegrationTestCase
 
         $filterListDumperProvider = static::getContainer()->get(FilterListDumperProvider::class);
 
+        $this->clock = new MockClock();
         $this->dumper = new V2Dumper(
             static::getContainer()->get(ManagerRegistry::class),
             new Filesystem(),
@@ -79,6 +82,7 @@ class V2DumperTest extends IntegrationTestCase
             new MockHttpClient(),
             $filterListDumperProvider,
             static::getContainer()->get(Locker::class),
+            $this->clock,
         );
     }
 
@@ -375,9 +379,11 @@ class V2DumperTest extends IntegrationTestCase
         }), logger: self::capturingLogger($logs));
 
         $packageId = $this->storeMarkedPackage('acme/package');
+        $start = $this->clock->now();
         $this->dumper->dump([$packageId]);
 
         self::assertSame(['p2/acme/package.json', 'p2/acme/package~dev.json', 'p2/acme/package.json', 'p2/acme/package~dev.json'], $fetches, 'all re-checks wait for one shared settle delay');
+        self::assertSame(2, $this->clock->now()->getTimestamp() - $start->getTimestamp());
         self::assertCount(2, self::logsStartingWith($logs, 'Cache purge worked now for '));
         self::assertSame([], self::logsStartingWith($logs, 'Mismatch still present'));
     }
@@ -778,7 +784,7 @@ class V2DumperTest extends IntegrationTestCase
 
         // GET_LOCK is re-entrant within a session, so the update has to hold it from another connection
         $updater = DriverManager::getConnection(self::getEM()->getConnection()->getParams());
-        self::assertSame(1, (int) $updater->fetchOne('SELECT GET_LOCK(:name, 0)', ['name' => 'package_update_'.$packageId]));
+        self::assertSame(1, (int) $updater->fetchOne('SELECT GET_LOCK(:name, 0)', ['name' => self::getService(Locker::class)->lockName('package_update_'.$packageId)]));
 
         try {
             $result = $this->dumper->dump([$packageId]);
@@ -787,7 +793,7 @@ class V2DumperTest extends IntegrationTestCase
             self::assertSame(0, $uploads);
             self::assertFileDoesNotExist($this->buildDir.'/p2/acme/package.json');
         } finally {
-            $updater->fetchOne('SELECT RELEASE_LOCK(:name)', ['name' => 'package_update_'.$packageId]);
+            $updater->fetchOne('SELECT RELEASE_LOCK(:name)', ['name' => self::getService(Locker::class)->lockName('package_update_'.$packageId)]);
             $updater->close();
         }
 
@@ -806,7 +812,7 @@ class V2DumperTest extends IntegrationTestCase
 
         $updater = DriverManager::getConnection(self::getEM()->getConnection()->getParams());
         try {
-            self::assertSame(1, (int) $updater->fetchOne('SELECT GET_LOCK(:name, 0)', ['name' => 'package_update_'.$packageId]), 'an update must be able to run once the package is dumped');
+            self::assertSame(1, (int) $updater->fetchOne('SELECT GET_LOCK(:name, 0)', ['name' => self::getService(Locker::class)->lockName('package_update_'.$packageId)]), 'an update must be able to run once the package is dumped');
         } finally {
             $updater->close();
         }
@@ -975,6 +981,7 @@ class V2DumperTest extends IntegrationTestCase
             new MockHttpClient(),
             static::getContainer()->get(FilterListDumperProvider::class),
             static::getContainer()->get(Locker::class),
+            $this->clock,
         );
     }
 
@@ -984,10 +991,8 @@ class V2DumperTest extends IntegrationTestCase
     private function recordingStatsd(array &$increments): StatsDClient
     {
         $statsd = $this->createStub(StatsDClient::class);
-        $statsd->method('increment')->willReturnCallback(static function (string $metric, int $delta = 1, float $rate = 1.0, array $tags = []) use (&$increments, $statsd): StatsDClient {
-            $increments[] = [$metric, $tags];
-
-            return $statsd;
+        $statsd->method('increment')->willReturnCallback(static function (string $metric, float $sampleRate = 1.0, ?array $tags = null) use (&$increments): void {
+            $increments[] = [$metric, $tags ?? []];
         });
 
         return $statsd;

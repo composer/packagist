@@ -12,6 +12,8 @@
 
 namespace App\Package\Vcs;
 
+use Composer\Pcre\Preg;
+use Composer\Util\ForgejoUrl;
 use Composer\Util\Http\Response;
 
 /**
@@ -41,6 +43,26 @@ class ForgejoDriver extends \Composer\Repository\Vcs\ForgejoDriver
     public function getOriginHost(): string
     {
         return $this->originUrl;
+    }
+
+    /**
+     * Finds the root readme whatever its case, as the contents API is case-sensitive and readme.md is common on Forgejo
+     */
+    public function findReadmeFile(string $identifier): ?string
+    {
+        if ($this->gitDriver !== null) {
+            return null;
+        }
+
+        $entries = $this->getContents(ForgejoUrl::create($this->url)->apiUrl.'/contents?ref='.urlencode($identifier))->decodeJson();
+        $names = [];
+        foreach (\is_array($entries) ? $entries : [] as $entry) {
+            if (\is_array($entry) && ($entry['type'] ?? null) === 'file' && \is_string($entry['name'] ?? null) && Preg::isMatch('{^readme(\.md|\.txt)?$}i', $entry['name'], $match)) {
+                $names[strtolower($match[1] ?? '')] = $entry['name'];
+            }
+        }
+
+        return $names['.md'] ?? $names['.txt'] ?? $names[''] ?? null;
     }
 
     protected function getContents(string $url, bool $fetchingRepoData = false): Response

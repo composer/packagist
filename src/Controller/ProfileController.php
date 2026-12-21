@@ -27,21 +27,28 @@ use App\Form\Type\ProfileFormType;
 use App\Form\Type\UnfreezeType;
 use App\Model\DownloadManager;
 use App\Model\FavoriteManager;
+use App\Security\AdvancedAccountProtection\AdvancedAccountProtection;
 use App\Security\UserNotifier;
+use App\Security\Voter\AccountActions;
+use App\Security\Voter\AdminActions;
 use Pagerfanta\Doctrine\ORM\QueryAdapter;
 use Pagerfanta\Pagerfanta;
 use Psr\Log\LoggerInterface;
+use Symfony\Component\Form\FormInterface;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 use Symfony\Component\Security\Csrf\CsrfTokenManagerInterface;
 use Symfony\Component\Security\Http\Attribute\CurrentUser;
+use Symfony\Component\Security\Http\Attribute\IsCsrfTokenValid;
+use Symfony\Component\Security\Http\Attribute\IsGranted;
+use Symfony\Component\Security\Http\Exception\InvalidCsrfTokenException;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
 
 class ProfileController extends Controller
 {
-    #[Route(path: '/profile/', name: 'my_profile')]
+    #[Route(path: '/profile/', name: 'my_profile', methods: ['GET'])]
     public function myProfile(Request $req, FavoriteManager $favMgr, DownloadManager $dlMgr, #[CurrentUser] User $user, CsrfTokenManagerInterface $csrfTokenManager): Response
     {
         $packages = $this->getUserPackages($req, $user);
@@ -58,6 +65,11 @@ class ProfileController extends Controller
             $data['deleteForm'] = $this->createFormBuilder([])->getForm()->createView();
         }
         $data['rotateApiCsrfToken'] = $csrfTokenManager->getToken('rotate_api');
+        if (!$this->isGranted(AccountActions::ViewApiToken->value)) {
+            $data['apiTokenConfirmUrl'] = $this->generateUrl('advanced_account_protection_confirm', [
+                'return_to' => $this->uriSigner->sign($this->generateUrl('my_profile')),
+            ]);
+        }
 
         return $this->render(
             'user/my_profile.html.twig',
@@ -65,63 +77,11 @@ class ProfileController extends Controller
         );
     }
 
-    #[Route(path: '/users/{name}/', name: 'user_profile')]
-    public function publicProfile(Request $req, #[VarName('name')] User $user, FavoriteManager $favMgr, DownloadManager $dlMgr, UserNotifier $userNotifier, LoggerInterface $logger, HttpClientInterface $httpClient, #[CurrentUser] ?User $loggedUser = null): Response
+    #[Route(path: '/users/{name}/', name: 'user_profile', methods: ['GET'])]
+    public function publicProfile(Request $req, #[VarName('name')] User $user, FavoriteManager $favMgr, DownloadManager $dlMgr, HttpClientInterface $httpClient, AdvancedAccountProtection $advancedAccountProtection, #[CurrentUser] ?User $loggedUser = null): Response
     {
         if ($req->attributes->getString('name') !== $user->getUsername()) {
             return $this->redirectToRoute('user_profile', ['name' => $user->getUsername()]);
-        }
-
-        // Admin email update form
-        $adminEmailForm = null;
-        if ($this->isGranted('ROLE_ADMIN')) {
-            \assert($loggedUser !== null);
-            $adminUpdateEmailRequest = new AdminUpdateEmailRequest($user->getEmail());
-            $adminEmailForm = $this->createForm(AdminUpdateEmailType::class, $adminUpdateEmailRequest);
-            $adminEmailForm->handleRequest($req);
-
-            if ($adminEmailForm->isSubmitted() && $adminEmailForm->isValid()) {
-                $newEmail = $adminUpdateEmailRequest->email;
-                $oldEmail = $user->getEmail();
-
-                if ($newEmail === $oldEmail) {
-                    $this->addFlash('warning', 'Email address unchanged.');
-                } else {
-                    // Check if email is already in use
-                    $existingUser = $this->getEM()->getRepository(User::class)->findOneBy(['emailCanonical' => strtolower($newEmail)]);
-                    if ($existingUser && $existingUser->getId() !== $user->getId()) {
-                        $this->addFlash('error', 'Email address is already in use by another account.');
-                    } else {
-                        try {
-                            $user->setEmail($newEmail);
-                            $user->resetPasswordRequest();
-
-                            // Create audit record
-                            $auditRecord = AuditRecord::emailChanged($user, $loggedUser, $oldEmail);
-                            $this->getEM()->persist($auditRecord);
-                            $this->getEM()->persist($user);
-                            $this->getEM()->flush();
-
-                            // Send notifications
-                            $reason = 'Your email has been changed by an administrator from '.$oldEmail.' to '.$newEmail;
-                            $userNotifier->notifyChange($oldEmail, $reason);
-                            $userNotifier->notifyChange($newEmail, $reason);
-
-                            $this->addFlash('success', 'Email address updated successfully.');
-
-                            return $this->redirectToRoute('user_profile', ['name' => $user->getUsername()]);
-                        } catch (\Exception $e) {
-                            $logger->error('Failed to update user email', [
-                                'user_id' => $user->getId(),
-                                'old_email' => $oldEmail,
-                                'new_email' => $newEmail,
-                                'error' => $e->getMessage(),
-                            ]);
-                            $this->addFlash('error', 'Failed to update email address. Please try again.');
-                        }
-                    }
-                }
-            }
         }
 
         $packages = $this->getUserPackages($req, $user);
@@ -141,8 +101,8 @@ class ProfileController extends Controller
         if (!\count($packages) && ($this->isGranted('ROLE_ADMIN') || $loggedUser?->getId() === $user->getId())) {
             $data['deleteForm'] = $this->createFormBuilder([])->getForm()->createView();
         }
-        if ($adminEmailForm !== null) {
-            $data['adminEmailForm'] = $adminEmailForm->createView();
+        if ($advancedAccountProtection->isGrantedOrConfirmable(AdminActions::ChangeUserEmail, $user)) {
+            $data['adminEmailForm'] = $this->createAdminEmailForm($user)->createView();
         }
         if ($this->isGranted('ROLE_ADMIN') && $user->getGithubId()) {
             $githubUsername = null;
@@ -162,8 +122,8 @@ class ProfileController extends Controller
         );
     }
 
-    #[Route(path: '/users/{name}/packages/', name: 'user_packages')]
-    #[Route(path: '/users/{name}/packages.json', name: 'user_packages_json', defaults: ['_format' => 'json'])]
+    #[Route(path: '/users/{name}/packages/', name: 'user_packages', methods: ['GET'])]
+    #[Route(path: '/users/{name}/packages.json', name: 'user_packages_json', methods: ['GET'], defaults: ['_format' => 'json'])]
     public function packagesAction(Request $req, #[VarName('name')] User $user, FavoriteManager $favMgr, DownloadManager $dlMgr): Response
     {
         $packages = $this->getUserPackages($req, $user);
@@ -197,6 +157,74 @@ class ProfileController extends Controller
         );
     }
 
+    #[IsGranted(AdminActions::ChangeUserEmail->value, 'user')]
+    #[Route(path: '/users/{name}/email', name: 'admin_change_user_email', methods: ['POST'])]
+    public function adminChangeEmailAction(Request $req, #[VarName('name')] User $user, UserNotifier $userNotifier, LoggerInterface $logger, #[CurrentUser] User $admin): Response
+    {
+        $redirect = $this->redirectToRoute('user_profile', ['name' => $user->getUsername()]);
+
+        $form = $this->createAdminEmailForm($user)->handleRequest($req);
+        if (!$form->isSubmitted() || !$form->isValid()) {
+            foreach ($form->getErrors(true) as $error) {
+                $this->addFlash('error', $error->getMessage());
+            }
+
+            return $redirect;
+        }
+
+        $newEmail = $form->getData()->email;
+        $oldEmail = $user->getEmail();
+
+        if ($newEmail === $oldEmail) {
+            $this->addFlash('warning', 'Email address unchanged.');
+
+            return $redirect;
+        }
+
+        $existingUser = $this->getEM()->getRepository(User::class)->findOneBy(['emailCanonical' => strtolower($newEmail)]);
+        if ($existingUser && $existingUser->getId() !== $user->getId()) {
+            $this->addFlash('error', 'Email address is already in use by another account.');
+
+            return $redirect;
+        }
+
+        try {
+            $user->setEmail($newEmail);
+            $user->resetPasswordRequest();
+            $this->getEM()->persist(AuditRecord::emailChanged($user, $admin, $oldEmail));
+            $this->getEM()->persist($user);
+            $this->getEM()->flush();
+        } catch (\Exception $e) {
+            $logger->error('Failed to update user email', [
+                'user_id' => $user->getId(),
+                'old_email' => $oldEmail,
+                'new_email' => $newEmail,
+                'error' => $e->getMessage(),
+            ]);
+            $this->addFlash('error', 'Failed to update email address. Please try again.');
+
+            return $redirect;
+        }
+
+        $reason = 'Your email has been changed by an administrator from '.$oldEmail.' to '.$newEmail;
+        $userNotifier->notifyChange($oldEmail, $reason);
+        $userNotifier->notifyChange($newEmail, $reason);
+        $this->addFlash('success', 'Email address updated successfully.');
+
+        return $redirect;
+    }
+
+    /**
+     * @return FormInterface<AdminUpdateEmailRequest>
+     */
+    private function createAdminEmailForm(User $user): FormInterface
+    {
+        return $this->createForm(AdminUpdateEmailType::class, new AdminUpdateEmailRequest($user->getEmail()), [
+            'action' => $this->generateUrl('admin_change_user_email', ['name' => $user->getUsername()]),
+        ]);
+    }
+
+    #[IsGranted(AccountActions::EditProfile->value)]
     #[Route(path: '/profile/edit', name: 'edit_profile')]
     public function editAction(Request $request, UserNotifier $userNotifier): Response
     {
@@ -244,10 +272,12 @@ class ProfileController extends Controller
         ]);
     }
 
+    #[IsGranted(AccountActions::RotateApiToken->value)]
+    #[IsCsrfTokenValid('rotate_api', tokenKey: 'token')]
     #[Route(path: '/profile/token/rotate', name: 'rotate_token', methods: ['POST'])]
-    public function tokenRotateAction(Request $request, #[CurrentUser] User $user, UserNotifier $userNotifier): Response
+    public function tokenRotateAction(#[CurrentUser] User $user, UserNotifier $userNotifier, ?InvalidCsrfTokenException $invalidCsrfToken = null): Response
     {
-        if (!$this->isCsrfTokenValid('rotate_api', $request->request->getString('token'))) {
+        if ($invalidCsrfToken !== null) {
             $this->addFlash('error', 'Invalid csrf token, try again.');
 
             return $this->redirectToRoute('my_profile');

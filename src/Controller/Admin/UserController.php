@@ -23,8 +23,10 @@ use App\QueryFilter\User\GithubIdFilter;
 use App\QueryFilter\User\GithubLinkedFilter;
 use App\QueryFilter\User\RegisteredAfterFilter;
 use App\QueryFilter\User\RegisteredBeforeFilter;
+use App\QueryFilter\User\RolesFilter;
 use App\QueryFilter\User\TotpFilter;
 use App\QueryFilter\User\UserSearchFilter;
+use App\Security\WebAuthn\CredentialType;
 use Pagerfanta\Doctrine\ORM\QueryAdapter;
 use Pagerfanta\Pagerfanta;
 use Symfony\Component\HttpFoundation\Request;
@@ -62,6 +64,7 @@ class UserController extends Controller
             TotpFilter::fromQuery($req->query),
             GithubIdFilter::fromQuery($req->query),
             GithubLinkedFilter::fromQuery($req->query),
+            RolesFilter::fromQuery($req->query),
         ];
 
         $frozenView = $frozenFilter->narrowsToFrozen();
@@ -81,10 +84,18 @@ class UserController extends Controller
             $selectedFilters[$filter->getKey()] = $filter->getSelectedValue();
         }
 
-        $freezeContext = [];
-        if ($frozenView) {
-            $ids = array_values(array_map(static fn (array $row): int => $row[0]->getId(), iterator_to_array($users)));
-            $freezeContext = $this->latestFreezeAuditByUserId($ids);
+        $ids = array_values(array_map(static fn (User $user): int => $user->getId(), iterator_to_array($users)));
+        $freezeContext = $frozenView ? $this->latestFreezeAuditByUserId($ids) : [];
+
+        $credentialTypes = $this->getEM()->getRepository(User::class)->getWebAuthnCredentialTypes($ids);
+        $mfaMethods = [];
+        foreach ($users as $user) {
+            $types = $credentialTypes[$user->getId()] ?? [];
+            $mfaMethods[$user->getId()] = array_keys(array_filter([
+                'TOTP' => $user->isTotpAuthenticationEnabled(),
+                'Passkey' => \in_array(CredentialType::Regular, $types, true),
+                'HW' => \in_array(CredentialType::VerifiedHardware, $types, true),
+            ]));
         }
 
         return $this->render('admin/users.html.twig', [
@@ -94,6 +105,7 @@ class UserController extends Controller
             'freezeReasons' => UserFreezeReason::cases(),
             'showFreezeContext' => $frozenView,
             'freezeContext' => $freezeContext,
+            'mfaMethods' => $mfaMethods,
         ]);
     }
 

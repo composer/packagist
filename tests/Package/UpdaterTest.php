@@ -31,9 +31,11 @@ use App\Package\RemoteIdMismatch;
 use App\Package\RemoteIdMismatchResolver;
 use App\Package\RemoteIdMismatchVerdict;
 use App\Package\Updater;
+use App\Package\Vcs\ForgejoDriver;
 use App\SecurityAdvisory\GitHubRepositorySecurityAdvisoriesSource;
 use App\Service\FallbackGitHubAuthProvider;
 use App\Service\Scheduler;
+use App\Service\VersionCache;
 use App\Tests\IntegrationTestCase;
 use Composer\Config;
 use Composer\Downloader\TransportException;
@@ -159,6 +161,34 @@ class UpdaterTest extends IntegrationTestCase
 
         $readme = $this->getEM()->find(PackageReadme::class, $this->package->getId());
         $this->assertStringContainsString('This is the readme', $readme->contents);
+    }
+
+    public function testForgejoReadmeIsFoundWhateverItsCase(): void
+    {
+        $driver = $this->createMock(ForgejoDriver::class);
+        $driver->method('getRootIdentifier')->willReturn('main');
+        $driver->method('getComposerInformation')->willReturn([]);
+        $driver->expects($this->once())->method('findReadmeFile')->with('main')->willReturn('readme.MD');
+        $driver->expects($this->once())->method('getFileContent')->with('readme.MD', 'main')->willReturn('This is the readme');
+        $this->repositoryMock->method('getDriver')->willReturn($driver);
+
+        $this->updater->update($this->ioMock, $this->config, $this->httpDownloader, $this->package, $this->repositoryMock);
+
+        self::assertStringContainsString('This is the readme', $this->getEM()->find(PackageReadme::class, $this->package->getId())->contents);
+    }
+
+    public function testForgejoReadmeDeclaredInComposerJsonIsKept(): void
+    {
+        $driver = $this->createMock(ForgejoDriver::class);
+        $driver->method('getRootIdentifier')->willReturn('main');
+        $driver->method('getComposerInformation')->willReturn(['readme' => 'docs/README.md']);
+        $driver->expects($this->never())->method('findReadmeFile');
+        $driver->expects($this->once())->method('getFileContent')->with('docs/README.md', 'main')->willReturn('Docs readme');
+        $this->repositoryMock->method('getDriver')->willReturn($driver);
+
+        $this->updater->update($this->ioMock, $this->config, $this->httpDownloader, $this->package, $this->repositoryMock);
+
+        self::assertStringContainsString('Docs readme', $this->getEM()->find(PackageReadme::class, $this->package->getId())->contents);
     }
 
     public function testOnlyRereadsTheReadmeWhenTheDefaultBranchMoves(): void
@@ -301,6 +331,49 @@ class UpdaterTest extends IntegrationTestCase
         self::assertNotNull($audit);
         self::assertSame(['https://github.com/test/gh', $newUrl], [$audit->attributes['repository_from'], $audit->attributes['repository_to']]);
         self::assertSame(['99', (string) $ownerId], [$audit->attributes['remote_owner_id_from'], $audit->attributes['remote_owner_id_to']], 'A transfer changes the owner in the same flush as the URL');
+    }
+
+    #[TestWith([true])]
+    #[TestWith([false])]
+    public function testGitHubUpdateOfAMovedRepositoryKeepsTheMetadataOfUnchangedBranches(bool $moved): void
+    {
+        $package = self::createPackage('test/gh', 'https://github.com/test/gh', 'github.com/1234');
+        $package->setRemoteId('github.com/1234', '99');
+        $this->store($package);
+        $feature = $this->seedVersion($package, 'dev-feature', 'featureref');
+        $feature->setDescription('Full description');
+        $feature->setReleasedAt(new \DateTimeImmutable('2020-01-01 00:00:00'));
+        $this->store($feature);
+
+        $this->bindGitHubDriver('test/gh', ['id' => 1234, 'owner' => ['id' => 99], 'html_url' => $moved ? 'https://github.com/test/renamed' : 'https://github.com/test/gh', 'stargazers_count' => 42]);
+        $versionCache = new VersionCache($package, $this->getEM()->getRepository(Version::class)->getVersionMetadataForUpdate($package), []);
+        // like VcsRepository, load the cache's stub when it has the branch, and the composer.json otherwise
+        $repository = $this->createStub(VcsRepository::class);
+        $repository->method('getDriver')->willReturn($this->repositoryMock->getDriver());
+        $repository->method('getPackages')->willReturnCallback(static function () use ($versionCache) {
+            $cached = $versionCache->getVersionPackage('dev-feature', 'featureref');
+            if ($cached) {
+                return [new ArrayLoader()->load($cached)];
+            }
+
+            $full = new CompletePackage('test/gh', 'dev-feature', 'dev-feature');
+            $full->setSourceType('git');
+            $full->setSourceUrl('https://github.com/test/renamed');
+            $full->setSourceReference('featureref');
+            $full->setDescription('Full description');
+            $full->setReleaseDate(new \DateTimeImmutable('2020-01-01 00:00:00'));
+
+            return [$full];
+        });
+
+        $this->updater->update($this->ioMock, $this->config, $this->httpDownloader, $package, $repository, versionCache: $versionCache);
+
+        $this->getEM()->clear();
+        $feature = $this->getEM()->getRepository(Version::class)->findOneBy(['package' => $package->getId(), 'version' => 'dev-feature']);
+        self::assertNotNull($feature);
+        self::assertSame('Full description', $feature->getDescription());
+        self::assertEquals(new \DateTimeImmutable('2020-01-01 00:00:00'), $feature->getReleasedAt());
+        self::assertSame($moved ? 'https://github.com/test/renamed' : 'https://example.com/test/pkg', $feature->getSource()['url'] ?? null);
     }
 
     #[TestWith(['https://github.com/test/GH'])]
@@ -1267,6 +1340,7 @@ class UpdaterTest extends IntegrationTestCase
         self::assertNotNull($softDeleted);
         self::assertSame(VersionDeletionReason::AutoDeletedMissing, $softDeleted->getDeletionReason());
         self::assertFalse($softDeleted->isDefaultBranch());
+        self::assertSame(0, $this->countAudits(AuditLogEventType::VersionSoftDeleted), 'dev branch churn is not audited');
         $defaults = $em->getRepository(Version::class)->findBy(['package' => $this->package->getId(), 'isDefaultBranch' => true]);
         self::assertSame(['dev-main'], array_map(static fn (Version $v) => $v->getVersion(), $defaults));
 
@@ -1475,6 +1549,7 @@ class UpdaterTest extends IntegrationTestCase
         self::assertNotNull($reloaded);
         self::assertNull($reloaded->getSoftDeletedAt(), 'auto-soft-deleted dev rows must be recovered even when the ref is unchanged');
         self::assertNull($reloaded->getDeletionReason());
+        self::assertSame(0, $this->countAudits(AuditLogEventType::VersionRecovered), 'dev branch churn is not audited');
     }
 
     public function testStableVersionMissingUpstreamIsSoftDeletedNotRemovedThenRecovers(): void
@@ -1502,8 +1577,19 @@ class UpdaterTest extends IntegrationTestCase
         self::assertSame(VersionDeletionReason::AutoDeletedMissing, $afterPrune->getDeletionReason());
         self::assertNull($em->getRepository(Version::class)->find($keptId)?->getSoftDeletedAt(), 'still-present stable version stays active');
 
+        $softDeleteAudit = $em->getRepository(AuditRecord::class)->findOneBy(['type' => AuditLogEventType::VersionSoftDeleted, 'packageId' => $this->package->getId()]);
+        self::assertNotNull($softDeleteAudit);
+        self::assertSame('1.0.0', $softDeleteAudit->attributes['version']);
+        self::assertSame(VersionDeletionReason::AutoDeletedMissing->value, $softDeleteAudit->attributes['reason']);
+        self::assertNull($softDeleteAudit->userId);
+
         $package = $em->getRepository(Package::class)->find($this->package->getId());
         self::assertNotNull($package);
+
+        // the version stays missing: no repeat audit
+        $this->updater->update($this->ioMock, $this->config, $this->httpDownloader, $package, $repo1);
+        self::assertSame(1, $this->countAudits(AuditLogEventType::VersionSoftDeleted));
+        self::assertSame(0, $this->countAudits(AuditLogEventType::VersionRecovered));
 
         // Crawl 2: the tag reappears at the same ref → the version auto-recovers.
         $upstreamGone = $this->buildCompletePackage('test/pkg', '1.0.0', '1.0.0.0', 'abcdef1234567890');
@@ -1517,6 +1603,38 @@ class UpdaterTest extends IntegrationTestCase
         self::assertNotNull($recovered);
         self::assertNull($recovered->getSoftDeletedAt(), 'stable version must auto-recover when its tag reappears');
         self::assertNull($recovered->getDeletionReason());
+
+        $recoverAudit = $em->getRepository(AuditRecord::class)->findOneBy(['type' => AuditLogEventType::VersionRecovered, 'packageId' => $this->package->getId()]);
+        self::assertNotNull($recoverAudit);
+        self::assertSame('1.0.0', $recoverAudit->attributes['version']);
+        self::assertSame(VersionDeletionReason::AutoDeletedMissing->value, $recoverAudit->attributes['previousReason']);
+        self::assertSame(1, $this->countAudits(AuditLogEventType::VersionRecovered));
+        self::assertSame(1, $this->countAudits(AuditLogEventType::VersionSoftDeleted));
+    }
+
+    public function testVersionPulledDuringACrawlIsNotOverwrittenByTheAutoSoftDelete(): void
+    {
+        $em = self::getEM();
+        $pulled = $this->seedVersion($this->package, '1.0.0', 'abcdef1234567890');
+        $this->seedVersion($this->package, '1.1.0', 'fedcba0987654321');
+        $em->flush();
+        $pulledId = $pulled->getId();
+
+        // the crawl read the versions before the maintainer pulled 1.0.0
+        $staleVersions = $em->getRepository(Version::class)->getVersionMetadataForUpdate($this->package);
+        $pulled->setSoftDeletedAt(new \DateTimeImmutable());
+        $pulled->setDeletionReason(VersionDeletionReason::DeletedByMaintainer);
+        $em->flush();
+
+        $upstreamKept = $this->buildCompletePackage('test/pkg', '1.1.0', '1.1.0.0', 'fedcba0987654321');
+        $this->repositoryMock = $this->createStub(VcsRepository::class);
+        $this->repositoryMock->method('getPackages')->willReturn([$upstreamKept]);
+        $this->repositoryMock->method('getDriver')->willReturn($this->stableDriver());
+        $this->updater->update($this->ioMock, $this->config, $this->httpDownloader, $this->package, $this->repositoryMock, 0, $staleVersions);
+
+        $em->clear();
+        self::assertSame(VersionDeletionReason::DeletedByMaintainer, $em->getRepository(Version::class)->find($pulledId)?->getDeletionReason());
+        self::assertSame(0, $this->countAudits(AuditLogEventType::VersionSoftDeleted));
     }
 
     public function testStableVersionRejectedByTheLoaderIsKeptWhileDevVersionIsSoftDeleted(): void

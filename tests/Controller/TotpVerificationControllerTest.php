@@ -140,7 +140,12 @@ class TotpVerificationControllerTest extends IntegrationTestCase
         $crawler = $this->client->request('GET', '/profile/security');
         self::assertCount(0, $crawler->selectButton('Generate new backup code'));
         $this->client->submit($form);
-        self::assertResponseStatusCodeSame(403);
+        if ($role === null) {
+            self::assertResponseStatusCodeSame(403);
+        } else {
+            // Elevated accounts must turn on Advanced Account Protection, which has no backup codes
+            self::assertResponseRedirects('/profile/security/advanced-account-protection');
+        }
         self::assertTrue($user->isBackupCode('abc12345'));
     }
 

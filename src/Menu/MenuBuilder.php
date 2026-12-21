@@ -72,14 +72,14 @@ class MenuBuilder
         $menu = $this->factory->createItem('root');
         $menu->setChildrenAttribute('class', 'nav nav-tabs');
 
-        if ($this->security->isGranted('ROLE_FILTER_LIST_ADMIN')) {
+        if ($this->security->isGranted('ROLE_ADMIN_FILTER_LISTS')) {
             $menu->addChild('Filter lists', [
                 'label' => '<span class="icon-archive"></span>Filter lists',
                 'route' => 'admin_filter_lists',
                 'extras' => ['safe_label' => true, 'translation_domain' => false],
             ]);
         }
-        if ($this->security->isGranted('ROLE_SECURITY_ADVISORY_ADMIN')) {
+        if ($this->security->isGranted('ROLE_ADMIN_SECURITY_ADVISORIES')) {
             $menu->addChild('Blocked advisories', [
                 'label' => '<span class="icon-shield"></span>Blocked advisories',
                 'route' => 'admin_security_advisories',
@@ -272,10 +272,6 @@ class MenuBuilder
             'route' => 'security_overview',
             'extras' => ['safe_label' => true, 'translation_domain' => false],
         ]);
-        $security->addChild($this->translator->trans('menu.security_overview'), [
-            'route' => 'security_overview',
-            'extras' => ['translation_domain' => false],
-        ]);
         $security->addChild($this->translator->trans('menu.change_password'), [
             'route' => 'change_password',
             'extras' => ['translation_domain' => false],
@@ -297,6 +293,16 @@ class MenuBuilder
                     ['route' => 'user_webauthn_edit'],
                     ['route' => 'user_webauthn_remove'],
                     ['route' => 'user_webauthn_register'],
+                ]],
+            ]);
+        }
+
+        $user = $this->security->getUser();
+        if ($this->security->isGranted('ROLE_BETA_AAP') || ($user instanceof User && $user->hasAdvancedAccountProtection())) {
+            $security->addChild($this->translator->trans('menu.advanced_account_protection'), [
+                'route' => 'advanced_account_protection',
+                'extras' => ['translation_domain' => false, 'routes' => [
+                    ['route' => 'advanced_account_protection_confirm'],
                 ]],
             ]);
         }

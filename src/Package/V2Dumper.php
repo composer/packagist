@@ -28,12 +28,13 @@ use App\Service\ReplicaClient;
 use App\Util\DoctrineTrait;
 use Composer\MetadataMinifier\MetadataMinifier;
 use Composer\Pcre\Preg;
+use DataDog\DogStatsd as StatsDClient;
 use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\Exception as DBALException;
 use Doctrine\Persistence\ManagerRegistry;
-use Graze\DogStatsD\Client as StatsDClient;
 use Monolog\Logger;
 use Predis\Client;
+use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Finder\Finder;
@@ -82,6 +83,7 @@ class V2Dumper
         private readonly HttpClientInterface&ResetInterface $httpClient,
         private readonly FilterListDumperProvider $filterListDumperProvider,
         private readonly Locker $locker,
+        private readonly ClockInterface $clock,
     ) {
         $webDir = realpath($webDir);
         Assert::string($webDir);
@@ -181,7 +183,7 @@ class V2Dumper
         }
 
         while ($packageIds) {
-            $this->statsd->gauge('packagist.metadata_dump_queue', \count($packageIds), ['worker' => (string) $workerId]);
+            $this->statsd->gauge('packagist.metadata_dump_queue', \count($packageIds), tags: ['worker' => (string) $workerId]);
 
             // Captured before the hydration below, and load-bearing: a markForDump() landing after this
             // point leaves dumpRequestedAt >= the dumpedAtV2 we are about to record, so the package
@@ -202,7 +204,7 @@ class V2Dumper
                 $this->logger->debug('Dumping package ids', ['ids' => $idBatch]);
                 $hydrateStart = microtime(true);
                 $packages = $this->getEM()->getRepository(Package::class)->getPackagesWithVersions($idBatch);
-                $this->statsd->timing('packagist.metadata_dump.db_time', round((microtime(true) - $hydrateStart) * 1000, 4), ['op' => 'hydrate', 'worker' => (string) $workerId]);
+                $this->statsd->timing('packagist.metadata_dump.db_time', round((microtime(true) - $hydrateStart) * 1000, 4), tags: ['op' => 'hydrate', 'worker' => (string) $workerId]);
                 unset($idBatch);
                 $packageNames = array_map(static fn (Package $pkg) => $pkg->getName(), $packages);
                 $advisories = $this->getEM()->getRepository(SecurityAdvisory::class)->getAdvisoryIdsAndVersions($packageNames);
@@ -229,7 +231,7 @@ class V2Dumper
                         }
                         $versionDataStart = microtime(true);
                         $versionData = $versionRepo->getVersionData($versionIds);
-                        $this->statsd->timing('packagist.metadata_dump.db_time', round((microtime(true) - $versionDataStart) * 1000, 4), ['op' => 'versiondata', 'worker' => (string) $workerId]);
+                        $this->statsd->timing('packagist.metadata_dump.db_time', round((microtime(true) - $versionDataStart) * 1000, 4), tags: ['op' => 'versiondata', 'worker' => (string) $workerId]);
 
                         // instrumentation only: count processed packages and how many need a full (forced) dump vs. a cheap
                         // early-return. isDumpForced() is "dumpedAtV2 IS NULL", which never-dumped packages satisfy too, so
@@ -322,16 +324,16 @@ class V2Dumper
                         throw $e;
                     }
                     // instrumentation only: count lock-timeout retries to detect package-table write contention
-                    $this->statsd->increment('packagist.metadata_dump.dbupdate_retry', 1, 1, ['worker' => (string) $workerId]);
-                    sleep(2);
+                    $this->statsd->increment('packagist.metadata_dump.dbupdate_retry', tags: ['worker' => (string) $workerId]);
+                    $this->clock->sleep(2);
                 }
             }
         }
 
         // instrumentation only: time the dumpedAtV2 UPDATE and the overall run, plus how many packages were
         // processed and how many needed a full (forced) dump — overlay these on packagist.metadata_dump_queue
-        $this->statsd->timing('packagist.metadata_dump.dbupdate_time', round((microtime(true) - $dbUpdateStart) * 1000, 4), ['worker' => (string) $workerId]);
-        $this->statsd->timing('packagist.metadata_dump.run_time', round((microtime(true) - $runStart) * 1000, 4), ['worker' => (string) $workerId]);
+        $this->statsd->timing('packagist.metadata_dump.dbupdate_time', round((microtime(true) - $dbUpdateStart) * 1000, 4), tags: ['worker' => (string) $workerId]);
+        $this->statsd->timing('packagist.metadata_dump.run_time', round((microtime(true) - $runStart) * 1000, 4), tags: ['worker' => (string) $workerId]);
         $this->statsd->histogram('packagist.metadata_dump.run_packages', $processedPackages, 1.0, ['worker' => (string) $workerId]);
         $this->statsd->histogram('packagist.metadata_dump.run_forcedump', $forceDumpPackages, 1.0, ['worker' => (string) $workerId]);
 
@@ -530,7 +532,7 @@ class V2Dumper
                 // safe-guard to avoid going beyond the current second in the very unlikely
                 // case we'd dump more than 1000 packages in one second
                 if ($counter > 9950) {
-                    sleep(1);
+                    $this->clock->sleep(1);
                 }
                 $filemtime += $counter;
             }
@@ -563,8 +565,8 @@ class V2Dumper
             //    The >= rule gives this a permanent noise floor, so watch it for a step change.
             $requested = $package->isDumpRequested() || ($result === 'written' && $this->isMarkedSinceHydration($package));
             $gapTags = ['requested' => $requested ? 'true' : 'false'];
-            $this->statsd->timing('packagist.metadata_dump.file_time', $fileMs, ['result' => $result] + $workerTag);
-            $this->statsd->increment('packagist.metadata_dump.file', 1, 1, ['result' => $result] + $gapTags + $workerTag);
+            $this->statsd->timing('packagist.metadata_dump.file_time', $fileMs, tags: ['result' => $result] + $workerTag);
+            $this->statsd->increment('packagist.metadata_dump.file', tags: ['result' => $result] + $gapTags + $workerTag);
             if (($result === 'written' || $result === 'created') && $fileMs > 2000) {
                 $this->logger->warning('Slow v2 metadata file dump', ['file' => $path, 'duration_ms' => $fileMs, 'ops_ms' => $opTimings, 'worker' => $this->workerId]);
             }
@@ -727,12 +729,12 @@ class V2Dumper
                 $e instanceof TransportExceptionInterface => 'transport',
                 default => 'http',
             };
-            $this->statsd->increment('packagist.metadata_dump.cdn_failure', 1, 1, $tags + ['reason' => $reason]);
+            $this->statsd->increment('packagist.metadata_dump.cdn_failure', tags: $tags + ['reason' => $reason]);
 
             throw $e;
         } finally {
             $opTimings[$op] = round((microtime(true) - $opStart) * 1000, 4);
-            $this->statsd->timing('packagist.metadata_dump.op_time', $opTimings[$op], $tags);
+            $this->statsd->timing('packagist.metadata_dump.op_time', $opTimings[$op], tags: $tags);
         }
     }
 
@@ -748,7 +750,7 @@ class V2Dumper
         } catch (TransportExceptionInterface $e) {
             // the http client already retried this, so only try once more on a fresh connection pool
             $this->logger->debug('Retrying due to failure', ['exception' => $e]);
-            sleep(1);
+            $this->clock->sleep(1);
             $this->httpClient->reset();
         }
 
@@ -768,7 +770,7 @@ class V2Dumper
                     throw $e;
                 }
                 $this->logger->debug('Retrying due to failure', ['file' => $relativePath, 'exception' => $e]);
-                sleep(1);
+                $this->clock->sleep(1);
                 $this->httpClient->reset();
             }
         } while ($retries-- > 0);
@@ -784,7 +786,7 @@ class V2Dumper
             if ($retries === 0) {
                 throw new \RuntimeException('Failed to purge cache for '.$relativePath);
             }
-            sleep(1);
+            $this->clock->sleep(1);
             $this->httpClient->reset();
         } while ($retries-- > 0);
     }
@@ -834,14 +836,14 @@ class V2Dumper
         }
 
         // the CDN acks a purge before it has processed it, so re-checking right away mostly reads the stale file
-        sleep(self::CDN_PURGE_SETTLE_SECONDS);
+        $this->clock->sleep(self::CDN_PURGE_SETTLE_SECONDS);
 
         $remaining = \count($repurged);
         foreach ($repurged as $relativePath => $localContent) {
             try {
                 $cdnContent = $this->fetchCdnFile($relativePath);
                 if ($localContent !== $cdnContent) {
-                    $this->statsd->increment('packagist.metadata_cdn_purge_fail', 1, 1, ['reason' => 'still_stale']);
+                    $this->statsd->increment('packagist.metadata_cdn_purge_fail', tags: ['reason' => 'still_stale']);
                     $this->logger->notice('Mismatch still present after another cache purge: '.$relativePath, ['file' => $relativePath]);
                 } else {
                     $this->logger->info('Cache purge worked now for '.$relativePath);
@@ -867,7 +869,7 @@ class V2Dumper
             return false;
         }
 
-        $this->statsd->increment('packagist.metadata_cdn_purge_fail', 1, 1, ['reason' => 'verify_error']);
+        $this->statsd->increment('packagist.metadata_cdn_purge_fail', tags: ['reason' => 'verify_error']);
         $this->logger->warning('Failed verifying CDN file: '.$relativePath, ['file' => $relativePath, 'exception' => $e]);
 
         return true;
@@ -889,7 +891,7 @@ class V2Dumper
                 if ($retries === 0) {
                     throw $e;
                 }
-                sleep(1);
+                $this->clock->sleep(1);
                 $this->httpClient->reset();
             }
         } while ($retries-- > 0);

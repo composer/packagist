@@ -15,7 +15,7 @@
     {% if display.link != display.previousLink %}
         <li>Link: {{ display.previousLink ?: '(none)' }} &rarr; {{ display.link ?: '(none)' }}</li>
     {% endif %}
-    {% if is_granted('ROLE_FILTER_LIST_ADMIN') and display.internalNote != display.previousInternalNote %}
+    {% if is_granted('ROLE_ADMIN_FILTER_LISTS') and display.internalNote != display.previousInternalNote %}
         <li>{{ log.adminOnly('Internal note: ' ~ (display.previousInternalNote ?: '(none)') ~ ' → ' ~ (display.internalNote ?: '(none)')) }}</li>
     {% endif %}
 </ul>

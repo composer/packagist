@@ -2,12 +2,11 @@
 
 {% block title %}Teams - {{ organization.displayName }} - {{ parent() }}{% endblock %}
 
-{% set orgActions = enum('App\\Security\\Voter\\OrganizationActions') %}
-{% set canCreateTeam = is_granted(orgActions.CreateTeam.value, organization) %}
-{% set canRenameTeam = is_granted(orgActions.RenameTeam.value, organization) %}
-{% set canDeleteTeam = is_granted(orgActions.DeleteTeam.value, organization) %}
-{% set canAddTeamMember = is_granted(orgActions.AddTeamMember.value, organization) %}
-{% set canRemoveTeamMember = is_granted(orgActions.RemoveTeamMember.value, organization) %}
+{% set canCreateTeam = is_granted_or_confirmable(organization_action('create_team'), organization) %}
+{% set canRenameTeam = is_granted_or_confirmable(organization_action('rename_team'), organization) %}
+{% set canDeleteTeam = is_granted_or_confirmable(organization_action('delete_team'), organization) %}
+{% set canAddTeamMember = is_granted_or_confirmable(organization_action('add_team_member'), organization) %}
+{% set canRemoveTeamMember = is_granted_or_confirmable(organization_action('remove_team_member'), organization) %}
 
 {% block org_content %}
     <h3 class="title clearfix">

@@ -49,6 +49,8 @@ use App\Model\PackageManager;
 use App\Model\ProviderManager;
 use App\Package\PackageListCache;
 use App\Package\VersionConstraintMatcher;
+use App\Security\AdvancedAccountProtection\AdvancedAccountProtection;
+use App\Security\Voter\AdminActions;
 use App\Security\Voter\PackageActions;
 use App\SecurityAdvisory\GitHubRepositorySecurityAdvisoriesSource;
 use App\Service\GitHubUserMigrationWorker;
@@ -94,6 +96,7 @@ use Symfony\Component\Routing\RouterInterface;
 use Symfony\Component\Security\Core\Exception\AccessDeniedException;
 use Symfony\Component\Security\Csrf\CsrfTokenManagerInterface;
 use Symfony\Component\Security\Http\Attribute\CurrentUser;
+use Symfony\Component\Security\Http\Attribute\IsCsrfTokenValid;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 use Symfony\Component\Validator\ConstraintViolation;
 use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
@@ -130,7 +133,7 @@ class PackageController extends Controller
     ) {
     }
 
-    #[Route(path: '/packages/', name: 'allPackages')]
+    #[Route(path: '/packages/', name: 'allPackages', methods: ['GET'])]
     public function allAction(): RedirectResponse
     {
         return $this->redirectToRoute('browse', [], Response::HTTP_MOVED_PERMANENTLY);
@@ -313,6 +316,7 @@ class PackageController extends Controller
         return new JsonResponse(['actions' => array_values($actions), 'timestamp' => $now]);
     }
 
+    #[IsGranted(PackageActions::Create->value)]
     #[Route(path: '/packages/submit', name: 'submit')]
     public function submitPackageAction(Request $req, GitHubUserMigrationWorker $githubUserMigrationWorker, RouterInterface $router, LoggerInterface $logger, MailerInterface $mailer, string $mailFromEmail, #[CurrentUser] User $user): Response
     {
@@ -363,6 +367,7 @@ class PackageController extends Controller
         return $this->render('package/submit_package.html.twig', ['form' => $form, 'page' => 'submit']);
     }
 
+    #[IsGranted(PackageActions::Create->value)]
     #[Route(path: '/packages/fetch-info', name: 'submit.fetch_info', defaults: ['_format' => 'json'])]
     public function fetchInfoAction(Request $req, RouterInterface $router, #[CurrentUser] User $user): JsonResponse
     {
@@ -417,7 +422,7 @@ class PackageController extends Controller
         return new JsonResponse(['status' => 'error', 'reason' => 'No data posted.']);
     }
 
-    #[Route(path: '/packages/{vendor}/', name: 'view_vendor', requirements: ['vendor' => '[A-Za-z0-9_.-]+'])]
+    #[Route(path: '/packages/{vendor}/', name: 'view_vendor', methods: ['GET'], requirements: ['vendor' => '[A-Za-z0-9_.-]+'])]
     public function viewVendorAction(string $vendor): Response
     {
         $packages = $this->getEM()
@@ -526,14 +531,11 @@ class PackageController extends Controller
         ]);
     }
 
-    #[IsGranted('ROLE_DISABLE_PACKAGES')]
+    #[IsGranted(AdminActions::FreezePackage->value)]
+    #[IsCsrfTokenValid('unfreeze', tokenKey: 'token')]
     #[Route(path: '/package/{name}/unfreeze', name: 'unfreeze_package', requirements: ['name' => Package::PACKAGE_NAME_REGEX], defaults: ['_format' => 'html'], methods: ['POST'])]
     public function unfreezePackageAction(Request $req, string $name): Response
     {
-        if (!$this->isCsrfTokenValid('unfreeze', $req->request->getString('token'))) {
-            throw new BadRequestHttpException('Invalid CSRF token');
-        }
-
         $package = $this->getPackageByName($req, $name);
         if ($package instanceof Response) {
             return $package;
@@ -544,14 +546,11 @@ class PackageController extends Controller
         return $this->redirectToRoute('view_package', ['name' => $package->getName()]);
     }
 
-    #[IsGranted('ROLE_DISABLE_PACKAGES')]
+    #[IsGranted(AdminActions::FreezePackage->value)]
+    #[IsCsrfTokenValid('freeze', tokenKey: 'token')]
     #[Route(path: '/package/{name}/freeze', name: 'freeze_package', requirements: ['name' => Package::PACKAGE_NAME_REGEX], defaults: ['_format' => 'html'], methods: ['POST'])]
     public function freezePackageAction(Request $req, string $name, #[CurrentUser] User $user): Response
     {
-        if (!$this->isCsrfTokenValid('freeze', $req->request->getString('token'))) {
-            throw new BadRequestHttpException('Invalid CSRF token');
-        }
-
         $package = $this->getPackageByName($req, $name);
         if ($package instanceof Response) {
             return $package;
@@ -578,7 +577,7 @@ class PackageController extends Controller
     }
 
     #[Route(path: '/packages/{name}.{_format}', name: 'view_package', requirements: ['name' => Package::LENIENT_PACKAGE_NAME_REGEX, '_format' => '(json)'], defaults: ['_format' => 'html'], methods: ['GET'])]
-    public function viewPackageAction(Request $req, string $name, CsrfTokenManagerInterface $csrfTokenManager, LoggerInterface $logger, #[CurrentUser] ?User $user = null): Response
+    public function viewPackageAction(Request $req, string $name, CsrfTokenManagerInterface $csrfTokenManager, LoggerInterface $logger, AdvancedAccountProtection $advancedAccountProtection, #[CurrentUser] ?User $user = null): Response
     {
         if (!Killswitch::isEnabled(Killswitch::PAGES_ENABLED)) {
             return new Response('This page is temporarily disabled, please come back later.', Response::HTTP_BAD_GATEWAY);
@@ -802,6 +801,7 @@ class PackageController extends Controller
 
             $data['listsFlaggingVersionsAsMalware'] = [];
             $data['listsFlaggingDeletedVersionsAsMalware'] = [];
+            $data['showDeletedMalwareNotice'] = false;
             $data['deletedMalwareNoticeExpiresAt'] = null;
             $data['hasVersionsFlaggedAsMalware'] = [];
             $lastFlaggedVersionDeletedAt = null;
@@ -827,8 +827,13 @@ class PackageController extends Controller
             // Any deletion counts, including tags removed upstream by whoever controls the repo,
             // so keep a softer notice up for a while rather than clearing the warning instantly.
             if (!$data['listsFlaggingVersionsAsMalware'] && null !== $lastFlaggedVersionDeletedAt) {
+                $latestStable = array_find($versions, static fn (VersionListItem $v): bool => 'stable' === VersionParser::parseStability($v->getNormalizedVersion()));
                 $expiresAt = $lastFlaggedVersionDeletedAt->modify('+'.self::DELETED_MALWARE_NOTICE_DAYS.' days');
-                if ($expiresAt > new \DateTimeImmutable()) {
+                // without a newer stable release the deleted malware is still the latest one people saw, so the notice does not expire
+                if (null !== $latestStable && isset($data['hasVersionsFlaggedAsMalware'][$latestStable->getId()])) {
+                    $data['showDeletedMalwareNotice'] = true;
+                } elseif ($expiresAt > new \DateTimeImmutable()) {
+                    $data['showDeletedMalwareNotice'] = true;
                     $data['deletedMalwareNoticeExpiresAt'] = $expiresAt;
                 }
             }
@@ -837,19 +842,22 @@ class PackageController extends Controller
             // is not free - createView() on the remove-maintainer form materialises an EntityType
             // choice list with a DB query - so visitors who cannot see a form must not pay for it.
             $maintainerCount = $package->getMaintainers()->count();
-            $data['addMaintainerForm'] = $maintainerCount < Package::MAX_MAINTAINERS && $this->isGranted(PackageActions::AddMaintainer->value, $package)
+            $data['addMaintainerForm'] = $maintainerCount < Package::MAX_MAINTAINERS && $advancedAccountProtection->isGrantedOrConfirmable(PackageActions::AddMaintainer, $package)
                 ? $this->createAddMaintainerForm($package)->createView() : null;
-            $data['removeMaintainerForm'] = $maintainerCount > 1 && $this->isGranted(PackageActions::RemoveMaintainer->value, $package)
+            $data['removeMaintainerForm'] = $maintainerCount > 1 && $advancedAccountProtection->isGrantedOrConfirmable(PackageActions::RemoveMaintainer, $package)
                 ? $this->createRemoveMaintainerForm($package)->createView() : null;
-            $data['transferPackageForm'] = $this->isGranted(PackageActions::TransferPackage->value, $package)
+            $data['transferPackageForm'] = $advancedAccountProtection->isGrantedOrConfirmable(PackageActions::TransferPackage, $package)
                 ? $this->createTransferPackageForm($package)->createView() : null;
-            $data['deleteForm'] = $this->isGranted(PackageActions::Delete->value, $package)
+            $data['deleteForm'] = $advancedAccountProtection->isGrantedOrConfirmable(PackageActions::Delete, $package)
                 ? $this->createDeletePackageForm($package)->createView() : null;
+            // maintainers past the download limit still get a Delete entry, which explains the support route
+            $data['deleteBlocked'] = $data['deleteForm'] === null && $user !== null && $package->isMaintainer($user);
         } else {
             $data['hasVersionSecurityAdvisories'] = [];
             $data['hasVersionsFlaggedAsMalware'] = [];
             $data['listsFlaggingVersionsAsMalware'] = [];
             $data['listsFlaggingDeletedVersionsAsMalware'] = [];
+            $data['showDeletedMalwareNotice'] = false;
             $data['deletedMalwareNoticeExpiresAt'] = null;
         }
 
@@ -857,12 +865,12 @@ class PackageController extends Controller
         // (delete, recover, admin-delete, hide) are gated independently by voter grants on the
         // template side; collapsing the token to one value avoids generating and shipping four
         // separate tokens to the page.
-        $data['canDeleteVersion'] = $this->isGranted(PackageActions::DeleteVersion->value, $package);
+        $data['canDeleteVersion'] = $advancedAccountProtection->isGrantedOrConfirmable(PackageActions::DeleteVersion, $package);
         // The admin-delete reason prompt is only meaningful when the actor is not a maintainer of
         // this package — for admin-maintainers, the basic delete flow already attributes the action
         // to them as a maintainer.
-        $data['canAdminDeleteVersion'] = !$package->isMaintainer($user) && $this->isGranted(PackageActions::AdminDeleteVersion->value, $package);
-        $data['canHideVersion'] = $this->isGranted(PackageActions::HideVersion->value, $package);
+        $data['canAdminDeleteVersion'] = !$package->isMaintainer($user) && $advancedAccountProtection->isGrantedOrConfirmable(PackageActions::AdminDeleteVersion, $package);
+        $data['canHideVersion'] = $advancedAccountProtection->isGrantedOrConfirmable(PackageActions::HideVersion, $package);
         if ($data['canDeleteVersion'] || $data['canAdminDeleteVersion'] || $data['canHideVersion']) {
             $data['manageVersionsCsrfToken'] = $csrfTokenManager->getToken('manage_versions');
         }
@@ -1023,8 +1031,9 @@ class PackageController extends Controller
         return $resp;
     }
 
+    #[IsCsrfTokenValid('manage_versions')]
     #[Route(path: '/versions/{versionId}', name: 'delete_version', requirements: ['versionId' => Requirement::DIGITS], methods: ['DELETE'])]
-    public function deletePackageVersionAction(Request $req, int $versionId, #[CurrentUser] User $user): Response
+    public function deletePackageVersionAction(int $versionId, #[CurrentUser] User $user): Response
     {
         $repo = $this->getEM()->getRepository(Version::class);
 
@@ -1036,10 +1045,6 @@ class PackageController extends Controller
         $package = $version->getPackage();
 
         $this->denyAccessUnlessGranted(PackageActions::DeleteVersion->value, $package, 'No permission to delete versions');
-
-        if (!$this->isCsrfTokenValid('manage_versions', $req->request->getString('_token'))) {
-            throw new AccessDeniedException('Invalid CSRF token');
-        }
 
         // Dev branches track a moving target; allow permanent deletion.
         // Stable versions are immutable snapshots and are only soft-deleted here, so they can be
@@ -1066,6 +1071,7 @@ class PackageController extends Controller
         return new JsonResponse(['softDeleted' => $softDeleted, 'deletionTitle' => $deletionTitle]);
     }
 
+    #[IsCsrfTokenValid('manage_versions')]
     #[Route(path: '/versions/{versionId}/admin-delete', name: 'admin_delete_version', requirements: ['versionId' => Requirement::DIGITS], methods: ['POST'])]
     public function adminSoftDeleteVersionAction(Request $req, int $versionId, #[CurrentUser] User $user): Response
     {
@@ -1077,10 +1083,6 @@ class PackageController extends Controller
         }
 
         $this->denyAccessUnlessGranted(PackageActions::AdminDeleteVersion->value, $version->getPackage(), 'No permission to admin-delete versions');
-
-        if (!$this->isCsrfTokenValid('manage_versions', $req->request->getString('_token'))) {
-            throw new AccessDeniedException('Invalid CSRF token');
-        }
 
         $reasonText = trim($req->request->getString('reason')) ?: null;
         $internalReasonText = trim($req->request->getString('internalReason')) ?: null;
@@ -1095,6 +1097,7 @@ class PackageController extends Controller
         return new JsonResponse(['softDeleted' => true, 'deletionTitle' => $deletionTitle]);
     }
 
+    #[IsCsrfTokenValid('manage_versions')]
     #[Route(path: '/versions/{versionId}/admin-hide', name: 'admin_hide_version', requirements: ['versionId' => Requirement::DIGITS], methods: ['POST'])]
     public function adminHideVersionAction(Request $req, int $versionId, #[CurrentUser] User $user): Response
     {
@@ -1106,10 +1109,6 @@ class PackageController extends Controller
         }
 
         $this->denyAccessUnlessGranted(PackageActions::HideVersion->value, $version->getPackage(), 'No permission to hide versions');
-
-        if (!$this->isCsrfTokenValid('manage_versions', $req->request->getString('_token'))) {
-            throw new AccessDeniedException('Invalid CSRF token');
-        }
 
         // Admins may hide a version that is already soft-deleted as gone-from-upstream or
         // maintainer-pulled, without recovering it first. Admin-pulled rows already carry a
@@ -1131,8 +1130,9 @@ class PackageController extends Controller
         return new JsonResponse(['softDeleted' => true, 'deletionTitle' => $deletionTitle, 'deletionIcon' => 'bi-eye-slash-fill']);
     }
 
+    #[IsCsrfTokenValid('manage_versions')]
     #[Route(path: '/versions/{versionId}/recover', name: 'recover_version', requirements: ['versionId' => Requirement::DIGITS], methods: ['POST'])]
-    public function recoverPackageVersionAction(Request $req, int $versionId, #[CurrentUser] User $user): Response
+    public function recoverPackageVersionAction(int $versionId, #[CurrentUser] User $user): Response
     {
         $repo = $this->getEM()->getRepository(Version::class);
         try {
@@ -1143,10 +1143,6 @@ class PackageController extends Controller
         $package = $version->getPackage();
 
         $this->denyAccessUnlessGranted(PackageActions::RecoverVersion->value, $package, 'No permission to recover versions');
-
-        if (!$this->isCsrfTokenValid('manage_versions', $req->request->getString('_token'))) {
-            throw new AccessDeniedException('Invalid CSRF token');
-        }
 
         // Per-reason recovery: admins can recover anything; maintainers can only recover what they
         // (or the auto-missing flow) created. AdminDeleted rows stay locked unless an admin acts.
@@ -1243,6 +1239,20 @@ class PackageController extends Controller
         }
 
         return new Response('Invalid form input', Response::HTTP_BAD_REQUEST);
+    }
+
+    #[Route(path: '/packages/{name:package}/delete', name: 'delete_package_blocked', requirements: ['name' => Package::PACKAGE_NAME_REGEX], methods: ['GET'])]
+    public function deletePackageBlockedAction(#[MapEntity] Package $package, AdvancedAccountProtection $advancedAccountProtection, #[CurrentUser] User $user): Response
+    {
+        if (!$package->isMaintainer($user)) {
+            throw $this->createAccessDeniedException();
+        }
+
+        if ($advancedAccountProtection->isGrantedOrConfirmable(PackageActions::Delete, $package)) {
+            return $this->redirectToRoute('view_package', ['name' => $package->getName()]);
+        }
+
+        return $this->render('package/delete_blocked.html.twig', ['package' => $package], new Response(status: Response::HTTP_FORBIDDEN));
     }
 
     #[Route(path: '/packages/{name:package}/maintainers/', name: 'add_maintainer', requirements: ['name' => Package::PACKAGE_NAME_REGEX])]
@@ -1399,8 +1409,6 @@ class PackageController extends Controller
         if ($form->isSubmitted() && $form->isValid()) {
             // Force updating of packages once the package is viewed after the redirect.
             $package->setCrawledAt(null);
-            // Reset remoteId as if the URL changes we expect possibly a different id and that's ok
-            $package->setRemoteId(null);
 
             $em = $this->getEM();
             $em->persist($package);
@@ -1493,7 +1501,7 @@ class PackageController extends Controller
         return $this->redirectToRoute('view_package', ['name' => $package->getName()]);
     }
 
-    #[Route(path: '/packages/{name}/stats.{_format}', name: 'view_package_stats', requirements: ['name' => Package::PACKAGE_NAME_REGEX, '_format' => '(json)'], defaults: ['_format' => 'html'])]
+    #[Route(path: '/packages/{name}/stats.{_format}', name: 'view_package_stats', methods: ['GET'], requirements: ['name' => Package::PACKAGE_NAME_REGEX, '_format' => '(json)'], defaults: ['_format' => 'html'])]
     public function statsAction(Request $req, string $name): Response
     {
         if (!Killswitch::isEnabled(Killswitch::DOWNLOADS_ENABLED)) {
@@ -1546,7 +1554,7 @@ class PackageController extends Controller
         return $this->render('package/stats.html.twig', $data);
     }
 
-    #[Route(path: '/packages/{name:package}/php-stats.{_format}', name: 'view_package_php_stats', requirements: ['name' => Package::PACKAGE_NAME_REGEX, '_format' => '(json)'], defaults: ['_format' => 'html'])]
+    #[Route(path: '/packages/{name:package}/php-stats.{_format}', name: 'view_package_php_stats', methods: ['GET'], requirements: ['name' => Package::PACKAGE_NAME_REGEX, '_format' => '(json)'], defaults: ['_format' => 'html'])]
     public function phpStatsAction(Request $req, #[MapEntity] Package $package): Response
     {
         if (!Killswitch::isEnabled(Killswitch::DOWNLOADS_ENABLED)) {
@@ -1618,7 +1626,7 @@ class PackageController extends Controller
         return $this->render('package/php_stats.html.twig', $data);
     }
 
-    #[Route(path: '/packages/{name}/php-stats/{type}/{version}.json', name: 'version_php_stats', requirements: ['name' => Package::PACKAGE_NAME_REGEX, 'type' => 'platform|effective', 'version' => Requirement::CATCH_ALL])]
+    #[Route(path: '/packages/{name}/php-stats/{type}/{version}.json', name: 'version_php_stats', methods: ['GET'], requirements: ['name' => Package::PACKAGE_NAME_REGEX, 'type' => 'platform|effective', 'version' => Requirement::CATCH_ALL])]
     public function versionPhpStatsAction(Request $req, string $name, string $type, string $version): JsonResponse
     {
         if (!Killswitch::isEnabled(Killswitch::DOWNLOADS_ENABLED)) {
@@ -1731,7 +1739,7 @@ class PackageController extends Controller
         return $response;
     }
 
-    #[Route(path: '/packages/{name}/dependents.{_format}', name: 'view_package_dependents', requirements: ['name' => Package::PACKAGE_NAME_OR_EXT_REGEX, '_format' => '(html|json)'], defaults: ['_format' => 'html'])]
+    #[Route(path: '/packages/{name}/dependents.{_format}', name: 'view_package_dependents', methods: ['GET'], requirements: ['name' => Package::PACKAGE_NAME_OR_EXT_REGEX, '_format' => '(html|json)'], defaults: ['_format' => 'html'])]
     public function dependentsAction(Request $req, LoggerInterface $logger, string $name): Response
     {
         if (!Killswitch::isEnabled(Killswitch::LINKS_ENABLED)) {
@@ -1929,7 +1937,7 @@ class PackageController extends Controller
         return $this->render('package/dependents.html.twig', $data);
     }
 
-    #[Route(path: '/packages/{name}/suggesters.{_format}', name: 'view_package_suggesters', requirements: ['name' => Package::PACKAGE_NAME_OR_EXT_REGEX, '_format' => '(html|json)'], defaults: ['_format' => 'html'])]
+    #[Route(path: '/packages/{name}/suggesters.{_format}', name: 'view_package_suggesters', methods: ['GET'], requirements: ['name' => Package::PACKAGE_NAME_OR_EXT_REGEX, '_format' => '(html|json)'], defaults: ['_format' => 'html'])]
     public function suggestersAction(Request $req, LoggerInterface $logger, string $name): Response
     {
         if (!Killswitch::isEnabled(Killswitch::LINKS_ENABLED)) {
@@ -2000,19 +2008,19 @@ class PackageController extends Controller
         return $this->render('package/suggesters.html.twig', $data);
     }
 
-    #[Route(path: '/packages/{name:package}/stats/all.json', name: 'package_stats', requirements: ['name' => Package::PACKAGE_NAME_REGEX])]
+    #[Route(path: '/packages/{name:package}/stats/all.json', name: 'package_stats', methods: ['GET'], requirements: ['name' => Package::PACKAGE_NAME_REGEX])]
     public function overallStatsAction(Request $req, #[MapEntity] Package $package): JsonResponse
     {
         return $this->computeStats($req, $package);
     }
 
-    #[Route(path: '/packages/{name:package}/stats/major/{majorVersion}.json', name: 'major_version_stats', requirements: ['name' => Package::PACKAGE_NAME_REGEX, 'majorVersion' => '(all|[0-9]+?)'])]
+    #[Route(path: '/packages/{name:package}/stats/major/{majorVersion}.json', name: 'major_version_stats', methods: ['GET'], requirements: ['name' => Package::PACKAGE_NAME_REGEX, 'majorVersion' => '(all|[0-9]+?)'])]
     public function majorVersionStatsAction(Request $req, #[MapEntity] Package $package, string $majorVersion): JsonResponse
     {
         return $this->computeStats($req, $package, null, $majorVersion);
     }
 
-    #[Route(path: '/packages/{name:package}/stats/{version}.json', name: 'version_stats', requirements: ['name' => Package::PACKAGE_NAME_REGEX, 'version' => '.+?'])]
+    #[Route(path: '/packages/{name:package}/stats/{version}.json', name: 'version_stats', methods: ['GET'], requirements: ['name' => Package::PACKAGE_NAME_REGEX, 'version' => '.+?'])]
     public function versionStatsAction(Request $req, #[MapEntity] Package $package, string $version): JsonResponse
     {
         $normalizer = new VersionParser();
@@ -2122,7 +2130,7 @@ class PackageController extends Controller
         return $response;
     }
 
-    #[Route(path: '/packages/{name}/advisories', name: 'view_package_advisories', requirements: ['name' => Package::PACKAGE_NAME_OR_EXT_REGEX])]
+    #[Route(path: '/packages/{name}/advisories', name: 'view_package_advisories', methods: ['GET'], requirements: ['name' => Package::PACKAGE_NAME_OR_EXT_REGEX])]
     public function securityAdvisoriesAction(Request $request, string $name): Response
     {
         /** @var SecurityAdvisoryRepository $repo */
@@ -2168,21 +2176,16 @@ class PackageController extends Controller
 
     // GitHub does not report every advisory change to the update check, so maintainers can force a fetch
     #[IsGranted('ROLE_USER')]
+    #[IsCsrfTokenValid('fetch_advisories', tokenKey: 'token')]
     #[Route(path: '/packages/{name}/advisories/fetch', name: 'fetch_package_advisories', requirements: ['name' => Package::PACKAGE_NAME_REGEX], methods: ['POST'])]
     public function fetchSecurityAdvisoriesAction(Request $req, string $name): Response
     {
-        if (!$this->isCsrfTokenValid('fetch_advisories', $req->request->getString('token'))) {
-            throw new BadRequestHttpException('Invalid CSRF token');
-        }
-
         $package = $this->getPackageByName($req, $name);
         if ($package instanceof Response) {
             return $package;
         }
 
-        if (!$this->isGranted(PackageActions::Update->value, $package)) {
-            throw new AccessDeniedException();
-        }
+        $this->denyAccessUnlessGranted(PackageActions::Update->value, $package);
 
         if ($package->isFrozen()) {
             $this->addFlash('error', 'Advisories cannot be fetched for a frozen package.');
@@ -2199,7 +2202,7 @@ class PackageController extends Controller
         return $this->redirectToRoute('view_package', ['name' => $package->getName()]);
     }
 
-    #[Route(path: '/security-advisories/', name: 'security_advisories')]
+    #[Route(path: '/security-advisories/', name: 'security_advisories', methods: ['GET', 'POST'])]
     public function securityAdvisoriesIndexAction(Request $request): Response
     {
         $id = $request->request->getString('id');
@@ -2210,7 +2213,7 @@ class PackageController extends Controller
         return $this->render('web/security_advisories.html.twig');
     }
 
-    #[Route(path: '/security-advisories/{id}', name: 'view_advisory')]
+    #[Route(path: '/security-advisories/{id}', name: 'view_advisory', methods: ['GET'])]
     public function securityAdvisoryAction(Request $request, string $id): Response
     {
         $repo = $this->getEM()->getRepository(SecurityAdvisory::class);
@@ -2239,7 +2242,7 @@ class PackageController extends Controller
      */
     private function filterVisibleAdvisories(array $advisories): array
     {
-        $isAdmin = $this->isGranted('ROLE_SECURITY_ADVISORY_ADMIN');
+        $isAdmin = $this->isGranted('ROLE_ADMIN_SECURITY_ADVISORIES');
         $canEdit = [];
 
         return array_values(array_filter($advisories, function (SecurityAdvisory $advisory) use ($isAdmin, &$canEdit): bool {
@@ -2257,7 +2260,7 @@ class PackageController extends Controller
         }));
     }
 
-    #[Route(path: '/packages/{name}/filter-lists/{list}/', name: 'view_package_filter_lists', requirements: ['name' => Package::PACKAGE_NAME_OR_EXT_REGEX, 'list' => new EnumRequirement(FilterLists::class)])]
+    #[Route(path: '/packages/{name}/filter-lists/{list}/', name: 'view_package_filter_lists', methods: ['GET'], requirements: ['name' => Package::PACKAGE_NAME_OR_EXT_REGEX, 'list' => new EnumRequirement(FilterLists::class)])]
     public function filterListsAction(Request $request, string $name, FilterLists $list): Response
     {
         /** @var FilterListEntryRepository $repo */

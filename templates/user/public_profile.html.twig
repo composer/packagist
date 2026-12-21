@@ -84,18 +84,38 @@
                         <span class="badge bg-secondary">No</span>
                     {% endif %}
                 </dd>
+
+                <dt>Beta Access:</dt>
+                <dd>
+                    {% set hasBetaRole = user.hasRole('ROLE_BETA_USER') %}
+                    {% if is_granted_for_user(user, 'ROLE_BETA_USER') %}
+                        <span class="badge bg-success" data-test="beta-access-badge">Yes</span>
+                        {% if not hasBetaRole %}<span class="text-muted">(through their other roles)</span>{% endif %}
+                    {% else %}
+                        <span class="badge bg-secondary" data-test="beta-access-badge">No</span>
+                    {% endif %}
+                    {% if is_granted_or_confirmable('admin_manage_beta_access') and (hasBetaRole or not is_granted_for_user(user, 'ROLE_BETA_USER')) %}
+                        <form class="d-inline" action="{{ path('admin_user_beta_access', {name: user.username}) }}" method="POST" data-test="beta-access-form">
+                            <input type="hidden" name="_token" value="{{ csrf_token('beta_access') }}">
+                            <input type="hidden" name="grant" value="{{ hasBetaRole ? '0' : '1' }}">
+                            - <button type="submit" class="link-button">{{ hasBetaRole ? 'Remove' : 'Grant' }}</button>
+                        </form>
+                    {% endif %}
+                </dd>
             </dl>
         </div>
 
         <div class="col-lg-6">
             <h4>Update Email Address</h4>
             <p class="help-block">Current email: {{ user.email }}</p>
+            {% if adminEmailForm is defined %}
             {{ form_start(adminEmailForm) }}
                 <div class="form-group">
                     {{ form_widget(adminEmailForm.email, {'attr': {'class': 'form-control', 'placeholder': 'New email address'}}) }}
                 </div>
                 <button type="submit" class="btn btn-primary">Update Email</button>
             {{ form_end(adminEmailForm) }}
+            {% endif %}
         </div>
     </div>
 {% endif %}

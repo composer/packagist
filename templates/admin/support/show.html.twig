@@ -13,7 +13,7 @@
                     <span class="badge {{ supportRequest.status.badgeClass }}">{{ supportRequest.status.label }}</span>
                 </h2>
                 <p>
-                    From <a href="{{ path('user_profile', {name: supportRequest.user.username}) }}">{{ supportRequest.user.username }}</a>
+                    From <a href="{{ path('user_profile', {name: supportRequest.user.username}) }}">{{ supportRequest.user.username }}</a> {{ packagist.aapBadge(supportRequest.user) }}
                     filed {{ packagist.date(supportRequest.createdAt) }}.
                     {% if supportRequest.type.value == 'lost_totp' %}
                         <a href="{{ path('user_totp_configure', {name: supportRequest.user.username}) }}">Inspect their authenticator app settings</a>
@@ -356,7 +356,12 @@
                         <li>Request IP matches recent account activity: <strong>{{ ipKnown ? 'yes' : 'no' }}</strong></li>
                     {% endif %}
                     {% if is_granted('ROLE_AUDITOR') and supportRequest.ip %}
-                        <li>Requested from <code>{{ supportRequest.ip }}</code></li>
+                        <li>
+                            Requested from <code>{{ supportRequest.ip }}</code>
+                            {% if ipLocation ?? null %}
+                                ({{ ipLocation.country }}{% if ipLocation.asName %}, <span title="{{ ipLocation.asn }}">{{ ipLocation.asName }}</span>{% endif %})
+                            {% endif %}
+                        </li>
                     {% endif %}
                 </ul>
 

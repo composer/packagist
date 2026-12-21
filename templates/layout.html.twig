@@ -56,6 +56,19 @@
                 <i class="bi bi-x-lg banner-close" data-banner-id="composer1eol"></i>
             </section>
             {% endif %}
+            {# Turning it on requires two keys, but a protected account may go down to one #}
+            {% if app.user and app.user.hasAdvancedAccountProtection and app.request.attributes.get('_route') not in ['advanced_account_protection', 'advanced_account_protection_confirm'] %}
+                {% set authenticators = advanced_account_protection_authenticators(app.user) %}
+                {% if authenticators|length < 2 %}
+                <section class="banner alert-warning" role="alert">
+                    {% if authenticators is empty %}
+                        No usable security key left. <a href="{{ path('advanced_account_protection') }}">See what to do</a>
+                    {% else %}
+                        Only one security key left. <a href="{{ path('advanced_account_protection') }}">Add another</a>
+                    {% endif %}
+                </section>
+                {% endif %}
+            {% endif %}
             <nav class="container">
                 <div class="navbar navbar-expand-md" role="navigation">
                     {%- if heroMode and not heroCollapsed %}
@@ -83,17 +96,17 @@
                             </li>
                         {%- if app.user %}
                             <li class="nav-user d-none d-md-block">
-                                <section>
-                                    <a class="username-link" title="{{ app.user.username }}" aria-label="{{ 'menu.profile'|trans }}: {{ app.user.username }}" href="{{ path('my_profile') }}"><span class="icon-user" aria-hidden="true"></span>{{ app.user.username }}</a>
+                                <section class="nav-user-account">
+                                    <button type="button" class="username-link" title="{{ app.user.username }}" aria-label="{{ 'menu.account_menu'|trans }}: {{ app.user.username }}" aria-expanded="false" aria-controls="nav-user-menu"><span class="icon-user" aria-hidden="true"></span>{{ app.user.username }}</button>
 
-                                    <section class="nav-user-menu">
-                                        {{ knp_menu_render('user_menu', {'allow_safe_labels': true, 'depth': 1}) }}
+                                    <section class="nav-user-menu" id="nav-user-menu">
+                                        {{ knp_menu_render('user_menu', {template: 'menu/nested.html.twig', allow_safe_labels: true, depth: 2, collapsible: 'nav-user-menu'}) }}
                                     </section>
                                 </section>
                             </li>
                             <li class="mobile-account-menu d-md-none">
                                 <span class="mobile-account-heading"><span class="icon-user" aria-hidden="true"></span>{{ app.user.username }}</span>
-                                {{ knp_menu_render('user_menu', {'allow_safe_labels': true, 'depth': 1}) }}
+                                {{ knp_menu_render('user_menu', {template: 'menu/nested.html.twig', allow_safe_labels: true, depth: 2, collapsible: 'mobile-account-menu'}) }}
                             </li>
                         {%- else %}
                             <li>

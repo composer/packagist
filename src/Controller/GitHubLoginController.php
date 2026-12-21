@@ -15,7 +15,9 @@ namespace App\Controller;
 use App\Entity\AuditRecord;
 use App\Entity\User;
 use App\Security\UserNotifier;
+use App\Security\Voter\AccountActions;
 use App\Service\Scheduler;
+use GuzzleHttp\Exception\GuzzleException;
 use KnpU\OAuth2ClientBundle\Client\ClientRegistry;
 use KnpU\OAuth2ClientBundle\Client\Provider\GithubClient;
 use KnpU\OAuth2ClientBundle\Exception\InvalidStateException;
@@ -23,17 +25,18 @@ use League\OAuth2\Client\Provider\Exception\IdentityProviderException;
 use League\OAuth2\Client\Provider\GithubResourceOwner;
 use League\OAuth2\Client\Token\AccessToken;
 use Symfony\Component\HttpFoundation\RedirectResponse;
-use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
-use Symfony\Component\Security\Csrf\CsrfTokenManagerInterface;
 use Symfony\Component\Security\Http\Attribute\CurrentUser;
+use Symfony\Component\Security\Http\Attribute\IsCsrfTokenValid;
+use Symfony\Component\Security\Http\Attribute\IsGranted;
 
 class GitHubLoginController extends Controller
 {
     /**
      * Link to this controller to start the "connect" process
      */
+    #[IsGranted(AccountActions::ConnectGitHub->value)]
     #[Route(path: '/connect/github', name: 'connect_github_start')]
     public function connect(ClientRegistry $clientRegistry): RedirectResponse
     {
@@ -56,6 +59,7 @@ class GitHubLoginController extends Controller
      * Link to this controller to start the "connect" process
      */
     #[Route(path: '/login/github', name: 'login_github_start')]
+    #[IsGranted('PUBLIC_ACCESS')]
     public function login(ClientRegistry $clientRegistry): RedirectResponse
     {
         return $clientRegistry
@@ -73,6 +77,7 @@ class GitHubLoginController extends Controller
      * because this is the "redirect_route" you configured
      * in config/packages/knpu_oauth2_client.yaml
      */
+    #[IsGranted(AccountActions::ConnectGitHub->value)]
     #[Route(path: '/connect/github/check', name: 'connect_github_check')]
     public function connectCheck(ClientRegistry $clientRegistry, Scheduler $scheduler, UserNotifier $userNotifier, #[CurrentUser] User $user): RedirectResponse
     {
@@ -124,6 +129,8 @@ class GitHubLoginController extends Controller
             $this->addFlash('success', 'You have connected your GitHub account ('.$githubNickname.') to your Packagist.org account.');
         } catch (IdentityProviderException|InvalidStateException $e) {
             $this->addFlash('error', 'Failed OAuth Login: '.$e->getMessage());
+        } catch (\UnexpectedValueException|GuzzleException) {
+            $this->addFlash('error', 'GitHub did not respond as expected, please try connecting your account again in a moment.');
         }
 
         return $this->redirectToRoute('edit_profile');
@@ -135,17 +142,16 @@ class GitHubLoginController extends Controller
      * in config/packages/knpu_oauth2_client.yaml
      */
     #[Route(path: '/login/github/check', name: 'login_github_check', defaults: ['_format' => 'html'])]
+    #[IsGranted('PUBLIC_ACCESS')]
     public function loginCheck(ClientRegistry $clientRegistry): void
     {
     }
 
+    #[IsGranted(AccountActions::DisconnectGitHub->value)]
+    #[IsCsrfTokenValid('unlink_github', tokenKey: 'token')]
     #[Route(path: '/oauth/github/disconnect', name: 'user_github_disconnect', methods: ['POST'])]
-    public function disconnect(Request $req, CsrfTokenManagerInterface $csrfTokenManager, UserNotifier $userNotifier, #[CurrentUser] User $user): RedirectResponse
+    public function disconnect(UserNotifier $userNotifier, #[CurrentUser] User $user): RedirectResponse
     {
-        if (!$this->isCsrfTokenValid('unlink_github', $req->request->getString('token'))) {
-            throw $this->createAccessDeniedException('Invalid CSRF token');
-        }
-
         if ($user->getGithubId()) {
             $this->disconnectUser($user);
             $this->getEM()->persist($user);

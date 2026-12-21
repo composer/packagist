@@ -16,6 +16,8 @@
         <ini name="error_reporting" value="-1"/>
         <server name="APP_ENV" value="test" force="true"/>
         <server name="SHELL_VERBOSITY" value="-1"/>
+        <!-- Debug mode checks every config/source file for changes on each kernel boot, which roughly doubles the run time -->
+        <server name="APP_DEBUG" value="0"/>
     </php>
     <testsuites>
         <testsuite name="Project Test Suite">

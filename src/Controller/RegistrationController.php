@@ -30,6 +30,7 @@ use Symfony\Component\Mime\Address;
 use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Core\Exception\AuthenticationException;
+use Symfony\Component\Security\Http\Attribute\IsGranted;
 use Symfony\Component\Security\Http\Authentication\UserAuthenticatorInterface;
 
 class RegistrationController extends Controller
@@ -39,6 +40,7 @@ class RegistrationController extends Controller
     }
 
     #[Route(path: '/register/', name: 'register')]
+    #[IsGranted('PUBLIC_ACCESS')]
     public function register(Request $request, UserPasswordHasherInterface $passwordHasher, string $mailFromEmail, string $mailFromName): Response
     {
         if ($this->getUser()) {
@@ -85,6 +87,7 @@ class RegistrationController extends Controller
     }
 
     #[Route(path: '/register/check-email/{token}', name: 'register_check_email')]
+    #[IsGranted('PUBLIC_ACCESS')]
     public function checkEmailConfirmation(string $token, UserRepository $userRepository): Response
     {
         $result = $this->validateRegistrationToken($token, $userRepository);
@@ -105,6 +108,7 @@ class RegistrationController extends Controller
     }
 
     #[Route(path: '/register/resend/{token}', name: 'register_resend', methods: ['POST'])]
+    #[IsGranted('PUBLIC_ACCESS')]
     public function resendConfirmation(string $token, Request $request, UserRepository $userRepository, string $mailFromEmail, string $mailFromName): Response
     {
         $result = $this->validateRegistrationToken($token, $userRepository);
@@ -159,6 +163,7 @@ class RegistrationController extends Controller
      * @param BruteForceLoginFormAuthenticator<User> $authenticator
      */
     #[Route(path: '/register/verify', name: 'register_confirm_email')]
+    #[IsGranted('PUBLIC_ACCESS')]
     public function confirmEmail(Request $request, UserRepository $userRepository, UserChecker $userChecker, UserAuthenticatorInterface $userAuthenticator, BruteForceLoginFormAuthenticator $authenticator): Response
     {
         $id = $request->query->getInt('id');

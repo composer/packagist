@@ -16,9 +16,12 @@ use App\Entity\User;
 use App\Util\DoctrineTrait;
 use Composer\Pcre\Preg;
 use Doctrine\Persistence\ManagerRegistry;
+use GuzzleHttp\Exception\GuzzleException;
 use KnpU\OAuth2ClientBundle\Client\ClientRegistry;
 use KnpU\OAuth2ClientBundle\Client\Provider\GithubClient;
 use KnpU\OAuth2ClientBundle\Security\Authenticator\OAuth2Authenticator;
+use KnpU\OAuth2ClientBundle\Security\Exception\IdentityProviderAuthenticationException;
+use League\OAuth2\Client\Provider\Exception\IdentityProviderException;
 use League\OAuth2\Client\Provider\GithubResourceOwner;
 use Symfony\Component\HttpClient\NoPrivateNetworkHttpClient;
 use Symfony\Component\HttpFoundation\Request;
@@ -32,6 +35,7 @@ use Symfony\Component\Security\Http\Authenticator\Passport\Badge\UserBadge;
 use Symfony\Component\Security\Http\Authenticator\Passport\Passport;
 use Symfony\Component\Security\Http\Authenticator\Passport\SelfValidatingPassport;
 use Symfony\Component\Security\Http\HttpUtils;
+use Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface;
 
 class GitHubAuthenticator extends OAuth2Authenticator
 {
@@ -54,7 +58,7 @@ class GitHubAuthenticator extends OAuth2Authenticator
 
     public function authenticate(Request $request): Passport
     {
-        $accessToken = $this->fetchAccessToken($this->getGitHubClient());
+        $accessToken = $this->callGitHub(fn () => $this->fetchAccessToken($this->getGitHubClient()));
 
         // enable remember me for GH login
         $request->attributes->set('_remember_me', true);
@@ -62,7 +66,7 @@ class GitHubAuthenticator extends OAuth2Authenticator
         return new SelfValidatingPassport(
             new UserBadge($accessToken->getToken(), function () use ($request, $accessToken) {
                 /** @var GithubResourceOwner $ghUser */
-                $ghUser = $this->getGitHubClient()->fetchUserFromToken($accessToken);
+                $ghUser = $this->callGitHub(fn () => $this->getGitHubClient()->fetchUserFromToken($accessToken));
                 if (!$ghUser->getId() || $ghUser->getId() <= 0) {
                     throw new \LogicException('Failed to load info from GitHub');
                 }
@@ -78,7 +82,7 @@ class GitHubAuthenticator extends OAuth2Authenticator
                         $validToken = false;
                     }
                     // validate that the token we have on file is still correct
-                    if ($validToken && $this->httpClient->request('GET', 'https://api.github.com/user', ['headers' => ['Authorization: token '.$existingUser->getGithubToken()]])->getStatusCode() === 401) {
+                    if ($validToken && $this->callGitHub(fn () => $this->httpClient->request('GET', 'https://api.github.com/user', ['headers' => ['Authorization: token '.$existingUser->getGithubToken()]])->getStatusCode()) === 401) {
                         $validToken = false;
                     }
                     if (!$validToken) {
@@ -102,7 +106,7 @@ class GitHubAuthenticator extends OAuth2Authenticator
                 $provider = $this->getGitHubClient()->getOAuth2Provider();
                 $authRequest = $provider->getAuthenticatedRequest('GET', 'https://api.github.com/user/emails', $accessToken);
                 /** @var array<array{verified: bool, email: string, primary: bool}> $authResponse */
-                $authResponse = $provider->getParsedResponse($authRequest);
+                $authResponse = $this->callGitHub(static fn () => $provider->getParsedResponse($authRequest));
                 $email = null;
                 foreach ($authResponse as $item) {
                     if ($item['verified'] === true) {
@@ -175,6 +179,26 @@ class GitHubAuthenticator extends OAuth2Authenticator
         $session->getFlashBag()->add('warning', $message);
 
         return $this->httpUtils->createRedirectResponse($request, 'login', Response::HTTP_FOUND);
+    }
+
+    /**
+     * @template T
+     *
+     * @param callable(): T $call
+     *
+     * @return T
+     */
+    private function callGitHub(callable $call): mixed
+    {
+        try {
+            return $call();
+        } catch (\UnexpectedValueException|GuzzleException|TransportExceptionInterface $e) {
+            // league/oauth2-client throws UnexpectedValueException when GitHub answers with a non-JSON error page
+            throw new GitHubUnavailableException($e);
+        } catch (IdentityProviderException $e) {
+            // fetchAccessToken() already converts these, but the calls made from the user loader do not
+            throw new IdentityProviderAuthenticationException($e);
+        }
     }
 
     private function getGitHubClient(): GithubClient

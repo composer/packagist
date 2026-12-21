@@ -109,7 +109,9 @@ class SecurityAdvisory
     public function updateAdvisory(RemoteSecurityAdvisory $advisory): void
     {
         $source = $this->findSecurityAdvisorySource($advisory->source);
-        $source?->update($advisory);
+        if (null !== $source) {
+            $this->refreshSource($source, $advisory);
+        }
 
         $now = new \DateTimeImmutable();
 
@@ -365,6 +367,7 @@ class SecurityAdvisory
     {
         if (null === $this->getSourceRemoteId($source)) {
             $this->sources->add(new SecurityAdvisorySource($this, $remoteId, $source, $severity, $aliases));
+            $this->updatedAt = new \DateTimeImmutable();
 
             if (self::getSourcePriority($source) > self::getSourcePriority($this->source)) {
                 $this->source = $source;
@@ -416,11 +419,19 @@ class SecurityAdvisory
         $this->updatedAt = new \DateTimeImmutable();
     }
 
+    public function refreshSource(SecurityAdvisorySource $source, RemoteSecurityAdvisory $advisory): void
+    {
+        if ($source->update($advisory)) {
+            $this->updatedAt = new \DateTimeImmutable();
+        }
+    }
+
     public function removeSource(string $sourceName): bool
     {
         foreach ($this->sources as $source) {
             if ($source->getSource() === $sourceName) {
                 $this->sources->removeElement($source);
+                $this->updatedAt = new \DateTimeImmutable();
 
                 // Removing the main source that is used synchronize all the data needs "promote" a new source to make sure the advisory keeps getting updated
                 if ($sourceName === $this->source) {
