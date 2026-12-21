@@ -14,6 +14,7 @@ namespace App\Tests\Controller;
 
 use App\Command\ProjectTransparencyLogCommand;
 use App\Entity\AuditRecord;
+use App\Entity\MaintainerInvitation;
 use App\Entity\PackageFreezeReason;
 use App\Entity\PackageTransparencyLogRepository;
 use App\Entity\User;
@@ -527,6 +528,32 @@ class TransparencyLogControllerTest extends IntegrationTestCase
 
         $types = $crawler->filter('[data-test="log-type"]')->each(fn ($element): string => trim($element->text()));
         static::assertContains('Package deleted', $types);
+    }
+
+    /**
+     * The invited user is the actor when they accept. The inviting user is shown and can be found too.
+     */
+    public function testAcceptedInvitationIsShownAndFoundByTheInvitingUser(): void
+    {
+        $anna = self::createUser('anna', 'anna@example.org');
+        $ben = self::createUser('ben', 'ben@example.org');
+        $this->store($anna, $ben);
+        $package = self::createPackage('acme/invited-log', 'https://github.com/acme/invited-log', maintainers: [$anna]);
+        $this->store($package);
+        $this->store(AuditRecord::maintainerAdded($package, $ben, $ben, new MaintainerInvitation($package, $ben, $anna)));
+
+        $this->runProjector();
+        $this->givenLoggedInVisitor();
+
+        foreach ([['actor' => 'anna'], ['actor' => 'ben'], ['user' => 'ben'], ['user_id' => $anna->getId()]] as $query) {
+            $crawler = $this->client->request('GET', '/transparency-log?'.http_build_query($query + ['type' => ['maintainer_added']]));
+            static::assertResponseIsSuccessful();
+            static::assertCount(1, $crawler->filter('[data-test="log-type"]'), http_build_query($query));
+            static::assertStringContainsString('Invited by: anna (#'.$anna->getId().')', $crawler->filter('td.audit-log-details')->text());
+        }
+
+        $crawler = $this->client->request('GET', '/transparency-log?'.http_build_query(['user' => 'anna', 'type' => ['maintainer_added']]));
+        static::assertCount(0, $crawler->filter('[data-test="log-type"]'), 'the event is not about anna');
     }
 
     /**

@@ -1,0 +1,51 @@
+{% extends 'layout.html.twig' %}
+
+{% block title %}Maintainer invitation - {{ package.name }} - {{ parent() }}{% endblock %}
+
+{% block content %}
+    <h2 class="title">Maintainer invitation</h2>
+
+    {% if isMaintainer %}
+        <div class="alert alert-info">
+            You are already a maintainer of <strong>{{ package.name }}</strong>.
+        </div>
+        <div class="btn-toolbar">
+            <a class="btn btn-secondary" href="{{ path('view_package', { name: package.name }) }}">Go to {{ package.name }}</a>
+        </div>
+    {% elseif invitation %}
+        <p>
+            You have been invited to become a maintainer of
+            <a href="{{ path('view_package', { name: package.name }) }}"><strong>{{ package.name }}</strong></a>.
+        </p>
+        <p>
+            As a maintainer, you can edit, update and delete the package and manage its maintainers.
+            Your username is shown as a maintainer on the package page and in the public transparency log.
+        </p>
+        {% set removedOnAccept = package.maintainers|filter(m => m.id in invitation.maintainerIdsToRemove) %}
+        {% if removedOnAccept|length %}
+            <div class="alert alert-info pending-transfer">
+                The package is being transferred to you. When you accept, the current
+                {{ removedOnAccept|length > 1 ? 'maintainers' : 'maintainer' }}
+                ({{ removedOnAccept|map(m => m.username)|join(', ') }}) will be removed.
+            </div>
+        {% endif %}
+        <p>The invitation expires on {{ invitation.expiresAt|date('Y-m-d H:i', 'UTC') }} UTC.</p>
+
+        {% include 'package/_maintainer_invitation_buttons.html.twig' %}
+    {% else %}
+        <div class="alert alert-warning">
+            {% if expired %}
+                Your invitation to maintain <strong>{{ package.name }}</strong> has expired.
+                Ask a maintainer of the package to invite you again.
+            {% elseif invalid %}
+                Your invitation to maintain <strong>{{ package.name }}</strong> is no longer valid.
+                Ask a maintainer of the package to invite you again.
+            {% else %}
+                You have no open invitation to maintain <strong>{{ package.name }}</strong>.
+            {% endif %}
+        </div>
+        <div class="btn-toolbar">
+            <a class="btn btn-secondary" href="{{ path('view_package', { name: package.name }) }}">Go to {{ package.name }}</a>
+        </div>
+    {% endif %}
+{% endblock %}

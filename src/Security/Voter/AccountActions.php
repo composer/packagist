@@ -33,6 +33,7 @@ enum AccountActions: string
     case DisconnectGitHub = 'account_disconnect_github';
     case ContactSupport = 'account_contact_support';
     case AcceptOrganizationInvitation = 'account_accept_organization_invitation';
+    case AcceptMaintainerInvitation = 'account_accept_maintainer_invitation';
 
     // Under Advanced Account Protection, WebAuthnManager::needsHardwareVerification() requires the confirmation
     // for any change, unless no key can provide it, so an account without one can still add one to recover
@@ -50,6 +51,8 @@ enum AccountActions: string
     case ManageFavorites = 'account_manage_favorites';
     #[NotSensitive]
     case DeclineOrganizationInvitation = 'account_decline_organization_invitation';
+    #[NotSensitive]
+    case DeclineMaintainerInvitation = 'account_decline_maintainer_invitation';
     // Getting the form takes ContactSupport, see SupportController::handleRequestForm(). Accounts a
     // rule requires to turn the mode on must still do so first
     #[NotSensitive(unlessMustEnable: true)]

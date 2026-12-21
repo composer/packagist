@@ -68,6 +68,13 @@
                         </button>
                     </p>
 
+                    {% if viewerInvitation|default(null) %}
+                        <div class="alert alert-info maintainer-invitation">
+                            <p>You have been invited to become a maintainer of this package. The invitation expires on {{ viewerInvitation.expiresAt|date('Y-m-d H:i', 'UTC') }} UTC.</p>
+                            {% include 'package/_maintainer_invitation_buttons.html.twig' %}
+                        </div>
+                    {% endif %}
+
                     {% if listsFlaggingVersionsAsMalware %}
                     <div class="alert alert-danger"><i class="bi bi-fire"></i> Versions of this package have been <a href="{{ path('view_package_filter_lists', {name: package.name, list: 'malware'}) }}">flagged as malware by {{ listsFlaggingVersionsAsMalware|map(l => l.displayName)|join(', ', ' and ') }}</a>!</div>
                     {% elseif showDeletedMalwareNotice %}
@@ -266,6 +273,35 @@
                                 {{ form_rest(transferPackageForm) }}
                                 <input class="btn btn-primary" type="submit" value="Transfer Ownership" />
                             {{ form_end(transferPackageForm) }}
+                        {% endif %}
+
+                        {% if openMaintainerInvitations|default([]) %}
+                            {% set cancelInvitationToken = csrf_token('cancel_maintainer_invitation') %}
+                            <div class="package-aside pending-maintainer-invitations mb-3">
+                                <h5>Pending invitations</h5>
+                                {% set pendingTransfer = openMaintainerInvitations|filter(i => i.completesTransfer())|first %}
+                                {% if pendingTransfer %}
+                                    <p class="pending-transfer small">
+                                        Pending transfer:
+                                        {{ package.maintainers|filter(m => m.id in pendingTransfer.maintainerIdsToRemove)|map(m => m.username)|join(', ') }}
+                                        will be removed when the first invited user accepts.
+                                    </p>
+                                {% endif %}
+                                <ul class="list-unstyled mb-0">
+                                    {% for invitation in openMaintainerInvitations %}
+                                        <li class="mb-2">
+                                            <form class="d-flex align-items-center justify-content-between gap-2" action="{{ path('maintainer_invitation_cancel', { name: package.name, invitation: invitation.id }) }}" method="POST">
+                                                <span class="text-break">
+                                                    <a href="{{ path('user_profile', { name: invitation.user.username }) }}">{{ invitation.user.username }}</a><br>
+                                                    <small class="text-muted">expires on {{ invitation.expiresAt|date('Y-m-d', 'UTC') }}</small>
+                                                </span>
+                                                <input type="hidden" name="token" value="{{ cancelInvitationToken }}" />
+                                                <button class="btn btn-secondary btn-xs" type="submit">Cancel</button>
+                                            </form>
+                                        </li>
+                                    {% endfor %}
+                                </ul>
+                            </div>
                         {% endif %}
                         </div>
                     {% endif %}

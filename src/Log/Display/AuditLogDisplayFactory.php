@@ -51,13 +51,16 @@ class AuditLogDisplayFactory extends AbstractLogDisplayFactory
     public function buildSingle(AuditRecord $record, bool $revealEmails = false): LogDisplayInterface
     {
         return match ($record->type) {
-            AuditLogEventType::MaintainerAdded, AuditLogEventType::MaintainerRemoved => new Event\MaintainerChangeDisplay(
+            AuditLogEventType::MaintainerAdded, AuditLogEventType::MaintainerRemoved,
+            AuditLogEventType::MaintainerInvited, AuditLogEventType::MaintainerInvitationDeclined,
+            AuditLogEventType::MaintainerInvitationCancelled => new Event\MaintainerChangeDisplay(
                 $record->type,
                 $record->datetime,
                 $record->attributes['name'],
                 $this->buildActor($record->attributes['user']),
                 $this->buildActor($record->attributes['actor']),
                 $record->ip,
+                isset($record->attributes['invited_by']) ? $this->buildActor($record->attributes['invited_by']) : null,
             ),
             AuditLogEventType::PackageTransferred => new Event\PackageTransferredDisplay(
                 $record->type,
@@ -67,6 +70,7 @@ class AuditLogDisplayFactory extends AbstractLogDisplayFactory
                 $record->attributes['current_maintainers'],
                 $this->buildActor($record->attributes['actor']),
                 $record->ip,
+                isset($record->attributes['invited_by']) ? $this->buildActor($record->attributes['invited_by']) : null,
             ),
             AuditLogEventType::PackageCreated, AuditLogEventType::RemoteIdsRecorded, AuditLogEventType::PackageUnabandoned, AuditLogEventType::PackageUnfrozen => new Event\PackageWithRepositoryDisplay(
                 $record->type,

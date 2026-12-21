@@ -13,6 +13,7 @@
 namespace App\Tests\Command;
 
 use App\Command\TransferOwnershipCommand;
+use App\Entity\MaintainerInvitation;
 use App\Entity\Package;
 use App\Entity\User;
 use App\Model\PackageManager;
@@ -67,11 +68,83 @@ class TransferOwnershipCommandTest extends IntegrationTestCase
         $this->assertNotNull($package2);
         $this->assertNotNull($package3);
 
-        $callable = static fn (User $user): string => $user->getUsernameCanonical();
-        $this->assertEqualsCanonicalizing(['alice', 'bob'], array_map($callable, $package1->getMaintainers()->toArray()));
-        $this->assertEqualsCanonicalizing(['alice', 'bob'], array_map($callable, $package2->getMaintainers()->toArray()));
+        // At least one current maintainer stays on each package: alice on package1, bob on
+        // package2. So john, who is not in the new list, is removed at once. The other new
+        // maintainer only gets an invitation and is added when they accept.
+        $callable = static fn (User $user) => $user->getUsernameCanonical();
+        $this->assertEqualsCanonicalizing(['alice'], array_map($callable, $package1->getMaintainers()->toArray()));
+        $this->assertEqualsCanonicalizing(['bob'], array_map($callable, $package2->getMaintainers()->toArray()));
         $this->assertEqualsCanonicalizing(['john'], array_map($callable, $package3->getMaintainers()->toArray()), 'vendor2 packages should not be changed');
-        $this->assertEmailCount(0);
+        $this->assertSame(['bob'], $this->getInvitedUsernames($package1));
+        $this->assertSame(['alice'], $this->getInvitedUsernames($package2));
+        $this->assertSame([], $this->getInvitedUsernames($package3));
+        $this->assertEmailCount(2);
+    }
+
+    public function testExecuteToNewUsersSendsOneEmailAndRemovesOnAcceptance(): void
+    {
+        $carol = self::createUser('carol', 'carol@example.org');
+        $this->store($carol);
+
+        $this->commandTester->execute([
+            'vendorOrPackage' => 'vendor1',
+            'maintainers' => ['carol'],
+        ]);
+
+        $this->commandTester->assertCommandIsSuccessful();
+        $this->assertStringContainsString('Invited carol to 2 packages', $this->commandTester->getDisplay());
+
+        $this->assertEmailCount(1);
+        $email = $this->getMailerMessage(0);
+        $this->assertNotNull($email);
+        $this->assertEmailHeaderSame($email, 'To', 'carol@example.org');
+        $this->assertEmailHeaderSame($email, 'Subject', 'You have been invited to maintain 2 packages');
+
+        $em = self::getEM();
+        $em->clear();
+        $package1 = $em->find(Package::class, $this->package1->getId());
+        $this->assertNotNull($package1);
+        $callable = static fn (User $user) => $user->getUsernameCanonical();
+        $this->assertEqualsCanonicalizing(['john', 'alice'], array_map($callable, $package1->getMaintainers()->toArray()), 'maintainers stay until carol accepts');
+
+        $invitation = $em->getRepository(MaintainerInvitation::class)->findOneBy(['package' => $package1->getId()]);
+        $this->assertNotNull($invitation);
+        self::getContainer()->get(PackageManager::class)->acceptMaintainerInvitation($invitation);
+        $em->flush();
+        $this->assertSame(['carol'], array_values(array_map($callable, $package1->getMaintainers()->toArray())));
+        $this->assertEmailCount(1, message: 'the removed maintainers get no email, as before invitations');
+    }
+
+    public function testExecuteWithRemoveNowRemovesTheCurrentMaintainers(): void
+    {
+        $carol = self::createUser('carol', 'carol@example.org');
+        $this->store($carol);
+
+        $this->commandTester->execute([
+            'vendorOrPackage' => 'vendor2/package1',
+            'maintainers' => ['carol'],
+            '--remove-current-maintainers-now' => true,
+        ]);
+
+        $this->commandTester->assertCommandIsSuccessful();
+
+        $em = self::getEM();
+        $em->clear();
+        $package3 = $em->find(Package::class, $this->package3->getId());
+        $this->assertNotNull($package3);
+        $this->assertTrue($package3->getMaintainers()->isEmpty());
+        $this->assertSame(['carol'], $this->getInvitedUsernames($package3));
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function getInvitedUsernames(Package $package): array
+    {
+        return array_map(
+            static fn (MaintainerInvitation $invitation) => $invitation->user->getUsernameCanonical(),
+            self::getEM()->getRepository(MaintainerInvitation::class)->findBy(['package' => $package->getId()]),
+        );
     }
 
     public function testExecuteSuccessForPackage(): void
@@ -94,7 +167,8 @@ class TransferOwnershipCommandTest extends IntegrationTestCase
 
         $callable = static fn (User $user): string => $user->getUsernameCanonical();
         $this->assertEqualsCanonicalizing(['bob', 'john'], array_map($callable, $package2->getMaintainers()->toArray()), 'vendor1 packages should not be changed');
-        $this->assertEqualsCanonicalizing(['alice', 'john'], array_map($callable, $package3->getMaintainers()->toArray()));
+        $this->assertEqualsCanonicalizing(['john'], array_map($callable, $package3->getMaintainers()->toArray()));
+        $this->assertSame(['alice'], $this->getInvitedUsernames($package3));
     }
 
     public function testExecuteWithDryRunDoesNothing(): void

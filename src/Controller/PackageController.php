@@ -20,6 +20,7 @@ use App\Entity\FilterListEntry;
 use App\Entity\FilterListEntryRepository;
 use App\Entity\Job;
 use App\Entity\JobRepository;
+use App\Entity\MaintainerInvitation;
 use App\Entity\Package;
 use App\Entity\PackageFreezeReason;
 use App\Entity\PackageReadme;
@@ -65,6 +66,7 @@ use Composer\Semver\Constraint\Constraint;
 use Composer\Semver\Constraint\MatchNoneConstraint;
 use Composer\Semver\Constraint\MultiConstraint;
 use Doctrine\DBAL\Exception\DriverException;
+use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\ORM\NoResultException;
 use Pagerfanta\Adapter\FixedAdapter;
 use Pagerfanta\Doctrine\ORM\QueryAdapter;
@@ -780,6 +782,18 @@ class PackageController extends Controller
         $data['dependents'] = Killswitch::isEnabled(Killswitch::PAGE_DETAILS_ENABLED) && Killswitch::isEnabled(Killswitch::LINKS_ENABLED) ? $repo->getDependentCount($package->getName()) : 0;
         $data['suggesters'] = Killswitch::isEnabled(Killswitch::PAGE_DETAILS_ENABLED) && Killswitch::isEnabled(Killswitch::LINKS_ENABLED) ? $repo->getSuggestCount($package->getName()) : 0;
 
+        // Invited users can accept or decline their invitation on the package page.
+        // Maintainers and admins can see and cancel all open invitations there.
+        if ($user !== null) {
+            $invitationRepo = $this->getEM()->getRepository(MaintainerInvitation::class);
+            if (!$package->isMaintainer($user)) {
+                $invitation = $invitationRepo->findOneByPackageAndUser($package, $user);
+                $data['viewerInvitation'] = $invitation?->isAcceptable() ? $invitation : null;
+            }
+            $data['openMaintainerInvitations'] = $advancedAccountProtection->isGrantedOrConfirmable(PackageActions::RemoveMaintainer, $package)
+                ? $invitationRepo->findActiveByPackage($package) : [];
+        }
+
         if (Killswitch::isEnabled(Killswitch::PAGE_DETAILS_ENABLED)) {
             $securityAdvisoryRepository = $this->getEM()->getRepository(SecurityAdvisory::class);
             $securityAdvisories = $securityAdvisoryRepository->getPackageSecurityAdvisories($package->getName());
@@ -845,10 +859,12 @@ class PackageController extends Controller
             // is not free - createView() on the remove-maintainer form materialises an EntityType
             // choice list with a DB query - so visitors who cannot see a form must not pay for it.
             $maintainerCount = $package->getMaintainers()->count();
-            $data['addMaintainerForm'] = $maintainerCount < Package::MAX_MAINTAINERS && $advancedAccountProtection->isGrantedOrConfirmable(PackageActions::AddMaintainer, $package)
+            $data['addMaintainerForm'] = $maintainerCount + \count($data['openMaintainerInvitations'] ?? []) < Package::MAX_MAINTAINERS && $advancedAccountProtection->isGrantedOrConfirmable(PackageActions::AddMaintainer, $package)
                 ? $this->createAddMaintainerForm($package)->createView() : null;
-            $data['removeMaintainerForm'] = $maintainerCount > 1 && $advancedAccountProtection->isGrantedOrConfirmable(PackageActions::RemoveMaintainer, $package)
-                ? $this->createRemoveMaintainerForm($package)->createView() : null;
+            // Admins can remove the last maintainer, so no maintainer has to stay.
+            $minimumMaintainers = $this->isGranted('ROLE_EDIT_PACKAGES') ? 0 : 1;
+            $canRemoveMaintainer = $maintainerCount > $minimumMaintainers && $advancedAccountProtection->isGrantedOrConfirmable(PackageActions::RemoveMaintainer, $package);
+            $data['removeMaintainerForm'] = $canRemoveMaintainer ? $this->createRemoveMaintainerForm($package)->createView() : null;
             $data['transferPackageForm'] = $advancedAccountProtection->isGrantedOrConfirmable(PackageActions::TransferPackage, $package)
                 ? $this->createTransferPackageForm($package)->createView() : null;
             $data['deleteForm'] = $advancedAccountProtection->isGrantedOrConfirmable(PackageActions::Delete, $package)
@@ -1275,11 +1291,20 @@ class PackageController extends Controller
                 if (!empty($maintainer) && $maintainer->isAccountActive()) {
                     if ($package->isMaintainer($maintainer)) {
                         $this->addFlash('success', $maintainer->getUsername().' is already a '.$package->getName().' maintainer.');
-                    } else {
-                        $this->packageManager->addMaintainer($package, $maintainer, $user);
-                        $em->flush();
+                    } elseif ($invitation = $this->packageManager->inviteMaintainer($package, $maintainer, $user)) {
+                        try {
+                            $em->flush();
+                        } catch (UniqueConstraintViolationException) {
+                            // A concurrent request created the invitation for the same user first.
+                            $this->addFlash('success', $maintainer->getUsername().' has already been invited to maintain '.$package->getName().'.');
 
-                        $this->addFlash('success', $maintainer->getUsername().' is now a '.$package->getName().' maintainer.');
+                            return $this->redirectToRoute('view_package', ['name' => $package->getName()]);
+                        }
+                        $this->packageManager->sendMaintainerInvitationEmail($invitation);
+
+                        $this->addFlash('success', $maintainer->getUsername().' has been invited to maintain '.$package->getName().' and becomes a maintainer after accepting the invitation.');
+                    } else {
+                        $this->addFlash('success', $maintainer->getUsername().' has already been invited to maintain '.$package->getName().'.');
                     }
 
                     return $this->redirectToRoute('view_package', ['name' => $package->getName()]);
@@ -1311,9 +1336,12 @@ class PackageController extends Controller
                 }
 
                 if (!empty($maintainer)) {
-                    if ($this->packageManager->removeMaintainer($package, $maintainer, $user)) {
+                    if ($this->packageManager->removeMaintainer($package, $maintainer, $user, allowLastMaintainer: $this->isGranted('ROLE_EDIT_PACKAGES'))) {
                         $em->flush();
                         $this->addFlash('success', $maintainer->getUsername().' is no longer a '.$package->getName().' maintainer.');
+                        if ($package->getMaintainers()->isEmpty()) {
+                            $this->addFlash('warning', $package->getName().' has no maintainers now. Use Transfer Ownership to invite a new maintainer.');
+                        }
                     } else {
                         $this->addFlash('error', $maintainer->getUsername().' is not a '.$package->getName().' maintainer.');
                     }
@@ -1354,15 +1382,15 @@ class PackageController extends Controller
 
         try {
             $newMaintainers = $form->getData()->maintainers->toArray();
-            $result = $this->packageManager->transferPackage($user, $package, $newMaintainers, true);
-            $this->getEM()->flush();
+            $removeCurrentMaintainersNow = $form->getData()->removeCurrentMaintainersNow && $this->isGranted('ROLE_EDIT_PACKAGES');
 
-            if ($result) {
-                $usernames = array_map(static fn (User $user): string => $user->getUsername(), $newMaintainers);
-                $this->addFlash('success', \sprintf('Package has been transferred to %s', implode(', ', $usernames)));
-            } else {
-                $this->addFlash('warning', 'Package maintainers are identical and have not been changed');
+            $result = $this->packageManager->transferPackageByInvitation($user, $package, $newMaintainers, $removeCurrentMaintainersNow);
+            $this->getEM()->flush();
+            foreach ($result['invitations'] as $invitation) {
+                $this->packageManager->sendMaintainerInvitationEmail($invitation);
             }
+
+            $this->addTransferFlashes($package, $result);
 
             return $this->redirectToRoute('view_package', ['name' => $package->getName()]);
         } catch (MaintainerChangeException $e) {
@@ -1373,6 +1401,32 @@ class PackageController extends Controller
         }
 
         return $this->redirectToRoute('view_package', ['name' => $package->getName()]);
+    }
+
+    /**
+     * @param array{removed: list<User>, invited: list<User>, invitations: list<MaintainerInvitation>, cancelled: list<User>, removalPending: list<User>} $result
+     */
+    private function addTransferFlashes(Package $package, array $result): void
+    {
+        $messages = [
+            'removed' => 'Removed maintainers: %s',
+            'invited' => 'Invited maintainers: %s. They become maintainers after accepting the invitation',
+            'cancelled' => 'Cancelled invitations: %s',
+            'removalPending' => '%s will be removed when the first invited maintainer accepts',
+        ];
+        foreach ($messages as $key => $message) {
+            if ($result[$key]) {
+                $usernames = array_map(static fn (User $user) => $user->getUsername(), $result[$key]);
+                $this->addFlash('success', \sprintf($message, implode(', ', $usernames)));
+            }
+        }
+
+        if ($package->getMaintainers()->isEmpty()) {
+            $this->addFlash('warning', 'The package has no maintainers until an invited user accepts');
+        }
+        if (!array_filter($result)) {
+            $this->addFlash('warning', 'Package maintainers are identical and have not been changed');
+        }
     }
 
     #[Route(path: '/packages/{name:package}/edit', name: 'edit_package', requirements: ['name' => Package::PACKAGE_NAME_REGEX])]
@@ -2372,7 +2426,9 @@ class PackageController extends Controller
     {
         $transferRequest = new TransferPackageRequest(clone $package->getMaintainers());
 
-        return $this->createForm(TransferPackageRequestType::class, $transferRequest);
+        return $this->createForm(TransferPackageRequestType::class, $transferRequest, [
+            'allow_immediate_removal' => $this->isGranted('ROLE_EDIT_PACKAGES'),
+        ]);
     }
 
     /**

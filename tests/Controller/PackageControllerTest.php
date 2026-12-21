@@ -18,6 +18,7 @@ use App\Entity\Dependent;
 use App\Entity\Download;
 use App\Entity\FilterListEntry;
 use App\Entity\Job;
+use App\Entity\MaintainerInvitation;
 use App\Entity\Package;
 use App\Entity\PackageFreezeReason;
 use App\Entity\PackageReadme;
@@ -1276,9 +1277,14 @@ class PackageControllerTest extends IntegrationTestCase
         $this->assertNotNull($email);
         $this->assertEmailHeaderSame($email, 'To', $newMaintainer->getEmail());
 
+        $this->assertEmailHeaderSame($email, 'Subject', 'You have been invited to maintain test/pkg');
+        $this->assertEmailTextBodyContains($email, '/packages/test/pkg/maintainer-invitation');
+
         $this->assertResponseRedirects('/packages/test/pkg');
-        $this->client->followRedirect();
+        $crawler = $this->client->followRedirect();
         $this->assertResponseIsSuccessful();
+        $this->assertStringContainsString('maintainer has been invited to maintain test/pkg', $crawler->filter('.flash-container')->text());
+        $this->assertStringContainsString('maintainer', $crawler->filter('.pending-maintainer-invitations')->text());
 
         $em = self::getEM();
         $em->clear();
@@ -1286,10 +1292,11 @@ class PackageControllerTest extends IntegrationTestCase
         $maintainer = $em->getRepository(User::class)->find($newMaintainer->getId());
         $package = $em->getRepository(Package::class)->find($package->getId());
 
-        $this->assertTrue($package->isMaintainer($maintainer));
+        $this->assertFalse($package->isMaintainer($maintainer), 'the user only becomes a maintainer after accepting');
+        $this->assertNotNull($em->getRepository(MaintainerInvitation::class)->findOneByPackageAndUser($package, $maintainer));
 
         $auditRecord = $em->getRepository(AuditRecord::class)->findOneBy([
-            'type' => AuditLogEventType::MaintainerAdded->value,
+            'type' => AuditLogEventType::MaintainerInvited->value,
             'packageId' => $package->getId(),
             'actorId' => $owner->getId(),
         ]);
@@ -1428,13 +1435,12 @@ class PackageControllerTest extends IntegrationTestCase
 
     public function testRemovingTheLastMaintainerIsRefused(): void
     {
-        $admin = self::createUser('admin', 'admin@example.org', roles: ['ROLE_EDIT_PACKAGES']);
         $owner = self::createUser('owner', 'owner@example.org');
         $other = self::createUser('other', 'other@example.org');
         $package = self::createPackage('test/pkg', 'https://example.com/test/pkg', maintainers: [$owner, $other]);
-        $this->store($admin, $owner, $other, $package);
+        $this->store($owner, $other, $package);
 
-        $this->client->loginUser($admin);
+        $this->client->loginUser($owner);
         $crawler = $this->client->request('GET', '/packages/test/pkg');
         $removeForm = $crawler->filter('[name="remove_maintainer_form"]')->form();
         $removeForm->setValues(['remove_maintainer_form[user]' => (string) $owner->getId()]);
@@ -1453,6 +1459,28 @@ class PackageControllerTest extends IntegrationTestCase
         $em = self::getEM();
         $em->clear();
         $this->assertCount(1, $em->getRepository(Package::class)->find($package->getId())->getMaintainers());
+    }
+
+    public function testAdminCanRemoveTheLastMaintainer(): void
+    {
+        $admin = self::createUser('admin', 'admin@example.org', roles: ['ROLE_EDIT_PACKAGES']);
+        $owner = self::createUser('owner', 'owner@example.org');
+        $package = self::createPackage('test/pkg', 'https://example.com/test/pkg', maintainers: [$owner]);
+        $this->store($admin, $owner, $package);
+
+        $this->client->loginUser($admin);
+        $crawler = $this->client->request('GET', '/packages/test/pkg');
+        $removeForm = $crawler->filter('[name="remove_maintainer_form"]')->form();
+        $removeForm->setValues(['remove_maintainer_form[user]' => (string) $owner->getId()]);
+        $this->client->submit($removeForm);
+
+        $this->assertResponseRedirects('/packages/test/pkg');
+        $crawler = $this->client->followRedirect();
+        $this->assertStringContainsString('test/pkg has no maintainers now.', $crawler->filter('.flash-container')->text());
+
+        $em = self::getEM();
+        $em->clear();
+        $this->assertCount(0, $em->getRepository(Package::class)->find($package->getId())->getMaintainers());
     }
 
     #[TestWith(['/packages/test/pkg/maintainers/'])]
@@ -1501,9 +1529,13 @@ class PackageControllerTest extends IntegrationTestCase
         $email = $this->getMailerMessage();
         $this->assertNotNull($email);
         $this->assertEmailHeaderSame($email, 'To', $bob->getEmail());
+        $this->assertEmailHeaderSame($email, 'Subject', 'You have been invited to maintain test/pkg');
 
-        $this->client->followRedirect();
+        $crawler = $this->client->followRedirect();
         $this->assertResponseIsSuccessful();
+        $flashes = $crawler->filter('.flash-container')->text();
+        $this->assertStringContainsString('Removed maintainers: john', $flashes);
+        $this->assertStringContainsString('Invited maintainers: bob', $flashes);
 
         $em = self::getEM();
         $em->clear();
@@ -1511,10 +1543,10 @@ class PackageControllerTest extends IntegrationTestCase
         $package = $em->getRepository(Package::class)->find($package->getId());
         $this->assertNotNull($package);
 
-        $maintainerIds = array_map(static fn (User $user): int => $user->getId(), $package->getMaintainers()->toArray());
-        $this->assertContains($alice->getId(), $maintainerIds);
-        $this->assertContains($bob->getId(), $maintainerIds);
-        $this->assertNotContains($john->getId(), $maintainerIds);
+        // john is removed right away, bob only becomes a maintainer after accepting
+        $maintainerIds = array_map(static fn (User $user) => $user->getId(), $package->getMaintainers()->toArray());
+        $this->assertSame([$alice->getId()], array_values($maintainerIds));
+        $this->assertNotNull($em->getRepository(MaintainerInvitation::class)->findOneByPackageAndUser($package, $em->getRepository(User::class)->find($bob->getId())));
 
         $auditRecord = $em->getRepository(AuditRecord::class)->findOneBy([
             'type' => AuditLogEventType::PackageTransferred->value,
@@ -1522,6 +1554,95 @@ class PackageControllerTest extends IntegrationTestCase
         ]);
 
         $this->assertNotNull($auditRecord, 'Audit record not found');
+        $this->assertSame(['alice'], array_map(static fn (array $user) => $user['username'], $auditRecord->attributes['current_maintainers']));
+    }
+
+    #[TestWith([false, ['alice']])]
+    #[TestWith([true, []])]
+    public function testAdminTransferInvitesTheNewMaintainers(bool $removeCurrentMaintainersNow, array $expectedMaintainers): void
+    {
+        $admin = self::createUser('pkgadmin', 'pkgadmin@example.org', roles: ['ROLE_EDIT_PACKAGES']);
+        $alice = self::createUser('alice', 'alice@example.org');
+        $bob = self::createUser('bob', 'bob@example.org');
+        $package = self::createPackage('test/pkg', 'https://example.com/test/pkg', maintainers: [$alice]);
+        $this->store($admin, $alice, $bob, $package);
+
+        $this->client->loginUser($admin);
+        $crawler = $this->client->request('GET', '/packages/test/pkg');
+        $form = $crawler->filter('[name="transfer_package_form"]')->form();
+        $form->setValues(['transfer_package_form[maintainers][0]' => 'bob']);
+        if ($removeCurrentMaintainersNow) {
+            $form['transfer_package_form[removeCurrentMaintainersNow]']->tick();
+        }
+        $this->client->submit($form);
+
+        $this->assertResponseRedirects('/packages/test/pkg');
+
+        $em = self::getEM();
+        $em->clear();
+        $package = $em->getRepository(Package::class)->find($package->getId());
+        $this->assertNotNull($package);
+        $this->assertSame($expectedMaintainers, array_values(array_map(static fn (User $user) => $user->getUsername(), $package->getMaintainers()->toArray())));
+        $invitations = $em->getRepository(MaintainerInvitation::class)->findByPackage($package);
+        $this->assertSame(['bob'], array_map(static fn (MaintainerInvitation $invitation) => $invitation->user->getUsername(), $invitations));
+        $this->assertSame($removeCurrentMaintainersNow ? [] : [$alice->getId()], $invitations[0]->maintainerIdsToRemove);
+    }
+
+    public function testMaintainersDoNotSeeTheRemoveNowOption(): void
+    {
+        $alice = self::createUser('alice', 'alice@example.org');
+        $package = self::createPackage('test/pkg', 'https://example.com/test/pkg', maintainers: [$alice]);
+        $this->store($alice, $package);
+
+        $this->client->loginUser($alice);
+        $crawler = $this->client->request('GET', '/packages/test/pkg');
+        $this->assertCount(1, $crawler->filter('[name="transfer_package_form"]'));
+        $this->assertCount(0, $crawler->filter('[name="transfer_package_form[removeCurrentMaintainersNow]"]'));
+    }
+
+    public function testTransferPackageToOnlyNewUsersWaitsForAnAcceptance(): void
+    {
+        $alice = self::createUser('alice', 'alice@example.org');
+        $bob = self::createUser('bob', 'bob@example.org');
+        $package = self::createPackage('test/pkg', 'https://example.com/test/pkg', maintainers: [$alice]);
+        $this->store($alice, $bob, $package);
+
+        $this->client->loginUser($alice);
+        $crawler = $this->client->request('GET', '/packages/test/pkg');
+        $form = $crawler->filter('[name="transfer_package_form"]')->form();
+        $form->setValues(['transfer_package_form[maintainers][0]' => 'bob']);
+
+        $this->client->enableProfiler();
+        $this->client->submit($form);
+
+        $this->assertResponseRedirects('/packages/test/pkg');
+        $this->assertEmailCount(1);
+        $crawler = $this->client->followRedirect();
+        $this->assertStringContainsString('alice will be removed when the first invited maintainer accepts', $crawler->filter('.flash-container')->text());
+        $this->assertStringContainsString('Pending transfer: alice will be removed', $crawler->filter('.pending-maintainer-invitations')->text());
+
+        // alice stays until bob accepts
+        $em = self::getEM();
+        $em->clear();
+        $package = $em->getRepository(Package::class)->find($package->getId());
+        $this->assertSame(['alice'], array_values(array_map(static fn (User $user) => $user->getUsername(), $package->getMaintainers()->toArray())));
+
+        $this->client->loginUser($bob);
+        $crawler = $this->client->request('GET', '/packages/test/pkg/maintainer-invitation');
+        $this->assertStringContainsString('the current maintainer (alice) will be removed', $crawler->filter('.pending-transfer')->text());
+        $this->client->submit($crawler->selectButton('Accept invitation')->form());
+        $this->assertResponseRedirects('/packages/test/pkg');
+
+        $em->clear();
+        $package = $em->getRepository(Package::class)->find($package->getId());
+        $this->assertSame(['bob'], array_values(array_map(static fn (User $user) => $user->getUsername(), $package->getMaintainers()->toArray())));
+        $record = $em->getRepository(AuditRecord::class)->findOneBy([
+            'type' => AuditLogEventType::PackageTransferred->value,
+            'packageId' => $package->getId(),
+            'actorId' => $bob->getId(),
+        ]);
+        $this->assertNotNull($record);
+        $this->assertSame(['id' => $alice->getId(), 'username' => 'alice'], $record->attributes['invited_by']);
     }
 
     #[TestWith(['does_not_exist', 'value is not a valid username'])]

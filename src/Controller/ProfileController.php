@@ -15,6 +15,7 @@ namespace App\Controller;
 use App\Attribute\VarName;
 use App\Entity\AuditRecord;
 use App\Entity\Job;
+use App\Entity\MaintainerInvitation;
 use App\Entity\Package;
 use App\Entity\PackageFreezeReason;
 use App\Entity\User;
@@ -66,6 +67,7 @@ class ProfileController extends Controller
             'meta' => $this->getPackagesMetadata($favMgr, $dlMgr, $packages),
             'user' => $user,
             'githubSync' => $lastGithubSync,
+            'maintainerInvitations' => $this->doctrine->getRepository(MaintainerInvitation::class)->findActiveByUser($user),
         ];
 
         if (!\count($packages)) {

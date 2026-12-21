@@ -35,6 +35,20 @@ class PackageRepositoryTest extends IntegrationTestCase
         $this->packageRepository = self::getEM()->getRepository(Package::class);
     }
 
+    public function testIsVendorTakenCountsPackagesWithoutMaintainers(): void
+    {
+        $alice = self::createUser('alice', 'alice@example.org');
+        $mallory = self::createUser('mallory', 'mallory@example.org');
+        $orphan = self::createPackage('orphan/package', 'https://example.org/orphan', maintainers: []);
+        $owned = self::createPackage('owned/package', 'https://example.org/owned', maintainers: [$alice]);
+        $this->store($alice, $mallory, $orphan, $owned);
+
+        self::assertTrue($this->packageRepository->isVendorTaken('orphan', $mallory));
+        self::assertTrue($this->packageRepository->isVendorTaken('owned', $mallory));
+        self::assertFalse($this->packageRepository->isVendorTaken('owned', $alice));
+        self::assertFalse($this->packageRepository->isVendorTaken('unused', $mallory));
+    }
+
     public function testGetPackageNamesExcludesSuppressedFrozenPackages(): void
     {
         $active = self::createPackage('vendor/active', 'https://example.org/active');

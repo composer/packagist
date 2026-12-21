@@ -4,3 +4,4 @@
 Previous maintainers: {% for maintainer in display.previousMaintainers %}{{ log.user(maintainer) }}{{ not loop.last ? ', ' }}{% endfor %}<br>
 Current maintainers: {% for maintainer in display.currentMaintainers %}{{ log.user(maintainer) }}{{ not loop.last ? ', ' }}{% endfor %}<br>
 Transferred by: {{ log.user(display.actor) }}
+{% if display.invitedBy %}<br>Invited by: {{ log.user(display.invitedBy) }}{% endif %}

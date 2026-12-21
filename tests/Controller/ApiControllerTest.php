@@ -15,6 +15,7 @@ namespace App\Tests\Controller;
 use App\Audit\VersionDeletionReason;
 use App\Entity\AuditRecord;
 use App\Entity\Job;
+use App\Entity\MaintainerInvitation;
 use App\Entity\Package;
 use App\Entity\PackageFreezeReason;
 use App\Entity\SecurityAdvisory;
@@ -1151,15 +1152,40 @@ class ApiControllerTest extends IntegrationTestCase
         $email = $this->getMailerMessage();
         $this->assertNotNull($email);
         $this->assertEmailHeaderSame($email, 'To', 'newbie@example.org');
+        $this->assertEmailTextBodyContains($email, '/packages/test/pkg/maintainer-invitation');
 
         $em = self::getEM();
         $em->clear();
         $package = $em->getRepository(Package::class)->find($package->getId());
-        self::assertTrue($package->isMaintainer($em->getRepository(User::class)->find($newMaintainer->getId())));
+        $newMaintainer = $em->getRepository(User::class)->find($newMaintainer->getId());
+        self::assertFalse($package->isMaintainer($newMaintainer), 'the user only becomes a maintainer after accepting');
+        self::assertNotNull($em->getRepository(MaintainerInvitation::class)->findOneByPackageAndUser($package, $newMaintainer));
         self::assertNotNull($em->getRepository(AuditRecord::class)->findOneBy([
-            'type' => AuditLogEventType::MaintainerAdded->value,
+            'type' => AuditLogEventType::MaintainerInvited->value,
             'packageId' => $package->getId(),
             'actorId' => $owner->getId(),
+        ]));
+        self::assertNull($em->getRepository(AuditRecord::class)->findOneBy([
+            'type' => AuditLogEventType::MaintainerAdded->value,
+            'packageId' => $package->getId(),
+        ]));
+    }
+
+    public function testAddMaintainerTwiceSendsOneInvitation(): void
+    {
+        $owner = self::createUser();
+        $invitee = self::createUser('newbie', 'newbie@example.org');
+        $package = self::createPackage('test/pkg', 'https://example.com/test/pkg', maintainers: [$owner]);
+        $this->store($owner, $invitee, $package);
+
+        $this->requestMaintainers('PUT', '/api/packages/test/pkg/maintainers/newbie');
+        $this->requestMaintainers('PUT', '/api/packages/test/pkg/maintainers/newbie');
+
+        self::assertResponseStatusCodeSame(Response::HTTP_OK);
+        self::assertSame(['status' => 'success'], $this->decodeResponse());
+        self::assertCount(1, self::getEM()->getRepository(AuditRecord::class)->findBy([
+            'type' => AuditLogEventType::MaintainerInvited->value,
+            'packageId' => $package->getId(),
         ]));
     }
 
@@ -1233,6 +1259,30 @@ class ApiControllerTest extends IntegrationTestCase
         self::assertFalse($package->isMaintainer($em->getRepository(User::class)->find($maintainer->getId())));
         self::assertNotNull($em->getRepository(AuditRecord::class)->findOneBy([
             'type' => AuditLogEventType::MaintainerRemoved->value,
+            'packageId' => $package->getId(),
+            'actorId' => $owner->getId(),
+        ]));
+    }
+
+    public function testRemoveMaintainerCancelsAnOpenInvitation(): void
+    {
+        $owner = self::createUser();
+        $invitee = self::createUser('newbie', 'newbie@example.org');
+        $package = self::createPackage('test/pkg', 'https://example.com/test/pkg', maintainers: [$owner]);
+        $this->store($owner, $invitee, $package);
+
+        $this->requestMaintainers('PUT', '/api/packages/test/pkg/maintainers/newbie');
+        $this->requestMaintainers('DELETE', '/api/packages/test/pkg/maintainers/newbie');
+
+        self::assertResponseStatusCodeSame(Response::HTTP_OK);
+        self::assertSame(['status' => 'success'], $this->decodeResponse());
+
+        $em = self::getEM();
+        $em->clear();
+        $package = $em->getRepository(Package::class)->find($package->getId());
+        self::assertNull($em->getRepository(MaintainerInvitation::class)->findOneByPackageAndUser($package, $em->getRepository(User::class)->find($invitee->getId())));
+        self::assertNotNull($em->getRepository(AuditRecord::class)->findOneBy([
+            'type' => AuditLogEventType::MaintainerInvitationCancelled->value,
             'packageId' => $package->getId(),
             'actorId' => $owner->getId(),
         ]));
@@ -1397,7 +1447,10 @@ class ApiControllerTest extends IntegrationTestCase
         $this->requestMaintainers($method, '/api/packages/test/pkg/maintainers/'.$username);
 
         self::assertResponseStatusCodeSame($expectedStatus);
-        self::assertCount(Response::HTTP_OK === $expectedStatus ? ('PUT' === $method ? 3 : 1) : 2, $this->reloadPackage($package)->getMaintainers());
+        // a successful PUT only invites, so only a successful DELETE changes the maintainers
+        $succeeded = Response::HTTP_OK === $expectedStatus;
+        self::assertCount($succeeded && 'DELETE' === $method ? 1 : 2, $this->reloadPackage($package)->getMaintainers());
+        self::assertCount($succeeded && 'PUT' === $method ? 1 : 0, self::getEM()->getRepository(MaintainerInvitation::class)->findByPackage($package));
     }
 
     public function testAdminRolesDoNotApplyToApiTokens(): void

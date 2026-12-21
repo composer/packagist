@@ -28,6 +28,8 @@ readonly class PackageTransferredDisplay extends AbstractLogDisplay
         public array $currentMaintainers,
         ActorDisplay $actor,
         ?string $ip = null,
+        /** Who sent the invitation. Null if the transfer did not wait for an accepted invitation. */
+        public ?ActorDisplay $invitedBy = null,
     ) {
         parent::__construct($datetime, $actor, $ip);
     }

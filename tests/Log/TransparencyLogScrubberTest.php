@@ -15,6 +15,7 @@ namespace App\Tests\Log;
 use App\Audit\AbandonmentReason;
 use App\Audit\VersionDeletionReason;
 use App\Entity\AuditRecord;
+use App\Entity\MaintainerInvitation;
 use App\Entity\Package;
 use App\Entity\PackageFreezeReason;
 use App\Entity\User;
@@ -356,8 +357,9 @@ class TransparencyLogScrubberTest extends TestCase
         // package ownership
         yield 'maintainer_added' => [
             AuditLogEventType::MaintainerAdded,
-            AuditRecord::maintainerAdded($package, $maintainer, $admin),
-            ['name' => self::PACKAGE_NAME, 'user' => self::MAINTAINER, 'actor' => self::ADMIN],
+            // covers the optional inviting user
+            AuditRecord::maintainerAdded($package, $maintainer, $maintainer, new MaintainerInvitation($package, $maintainer, $admin)),
+            ['name' => self::PACKAGE_NAME, 'user' => self::MAINTAINER, 'actor' => self::MAINTAINER, 'invited_by' => self::ADMIN],
         ];
 
         yield 'maintainer_removed' => [
@@ -368,12 +370,14 @@ class TransparencyLogScrubberTest extends TestCase
 
         yield 'package_transferred' => [
             AuditLogEventType::PackageTransferred,
-            AuditRecord::packageTransferred($package, $admin, [$maintainer], [$newOwner]),
+            // covers the optional inviting user
+            AuditRecord::packageTransferred($package, $newOwner, [$maintainer], [$newOwner], new MaintainerInvitation($package, $newOwner, $admin)),
             [
                 'name' => self::PACKAGE_NAME,
-                'actor' => self::ADMIN,
+                'actor' => self::NEW_OWNER,
                 'previous_maintainers' => [self::MAINTAINER],
                 'current_maintainers' => [self::NEW_OWNER],
+                'invited_by' => self::ADMIN,
             ],
         ];
 

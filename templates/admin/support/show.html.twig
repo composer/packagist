@@ -58,12 +58,21 @@
                                 <td class="text-end">
                                     {% if row.maintainedByRequester %}
                                         <span class="badge bg-success">Transferred</span>
-                                    {% elseif row.package and supportRequest.status.value == 'open' %}
+                                    {% elseif row.requesterInvited %}
+                                        <span class="badge bg-info">Invited</span>
+                                    {% endif %}
+                                    {# Also shown after an invitation, so that the admin can still remove the current maintainers. #}
+                                    {% if row.package and not row.maintainedByRequester and supportRequest.status.value == 'open' and not (row.requesterInvited and row.package.maintainers is empty) %}
                                         <form method="post" action="{{ path('admin_support_request_transfer_package', {publicId: supportRequest.publicId}) }}"
-                                              onsubmit="return confirm('Make {{ supportRequest.user.username|e('js') }} the sole maintainer of {{ row.package.name|e('js') }}? The current maintainers are removed.')">
+                                              onsubmit="return confirm(this.removeCurrentMaintainersNow &amp;&amp; this.removeCurrentMaintainersNow.checked
+                                                  ? 'Remove the current maintainers of {{ row.package.name|e('js') }} now and invite {{ supportRequest.user.username|e('js') }} to become its sole maintainer?'
+                                                  : 'Invite {{ supportRequest.user.username|e('js') }} to become the sole maintainer of {{ row.package.name|e('js') }}? The current maintainers are removed when the invitation is accepted.')">
                                             <input type="hidden" name="token" value="{{ csrf_token(csrfTokenId) }}" />
                                             <input type="hidden" name="package" value="{{ row.package.name }}" />
-                                            <button type="submit" class="btn btn-primary btn-xs">Transfer to {{ supportRequest.user.username }}</button>
+                                            <label class="small me-1" title="For a hijacked package: the current maintainers can not cancel the invitation in the meantime">
+                                                <input type="checkbox" name="removeCurrentMaintainersNow" value="1"> Remove current maintainers now
+                                            </label>
+                                            <button type="submit" class="btn btn-primary btn-xs">Invite {{ supportRequest.user.username }}</button>
                                         </form>
                                     {% endif %}
                                 </td>

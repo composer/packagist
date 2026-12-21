@@ -23,6 +23,8 @@ class TransferPackageRequest
         /** @var Collection<int, User> */
         #[TransferPackageValidMaintainersList]
         public Collection $maintainers = new ArrayCollection(),
+        /** Admin only. Removes the current maintainers now instead of when the first invited user accepts. */
+        public bool $removeCurrentMaintainersNow = false,
     ) {
     }
 }

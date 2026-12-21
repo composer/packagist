@@ -110,10 +110,14 @@ class TransparencyLogScrubber
                 'name' => Attribute::Scalar,
                 'user' => Attribute::User,
                 'actor' => Attribute::User,
+                // only when the user accepted an invitation
+                'invited_by' => Attribute::User,
             ],
             TransparencyLogEventType::PackageTransferred => [
                 'name' => Attribute::Scalar,
                 'actor' => Attribute::User,
+                // only when an accepted invitation completed the transfer
+                'invited_by' => Attribute::User,
                 'previous_maintainers' => Attribute::UserList,
                 'current_maintainers' => Attribute::UserList,
             ],

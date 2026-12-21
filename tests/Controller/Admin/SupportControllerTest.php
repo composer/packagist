@@ -13,6 +13,7 @@
 namespace App\Tests\Controller\Admin;
 
 use App\Entity\AuditRecord;
+use App\Entity\MaintainerInvitation;
 use App\Entity\Package;
 use App\Entity\PackageFreezeReason;
 use App\Entity\SupportRequest;
@@ -22,6 +23,7 @@ use App\Entity\User;
 use App\Entity\UserFreezeReason;
 use App\Event\SecondFactorsResetEvent;
 use App\Log\AuditLogEventType;
+use App\Model\PackageManager;
 use App\Service\IpGeolocator;
 use App\Support\Attributes\AccountDeletionAttributes;
 use App\Support\Attributes\LostTotpAttributes;
@@ -43,7 +45,6 @@ use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
 use Symfony\Component\HttpKernel\KernelEvents;
-use Symfony\Component\Mime\RawMessage;
 use Symfony\Component\Security\Csrf\TokenStorage\SessionTokenStorage;
 
 class SupportControllerTest extends IntegrationTestCase
@@ -601,7 +602,7 @@ class SupportControllerTest extends IntegrationTestCase
         self::assertCount(1, $filters->filter('[name="requestType"]'));
     }
 
-    public function testTransferButtonHandsThePackageToTheRequester(): void
+    public function testInviteButtonHandsThePackageToTheRequesterOnceTheyAccept(): void
     {
         [$admin, $request, $requester] = $this->givenTransferRequest();
         $previous = self::createUser('goneaway', 'goneaway@example.org');
@@ -614,37 +615,134 @@ class SupportControllerTest extends IntegrationTestCase
         $crawler = $this->client->request('GET', '/admin/support/'.$request->publicId);
 
         $this->client->enableProfiler();
-        $this->client->submit($crawler->selectButton('Transfer to requester')->form());
+        $this->client->submit($crawler->selectButton('Invite requester')->form());
         $this->assertResponseRedirects('/admin/support/'.$request->publicId);
 
-        // transferPackage() is called with notifyMaintainers, so the requester hears about it even
-        // if the admin never gets round to writing a reply, and the previous maintainer is told too.
-        $this->assertEmailCount(2);
-        $recipients = array_map(static fn (RawMessage $email) => $email->getHeaders()->get('To')?->getBodyAsString(), $this->getMailerMessages());
-        self::assertEqualsCanonicalizing(['requester@example.org', 'goneaway@example.org'], $recipients);
+        // Only the requester is mailed. The previous maintainer is told when the requester accepts.
+        $this->assertEmailCount(1);
+        $email = $this->getMailerMessage(0);
+        self::assertNotNull($email);
+        $this->assertEmailHeaderSame($email, 'To', 'requester@example.org');
 
         $em = self::getEM();
         $em->clear();
         $reloaded = $em->getRepository(Package::class)->findOneBy(['name' => 'acme/one']);
         self::assertNotNull($reloaded);
-        // A transfer hands the package over rather than adding a co-maintainer, so the unreachable
-        // maintainer the request was filed about must be gone.
-        self::assertSame(['requester'], array_map(static fn (User $u): string => $u->getUsername(), $reloaded->getMaintainers()->toArray()));
+        self::assertSame(['goneaway'], array_map(static fn (User $u): string => $u->getUsername(), $reloaded->getMaintainers()->toArray()));
 
         $message = $this->firstMessage($request);
         self::assertNotNull($message);
         self::assertTrue($message->internal);
-        self::assertSame('Transferred acme/one to requester.', $message->contents);
+        self::assertSame('Invited requester to take over acme/one. The current maintainers are removed when requester accepts.', $message->contents);
 
-        // The row now reports the handover instead of offering it again, while acme/two -- requested,
-        // real, and still on the old maintainer -- keeps its button. Without that second row this
-        // would also pass if the table simply lost every button.
+        // The row now reports the invitation. The button stays, so that the admin can still remove
+        // the current maintainers.
         $crawler = $this->client->request('GET', '/admin/support/'.$request->publicId);
         $rows = $crawler->filter('table tbody tr');
-        self::assertCount(1, $rows->eq(0)->filter('.badge:contains("Transferred")'));
-        self::assertCount(0, $rows->eq(0)->filter('button'));
-        self::assertCount(0, $rows->eq(1)->filter('.badge:contains("Transferred")'));
+        self::assertCount(1, $rows->eq(0)->filter('.badge:contains("Invited")'));
+        self::assertCount(1, $rows->eq(0)->filter('button'));
+        self::assertCount(0, $rows->eq(1)->filter('.badge:contains("Invited")'));
         self::assertCount(1, $rows->eq(1)->filter('button'));
+
+        // Accepting hands the package over: the maintainer the request was filed about is gone.
+        $em = self::getEM();
+        $invitation = $em->getRepository(MaintainerInvitation::class)->findOneBy(['package' => $reloaded->getId()]);
+        self::assertNotNull($invitation);
+        self::getContainer()->get(PackageManager::class)->acceptMaintainerInvitation($invitation);
+        $em->flush();
+        self::assertSame(['requester'], array_values(array_map(static fn (User $u): string => $u->getUsername(), $invitation->package->getMaintainers()->toArray())));
+
+        $crawler = $this->client->request('GET', '/admin/support/'.$request->publicId);
+        self::assertCount(1, $crawler->filter('table tbody tr')->eq(0)->filter('.badge:contains("Transferred")'));
+    }
+
+    public function testRemoveNowTakesThePackageFromTheCurrentMaintainersAtOnce(): void
+    {
+        [$admin, $request] = $this->givenTransferRequest();
+        $hijacker = self::createUser('hijacker', 'hijacker@example.org');
+        $this->store($hijacker);
+        $one = self::createPackage('acme/one', 'https://example.org/acme/one', maintainers: [$hijacker]);
+        $this->store($one);
+
+        $this->client->loginUser($admin);
+        $crawler = $this->client->request('GET', '/admin/support/'.$request->publicId);
+        $form = $crawler->selectButton('Invite requester')->form();
+        $form['removeCurrentMaintainersNow']->tick();
+        $this->client->enableProfiler();
+        $this->client->submit($form);
+        $this->assertResponseRedirects('/admin/support/'.$request->publicId);
+
+        // The requester gets the invitation, the removed maintainer the removal notice.
+        $this->assertEmailCount(2);
+
+        $em = self::getEM();
+        $em->clear();
+        $reloaded = $em->getRepository(Package::class)->findOneBy(['name' => 'acme/one']);
+        self::assertNotNull($reloaded);
+        self::assertTrue($reloaded->getMaintainers()->isEmpty(), 'the hijacker can no longer cancel the invitation');
+        $invitation = $em->getRepository(MaintainerInvitation::class)->findOneBy(['package' => $reloaded->getId()]);
+        self::assertNotNull($invitation);
+        self::assertFalse($invitation->completesTransfer());
+
+        $message = $this->firstMessage($request);
+        self::assertNotNull($message);
+        self::assertSame('Removed the maintainers of acme/one and invited requester to maintain it.', $message->contents);
+    }
+
+    public function testCurrentMaintainersCanStillBeRemovedAfterTheInvitation(): void
+    {
+        [$admin, $request] = $this->givenTransferRequest();
+        $hijacker = self::createUser('hijacker', 'hijacker@example.org');
+        $this->store($hijacker);
+        $one = self::createPackage('acme/one', 'https://example.org/acme/one', maintainers: [$hijacker]);
+        $this->store($one);
+
+        $this->client->loginUser($admin);
+        $crawler = $this->client->request('GET', '/admin/support/'.$request->publicId);
+        $this->client->submit($crawler->selectButton('Invite requester')->form());
+
+        $crawler = $this->client->request('GET', '/admin/support/'.$request->publicId);
+        $form = $crawler->selectButton('Invite requester')->form();
+        $form['removeCurrentMaintainersNow']->tick();
+        $this->client->submit($form);
+        $this->assertResponseRedirects('/admin/support/'.$request->publicId);
+
+        $em = self::getEM();
+        $em->clear();
+        $reloaded = $em->getRepository(Package::class)->findOneBy(['name' => 'acme/one']);
+        self::assertNotNull($reloaded);
+        self::assertTrue($reloaded->getMaintainers()->isEmpty());
+        $invitation = $em->getRepository(MaintainerInvitation::class)->findOneBy(['package' => $reloaded->getId()]);
+        self::assertNotNull($invitation, 'the invitation stays open');
+        self::assertFalse($invitation->completesTransfer());
+
+        // Nobody is left to remove, so the row only reports the invitation.
+        $row = $this->client->request('GET', '/admin/support/'.$request->publicId)->filter('table tbody tr')->eq(0);
+        self::assertCount(1, $row->filter('.badge:contains("Invited")'));
+        self::assertCount(0, $row->filter('button'));
+    }
+
+    public function testRepeatedTransferAddsNoSecondNote(): void
+    {
+        [$admin, $request] = $this->givenTransferRequest();
+        $previous = self::createUser('goneaway', 'goneaway@example.org');
+        $this->store($previous);
+        $one = self::createPackage('acme/one', 'https://example.org/acme/one', maintainers: [$previous]);
+        $this->store($one);
+
+        $this->client->loginUser($admin);
+        $token = $this->csrfTokenFor($request);
+        $this->client->request('POST', '/admin/support/'.$request->publicId.'/transfer-package', ['token' => $token, 'package' => 'acme/one']);
+        $this->client->request('POST', '/admin/support/'.$request->publicId.'/transfer-package', ['token' => $token, 'package' => 'acme/one']);
+        $this->assertResponseRedirects('/admin/support/'.$request->publicId);
+
+        $crawler = $this->client->followRedirect();
+        self::assertStringContainsString('requester has already been invited to maintain acme/one.', $crawler->filter('.flash-container')->text());
+        $em = self::getEM();
+        $em->clear();
+        $reloaded = $em->getRepository(SupportRequest::class)->findOneByPublicId($request->publicId);
+        self::assertNotNull($reloaded);
+        self::assertCount(1, $reloaded->messages->filter(static fn (SupportRequestMessage $message) => $message->internal));
     }
 
     /**
@@ -682,7 +780,7 @@ class SupportControllerTest extends IntegrationTestCase
 
         $this->client->loginUser($admin);
         $crawler = $this->client->request('GET', '/admin/support/'.$request->publicId);
-        self::assertCount(0, $crawler->filter('button:contains("Transfer to requester")'));
+        self::assertCount(0, $crawler->filter('button:contains("Invite requester")'));
 
         $this->client->request('POST', '/admin/support/'.$request->publicId.'/transfer-package', [
             'token' => $this->csrfTokenFor($request),

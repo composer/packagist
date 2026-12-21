@@ -1,0 +1,13 @@
+{% autoescape false -%}
+
+You have been invited to become a maintainer of package {{ package_name }}.
+
+You only become a maintainer if you accept the invitation. To accept or decline it, open the following link and confirm your choice on Packagist.org:
+
+{{ invitation_url }}
+
+The invitation expires on {{ expires_at|date('Y-m-d H:i', 'UTC') }} UTC. You can also find it on the package page while you are logged in.
+
+If you were not expecting this invitation, you can decline it or ignore this email.
+
+{%- endautoescape %}

@@ -19,6 +19,11 @@ enum AuditLogEventType: string implements LogEventType
     case MaintainerRemoved = 'maintainer_removed';
     case PackageTransferred = 'package_transferred';
 
+    // Maintainer invitations. These are not public. The public log only shows when a maintainer is added.
+    case MaintainerInvited = 'maintainer_invited';
+    case MaintainerInvitationDeclined = 'maintainer_invitation_declined';
+    case MaintainerInvitationCancelled = 'maintainer_invitation_cancelled';
+
     // package management
     case PackageCreated = 'package_created';
     case CanonicalUrlChanged = 'canonical_url_changed';
@@ -106,7 +111,7 @@ enum AuditLogEventType: string implements LogEventType
      */
     public static function casesByCategory(): array
     {
-        $grouped = array_fill_keys(['ownership', 'package', 'version', 'user', 'filterlist', 'advisory', 'organization'], []);
+        $grouped = array_fill_keys(['ownership', 'invitation', 'package', 'version', 'user', 'filterlist', 'advisory', 'organization'], []);
         foreach (self::cases() as $type) {
             $grouped[$type->category()][] = $type;
         }
@@ -118,6 +123,7 @@ enum AuditLogEventType: string implements LogEventType
     {
         return match ($this) {
             self::MaintainerAdded, self::MaintainerRemoved, self::PackageTransferred => 'ownership',
+            self::MaintainerInvited, self::MaintainerInvitationDeclined, self::MaintainerInvitationCancelled => 'invitation',
             self::PackageCreated, self::PackageDeleted, self::CanonicalUrlChanged, self::RemoteIdChanged, self::RemoteIdsRecorded,
             self::PackageAbandoned, self::PackageUnabandoned, self::PackageFrozen, self::PackageUnfrozen => 'package',
             self::VersionCreated, self::VersionDeleted,
