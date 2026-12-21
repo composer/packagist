@@ -17,5 +17,26 @@
         </div>
     </div>
 
-    {% include 'package/_security_advisory_list.html.twig' with {withPackage: true} %}
+    {% if securityAdvisories|length %}
+        {% include 'package/_security_advisory_list.html.twig' with {withPackage: true} %}
+    {% endif %}
+
+    {% for withdrawal in withdrawals %}
+        <div class="alert alert-info advisory-withdrawn">
+            <strong>{{ withdrawal.packagistAdvisoryId }}</strong> ({{ withdrawal.title }}, {{ withdrawal.packageName }}{% if withdrawal.cve %}, {{ withdrawal.cve }}{% endif %})
+            {% if withdrawal.mergedInto %}
+                was merged into <a href="{{ path('view_advisory', {id: withdrawal.mergedInto}) }}">{{ withdrawal.mergedInto }}</a>
+            {% else %}
+                was withdrawn by its sources
+            {% endif %}
+            on {{ withdrawal.withdrawnAt|date('Y-m-d') }}.
+        </div>
+    {% endfor %}
+
+    {% for advisory in withdrawnAdvisories %}
+        <div class="alert alert-info advisory-withdrawn">
+            <strong>{{ advisory.packagistAdvisoryId }}</strong> ({{ advisory.title }}, {{ advisory.packageName }}{% if advisory.cve %}, {{ advisory.cve }}{% endif %})
+            was withdrawn by Packagist.
+        </div>
+    {% endfor %}
 {% endblock %}
