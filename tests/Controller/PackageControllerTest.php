@@ -2022,6 +2022,29 @@ class PackageControllerTest extends IntegrationTestCase
         self::assertCount(1, $crawler->filter('ul.versions .malware-alert'));
     }
 
+    public function testPackagePageKeepsMalwareNoticeWhileLatestStableIsDeletedFlaggedVersion(): void
+    {
+        // dev and pre-release versions above the flagged one do not supersede it
+        $crawler = $this->requestPackagePageWithFlaggedVersion(new \DateTimeImmutable('-8 days'), cleanVersions: ['1.0.0', '1.1.0-beta1', 'dev-main']);
+
+        self::assertCount(0, $crawler->filter('.alert-danger .bi-fire'));
+        $notice = $crawler->filter('.alert-warning.deleted-malware-notice');
+        self::assertCount(1, $notice);
+        self::assertStringContainsString('flagged as malware by Aikido', $notice->text());
+        self::assertStringNotContainsString('will be removed on', $notice->text());
+        self::assertStringContainsString('until a newer stable version is released', $notice->text());
+    }
+
+    public function testPackagePageMalwareNoticeExpiresOnceANewerStableExists(): void
+    {
+        $deletedAt = new \DateTimeImmutable('-1 day');
+        $crawler = $this->requestPackagePageWithFlaggedVersion($deletedAt, cleanVersions: ['1.0.0', '1.0.2']);
+
+        $notice = $crawler->filter('.alert-warning.deleted-malware-notice');
+        self::assertCount(1, $notice);
+        self::assertStringContainsString('will be removed on '.$deletedAt->modify('+7 days')->format('M j, Y'), $notice->text());
+    }
+
     public function testPackagePageMalwareBannerOnlyNamesSourcesFlaggingLiveVersions(): void
     {
         $package = self::createPackage('test/pkg', 'https://example.org/pkg');
@@ -2046,11 +2069,14 @@ class PackageControllerTest extends IntegrationTestCase
         self::assertCount(2, $crawler->filter('ul.versions .malware-alert'));
     }
 
-    private function requestPackagePageWithFlaggedVersion(?\DateTimeImmutable $deletedAt, VersionDeletionReason $reason = VersionDeletionReason::DeletedByMaintainer): Crawler
+    /**
+     * @param list<string> $cleanVersions
+     */
+    private function requestPackagePageWithFlaggedVersion(?\DateTimeImmutable $deletedAt, VersionDeletionReason $reason = VersionDeletionReason::DeletedByMaintainer, array $cleanVersions = ['1.0.0', '1.0.2']): Crawler
     {
         $package = self::createPackage('test/pkg', 'https://example.org/pkg');
         $package->setCrawledAt(new \DateTimeImmutable());
-        $clean = self::createVersion($package, '1.0.0');
+        $clean = array_map(static fn (string $v): Version => self::createVersion($package, $v), $cleanVersions);
         $flagged = self::createVersion($package, '1.0.1');
         if (null !== $deletedAt) {
             $flagged->setSoftDeletedAt($deletedAt);
@@ -2058,7 +2084,7 @@ class PackageControllerTest extends IntegrationTestCase
         }
         $entry = FilterListEntry::fromRemote(new RemoteFilterListEntry('test/pkg', '1.0.1', FilterLists::MALWARE, 'https://example.com/test/pkg', 'malware', FilterSources::AIKIDO));
 
-        $this->store($package, $clean, $flagged, $entry);
+        $this->store($package, ...$clean, ...[$flagged, $entry]);
 
         $crawler = $this->client->request('GET', '/packages/test/pkg');
         self::assertResponseIsSuccessful();

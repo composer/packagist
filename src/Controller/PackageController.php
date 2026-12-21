@@ -801,6 +801,7 @@ class PackageController extends Controller
 
             $data['listsFlaggingVersionsAsMalware'] = [];
             $data['listsFlaggingDeletedVersionsAsMalware'] = [];
+            $data['showDeletedMalwareNotice'] = false;
             $data['deletedMalwareNoticeExpiresAt'] = null;
             $data['hasVersionsFlaggedAsMalware'] = [];
             $lastFlaggedVersionDeletedAt = null;
@@ -826,8 +827,13 @@ class PackageController extends Controller
             // Any deletion counts, including tags removed upstream by whoever controls the repo,
             // so keep a softer notice up for a while rather than clearing the warning instantly.
             if (!$data['listsFlaggingVersionsAsMalware'] && null !== $lastFlaggedVersionDeletedAt) {
+                $latestStable = array_find($versions, static fn (VersionListItem $v): bool => 'stable' === VersionParser::parseStability($v->getNormalizedVersion()));
                 $expiresAt = $lastFlaggedVersionDeletedAt->modify('+'.self::DELETED_MALWARE_NOTICE_DAYS.' days');
-                if ($expiresAt > new \DateTimeImmutable()) {
+                // without a newer stable release the deleted malware is still the latest one people saw, so the notice does not expire
+                if (null !== $latestStable && isset($data['hasVersionsFlaggedAsMalware'][$latestStable->getId()])) {
+                    $data['showDeletedMalwareNotice'] = true;
+                } elseif ($expiresAt > new \DateTimeImmutable()) {
+                    $data['showDeletedMalwareNotice'] = true;
                     $data['deletedMalwareNoticeExpiresAt'] = $expiresAt;
                 }
             }
@@ -851,6 +857,7 @@ class PackageController extends Controller
             $data['hasVersionsFlaggedAsMalware'] = [];
             $data['listsFlaggingVersionsAsMalware'] = [];
             $data['listsFlaggingDeletedVersionsAsMalware'] = [];
+            $data['showDeletedMalwareNotice'] = false;
             $data['deletedMalwareNoticeExpiresAt'] = null;
         }
 
