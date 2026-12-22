@@ -39,6 +39,7 @@ use Composer\Package\Loader\ArrayLoader;
 use Composer\Package\Loader\ValidatingArrayLoader;
 use Composer\Pcre\Preg;
 use Composer\Repository\InvalidRepositoryException;
+use Composer\Repository\VcsRepository;
 use Composer\Semver\Intervals;
 use DataDog\DogStatsd as StatsDClient;
 use Doctrine\ORM\EntityNotFoundException;
@@ -163,6 +164,7 @@ class UpdaterWorker
             $httpDownloader->loadMinimalVersions();
         }
 
+        $repository = null;
         try {
             $flags = 0;
             $useVersionCache = true;
@@ -208,6 +210,7 @@ class UpdaterWorker
             $emptyRefCache->setEmptyReferences($repository->getEmptyReferences());
             $em->persist($emptyRefCache);
             $em->flush();
+            $retryScheduled = $this->scheduleRetryOfSkippedVersions($job, $repository);
         } catch (\Throwable $e) {
             $e = VcsRepositoryFactory::unwrapDisabledGitFallback($e);
             $output = $this->cleanupOutput($io->getOutput());
@@ -233,6 +236,9 @@ class UpdaterWorker
             // invalid composer data somehow, notify the owner and then mark the job failed
             if ($e instanceof InvalidRepositoryException) {
                 $this->packageManager->notifyUpdateFailure($package, $e, $output);
+                if ($repository !== null) {
+                    $this->scheduleRetryOfSkippedVersions($job, $repository);
+                }
 
                 return [
                     'status' => Job::STATUS_FAILED,
@@ -370,7 +376,7 @@ class UpdaterWorker
 
         return [
             'status' => Job::STATUS_COMPLETED,
-            'message' => 'Update of '.$packageName.' complete',
+            'message' => 'Update of '.$packageName.' complete'.($retryScheduled ? ', but some versions could not be read. They will be retried automatically.' : ''),
             'details' => '<pre>'.$this->cleanupOutput($io->getOutput()).'</pre>',
             'vendor' => $packageVendor,
         ];
@@ -400,6 +406,24 @@ class UpdaterWorker
         );
 
         return true;
+    }
+
+    /**
+     * Composer skips tags and branches it fails to read because of e.g. a timeout, without failing the update
+     *
+     * @param Job<PackageUpdateJob> $job
+     */
+    private function scheduleRetryOfSkippedVersions(Job $job, VcsRepository $repository): bool
+    {
+        foreach ($repository->getVersionTransportExceptions() as $exceptions) {
+            foreach ($exceptions as $e) {
+                if (UpdateFailureClassifier::isTemporary($e)) {
+                    return $this->scheduleRetryIfTemporary($job, $e);
+                }
+            }
+        }
+
+        return false;
     }
 
     private function cleanupOutput(string $str): string

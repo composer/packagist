@@ -425,6 +425,43 @@ class UpdaterWorkerTest extends IntegrationTestCase
         self::assertCount(0, $this->queuedUpdateJobs($package));
     }
 
+    public function testVersionsSkippedByATimeoutAreRetried(): void
+    {
+        $package = $this->storePackage();
+
+        $result = $this->runWorker($package, null, versionErrors: ['tags' => ['1.0.0' => self::apiError(404), '1.1.0' => self::timeout()]]);
+
+        self::assertSame(Job::STATUS_COMPLETED, $result['status']);
+        self::assertStringContainsString('retried automatically', $result['message'] ?? '');
+        self::assertCount(1, $this->queuedUpdateJobs($package));
+    }
+
+    public function testVersionsSkippedByATimeoutAreRetriedWhenOthersAreInvalid(): void
+    {
+        $package = $this->storePackage();
+
+        $result = $this->runWorker($package, new InvalidRepositoryException('Some branches contained invalid data and were discarded'), versionErrors: ['branches' => ['main' => self::timeout()]]);
+
+        self::assertSame(Job::STATUS_FAILED, $result['status']);
+        self::assertCount(1, $this->queuedUpdateJobs($package));
+    }
+
+    public function testVersionsWithoutComposerFileAreNotRetried(): void
+    {
+        $package = $this->storePackage();
+
+        $result = $this->runWorker($package, null, versionErrors: ['tags' => ['1.0.0' => self::apiError(404)]]);
+
+        self::assertSame(Job::STATUS_COMPLETED, $result['status']);
+        self::assertSame('Update of acme/lib complete', $result['message'] ?? null);
+        self::assertCount(0, $this->queuedUpdateJobs($package));
+    }
+
+    private static function timeout(): TransportException
+    {
+        return new TransportException('curl error 28 while downloading https://api.github.com/repos/acme/lib/contents/composer.json: Operation timed out');
+    }
+
     private static function apiError(int $status): TransportException
     {
         $e = new TransportException('The "https://api.github.com/repos/acme/lib" file could not be downloaded (HTTP/2 '.$status.' )', $status);
@@ -485,18 +522,22 @@ class UpdaterWorkerTest extends IntegrationTestCase
     }
 
     /**
-     * @param array<string, string|int|bool> $payload
+     * @param array<string, string|int|bool>                              $payload
+     * @param array<'tags'|'branches', array<string, TransportException>> $versionErrors
      *
      * @return array<string, mixed>
      */
-    private function runWorker(Package $package, \Throwable $failure, ?RepositoryApiCheck $apiCheck = null, array $payload = []): array
+    private function runWorker(Package $package, ?\Throwable $failure, ?RepositoryApiCheck $apiCheck = null, array $payload = [], array $versionErrors = []): array
     {
         $apiChecker = $this->createStub(RepositoryApiChecker::class);
         $apiChecker->method('check')->willReturn($apiCheck);
 
         // not a PHPUnit double: Updater::__destruct() would restore_error_handler() and pop PHPUnit's handler
-        $updater = new class($failure) extends Updater {
-            public function __construct(private readonly \Throwable $failure)
+        $updater = new class($failure, $versionErrors) extends Updater {
+            /**
+             * @param array<'tags'|'branches', array<string, TransportException>> $versionErrors
+             */
+            public function __construct(private readonly ?\Throwable $failure, private readonly array $versionErrors)
             {
             }
 
@@ -506,7 +547,13 @@ class UpdaterWorkerTest extends IntegrationTestCase
 
             public function update(IOInterface $io, Config $config, HttpDownloader $httpDownloader, Package $package, VcsRepository $repository, int $flags = 0, ?array $existingVersions = null, ?VersionCache $versionCache = null, ?PackagistValidatingLoader $loader = null): Package
             {
-                throw $this->failure;
+                new \ReflectionProperty(VcsRepository::class, 'versionTransportExceptions')->setValue($repository, $this->versionErrors);
+
+                if ($this->failure !== null) {
+                    throw $this->failure;
+                }
+
+                return $package;
             }
         };
 
