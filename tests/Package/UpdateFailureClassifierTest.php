@@ -38,6 +38,42 @@ class UpdateFailureClassifierTest extends TestCase
         self::assertSame($expectedCode, $verdict?->code);
     }
 
+    #[DataProvider('provideTemporaryFailures')]
+    public function testIsTemporary(\Throwable $e, bool $expected): void
+    {
+        self::assertSame($expected, UpdateFailureClassifier::isTemporary($e));
+    }
+
+    /**
+     * @return iterable<string, array{\Throwable, bool}>
+     */
+    public static function provideTemporaryFailures(): iterable
+    {
+        $http = static function (int $status): TransportException {
+            $e = new TransportException('The "https://api.github.com/repos/acme/lib" file could not be downloaded (HTTP/2 '.$status.' )', $status);
+            $e->setStatusCode($status);
+
+            return $e;
+        };
+        $curl = static fn (int $errno): TransportException => new TransportException('curl error '.$errno.' while downloading https://api.github.com/repos/acme/lib: failed');
+
+        yield 'http 500' => [$http(500), true];
+        yield 'http 503' => [$http(503), true];
+        yield 'http 429' => [$http(429), true];
+        yield 'http 401' => [$http(401), false];
+        yield 'http 403' => [$http(403), false];
+        yield 'http 404' => [$http(404), false];
+        yield 'dns failure' => [$curl(6), true];
+        yield 'timeout' => [$curl(28), true];
+        yield 'invalid certificate' => [$curl(60), false];
+        yield 'git host 503' => [new RepositoryUnavailableException('Failed to read https://git.example.org/acme/lib.git', 503), true];
+        yield 'git host timeout' => [new RepositoryUnavailableException('Failed to read https://git.example.org/acme/lib.git: '.$curl(28)->getMessage()), true];
+        yield 'git host invalid certificate' => [new RepositoryUnavailableException('Failed to read https://git.example.org/acme/lib.git: '.$curl(60)->getMessage()), false];
+        yield 'git protocol error' => [new ProtocolException('Unexpected response'), false];
+        yield 'blocked host' => [new BlockedHostException('IP "127.0.0.1" is blocked for "https://git.example.org/acme/lib.git".'), false];
+        yield 'other exception' => [new \RuntimeException('curl error 28 while downloading https://example.org'), false];
+    }
+
     /**
      * @return iterable<string, array{\Throwable, ?UpdateFailureKind, ?string}>
      */

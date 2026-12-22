@@ -112,6 +112,7 @@ class PackageFixtures extends Fixture implements DependentFixtureInterface, Fixt
             'delete_before'     => false,
             'force_dump'        => false,
             'source'            => 'fixtures',
+            'retry'             => 0,
         ]);
 
         $this->updaterWorker->process($job, $this->signalHandler);

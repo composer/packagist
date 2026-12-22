@@ -55,6 +55,7 @@ class UpdaterWorker
     use DoctrineTrait;
 
     private const string GONE_AFTER_UNREACHABLE_FOR = '4 weeks';
+    private const array TEMPORARY_FAILURE_RETRY_DELAYS = ['10 minutes', '30 minutes', '1 hour'];
 
     private LoggerInterface $logger;
     private ManagerRegistry $doctrine;
@@ -315,10 +316,11 @@ class UpdaterWorker
                 $package->setCrawledAt(new \DateTimeImmutable('+7 days'));
                 $this->getEM()->persist($package);
                 $this->getEM()->flush();
+                $retryScheduled = $this->scheduleRetryIfTemporary($job, $e);
 
                 return [
                     'status' => Job::STATUS_FAILED,
-                    'message' => 'Package data of '.$packageName.' could not be downloaded. Could not reach remote VCS server. Please try again later.',
+                    'message' => 'Package data of '.$packageName.' could not be downloaded. Could not reach remote VCS server. '.($retryScheduled ? 'It will be retried automatically.' : 'Please try again later.'),
                     'details' => '<pre>'.$output.'</pre>',
                     'exception' => $e,
                     'vendor' => $packageVendor,
@@ -340,10 +342,11 @@ class UpdaterWorker
             // generic transport exception
             if ($e instanceof TransportException) {
                 $this->packageManager->recordFailedCrawl($package);
+                $retryScheduled = $this->scheduleRetryIfTemporary($job, $e);
 
                 return [
                     'status' => Job::STATUS_FAILED,
-                    'message' => 'Package data of '.$packageName.' could not be downloaded.',
+                    'message' => 'Package data of '.$packageName.' could not be downloaded.'.($retryScheduled ? ' It will be retried automatically.' : ''),
                     'exception' => $e,
                     'vendor' => $packageVendor,
                 ];
@@ -371,6 +374,32 @@ class UpdaterWorker
             'details' => '<pre>'.$this->cleanupOutput($io->getOutput()).'</pre>',
             'vendor' => $packageVendor,
         ];
+    }
+
+    /**
+     * @param Job<PackageUpdateJob> $job
+     */
+    private function scheduleRetryIfTemporary(Job $job, \Throwable $e): bool
+    {
+        $payload = $job->getPayload();
+        $retry = $payload['retry'] ?? 0;
+        $delay = self::TEMPORARY_FAILURE_RETRY_DELAYS[$retry] ?? null;
+        if ($delay === null || !UpdateFailureClassifier::isTemporary($e)) {
+            return false;
+        }
+
+        // a new job rather than STATUS_RESCHEDULE, so that this failure stays visible in the update history
+        $this->scheduler->scheduleUpdate(
+            $payload['id'],
+            $payload['source'],
+            $payload['update_source_dist_url'] ?? false,
+            $payload['delete_before'],
+            new \DateTimeImmutable('+'.$delay),
+            $payload['force_dump'],
+            $retry + 1,
+        );
+
+        return true;
     }
 
     private function cleanupOutput(string $str): string

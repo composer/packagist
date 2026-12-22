@@ -372,6 +372,78 @@ class UpdaterWorkerTest extends IntegrationTestCase
         self::assertNull($package->unreachableSince);
     }
 
+    public function testTemporaryApiErrorIsRetriedLaterWithTheSameOptions(): void
+    {
+        $package = $this->storePackage();
+
+        $result = $this->runWorker($package, self::apiError(503), payload: ['update_source_dist_url' => true, 'force_dump' => true, 'source' => 'github']);
+
+        self::assertSame(Job::STATUS_FAILED, $result['status']);
+        self::assertStringContainsString('retried automatically', $result['message'] ?? '');
+        $jobs = $this->queuedUpdateJobs($package);
+        self::assertCount(1, $jobs);
+        self::assertEquals(['id' => $package->getId(), 'update_source_dist_url' => true, 'delete_before' => false, 'force_dump' => true, 'source' => 'github', 'retry' => 1], $jobs[0]->getPayload());
+        self::assertEqualsWithDelta(new \DateTimeImmutable('+10 minutes')->getTimestamp(), $jobs[0]->getExecuteAfter()?->getTimestamp(), 60);
+    }
+
+    public function testUnavailableGitHostIsRetriedBeforeTheWeeklySkipEnds(): void
+    {
+        $package = $this->storePackage();
+
+        $this->runWorker($package, new RepositoryUnavailableException('Failed to read '.self::REPOSITORY, 503));
+
+        self::assertCount(1, $this->queuedUpdateJobs($package));
+        self::assertGreaterThan(new \DateTimeImmutable('+6 days'), $this->reload($package)->getCrawledAt());
+    }
+
+    public function testRetriesBackOffAndStopAfterTheLastOne(): void
+    {
+        $package = $this->storePackage();
+
+        $this->runWorker($package, self::apiError(503), payload: ['retry' => 2]);
+
+        $jobs = $this->queuedUpdateJobs($package);
+        self::assertCount(1, $jobs);
+        self::assertSame(3, $jobs[0]->getPayload()['retry'] ?? null);
+        self::assertEqualsWithDelta(new \DateTimeImmutable('+1 hour')->getTimestamp(), $jobs[0]->getExecuteAfter()?->getTimestamp(), 60);
+
+        $this->getEM()->remove($jobs[0]);
+        $this->getEM()->flush();
+        $result = $this->runWorker($package, self::apiError(503), payload: ['retry' => 3]);
+
+        self::assertStringNotContainsString('retried automatically', $result['message'] ?? '');
+        self::assertCount(0, $this->queuedUpdateJobs($package));
+    }
+
+    public function testPermanentFailuresAreNotRetried(): void
+    {
+        $package = $this->storePackage();
+
+        $this->runWorker($package, self::apiError(403));
+        $this->runWorker($package, new \RuntimeException(self::NO_DRIVER));
+
+        self::assertCount(0, $this->queuedUpdateJobs($package));
+    }
+
+    private static function apiError(int $status): TransportException
+    {
+        $e = new TransportException('The "https://api.github.com/repos/acme/lib" file could not be downloaded (HTTP/2 '.$status.' )', $status);
+        $e->setStatusCode($status);
+
+        return $e;
+    }
+
+    /**
+     * @return list<Job<PackageUpdateJob>>
+     */
+    private function queuedUpdateJobs(Package $package): array
+    {
+        /** @var list<Job<PackageUpdateJob>> $jobs */
+        $jobs = $this->getEM()->getRepository(Job::class)->findBy(['type' => 'package:updates', 'packageId' => $package->getId(), 'status' => Job::STATUS_QUEUED]);
+
+        return $jobs;
+    }
+
     /**
      * What the Bitbucket driver throws when its API request fails and the git fallback is disabled
      */
@@ -413,9 +485,11 @@ class UpdaterWorkerTest extends IntegrationTestCase
     }
 
     /**
+     * @param array<string, string|int|bool> $payload
+     *
      * @return array<string, mixed>
      */
-    private function runWorker(Package $package, \Throwable $failure, ?RepositoryApiCheck $apiCheck = null): array
+    private function runWorker(Package $package, \Throwable $failure, ?RepositoryApiCheck $apiCheck = null, array $payload = []): array
     {
         $apiChecker = $this->createStub(RepositoryApiChecker::class);
         $apiChecker->method('check')->willReturn($apiCheck);
@@ -452,7 +526,7 @@ class UpdaterWorkerTest extends IntegrationTestCase
             $apiChecker,
         );
 
-        $job = new Job('update-job', 'package:updates', ['id' => $package->getId(), 'update_equal_refs' => false, 'delete_before' => false, 'force_dump' => false, 'source' => 'test']);
+        $job = new Job('update-job', 'package:updates', ['id' => $package->getId(), 'update_equal_refs' => false, 'delete_before' => false, 'force_dump' => false, 'source' => 'test', ...$payload]);
 
         return $worker->process($job, SignalHandler::create());
     }
