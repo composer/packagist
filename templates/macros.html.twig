@@ -120,3 +120,9 @@
         <span class="badge text-bg-success" title="Advanced Account Protection is on: sensitive actions require a hardware security key" data-test="aap-badge"><span class="bi bi-shield-lock-fill"></span> AAP</span>
     {%- endif -%}
 {% endmacro %}
+
+{# Marks a feature that is still in beta. Put it right after the text, without a space: it starts with a non-breaking
+   space so the badge wraps together with the last word instead of ending up on a line of its own #}
+{% macro betaBadge() %}
+    {#- -#}&nbsp;<span class="badge badge-beta" title="This feature is in beta and may still change">Beta</span>{#- -#}
+{% endmacro %}

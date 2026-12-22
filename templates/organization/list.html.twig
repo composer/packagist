@@ -5,7 +5,7 @@
 
 {% block user_content %}
 <section class="col-lg-9">
-    <h3 class="font-normal profile-title">{{ 'menu.my_organizations'|trans }}</h3>
+    <h3 class="font-normal profile-title">{{ 'menu.my_organizations'|trans }}{{ packagist.betaBadge() }}</h3>
 
     {% if organizations is empty %}
         <p class="p-3 bg-body-secondary border rounded text-body-secondary">You do not belong to any organizations yet.</p>

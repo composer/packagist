@@ -228,7 +228,7 @@ class MenuBuilder
         if ($this->security->isGranted('ROLE_BETA_ORGS')) {
             $menu->addChild($this->translator->trans('menu.my_organizations'), [
                 'route' => 'organization_list',
-                'extras' => ['icon' => 'users', 'translation_domain' => false],
+                'extras' => ['icon' => 'users', 'translation_domain' => false, 'beta' => true],
             ]);
         }
         $menu->addChild($this->translator->trans('menu.my_favorites'), [
@@ -267,7 +267,7 @@ class MenuBuilder
         if ($this->security->isGranted(WebAuthnVoter::VIEW)) {
             $security->addChild($this->translator->trans('menu.passkeys_security_keys'), [
                 'route' => 'user_webauthn_manage',
-                'extras' => ['translation_domain' => false, 'routes' => [
+                'extras' => ['translation_domain' => false, 'beta' => true, 'routes' => [
                     ['route' => 'user_webauthn_edit'],
                     ['route' => 'user_webauthn_remove'],
                     ['route' => 'user_webauthn_register'],
@@ -279,7 +279,7 @@ class MenuBuilder
         if ($this->security->isGranted('ROLE_BETA_AAP') || ($user instanceof User && $user->hasAdvancedAccountProtection())) {
             $security->addChild($this->translator->trans('menu.advanced_account_protection'), [
                 'route' => 'advanced_account_protection',
-                'extras' => ['translation_domain' => false, 'routes' => [
+                'extras' => ['translation_domain' => false, 'beta' => true, 'routes' => [
                     ['route' => 'advanced_account_protection_confirm'],
                 ]],
             ]);

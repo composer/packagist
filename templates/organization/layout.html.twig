@@ -1,10 +1,12 @@
 {% extends 'layout.html.twig' %}
+{% import "macros.html.twig" as packagist %}
 
 {% block title %}{{ organization.displayName }} - {{ parent() }}{% endblock %}
 
 {% block content %}
     <h2 class="title">
         {{ organization.displayName }}
+        {{- packagist.betaBadge() }}
         {# Groundwork for org deletion (not yet implemented). #}
         {% if organization.deleted %}
             <span class="badge bg-warning">deleted</span>

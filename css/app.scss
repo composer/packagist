@@ -601,7 +601,8 @@ strong {
 }
 // the header is fixed, so a menu taller than a landscape phone has to scroll itself
 .nav-user .nav-user-menu {
-    width: 290px;
+    // wide enough for "Advanced Account Protection" and its beta badge on one line
+    width: 320px;
     max-height: calc(100vh - 58px);
     max-height: calc(100dvh - 58px);
     overflow-y: auto;
@@ -619,7 +620,8 @@ strong {
     color: #fff;
 }
 
-.nav-user .nav-user-menu span {
+// Only the icons: the beta badge stays next to its label
+.nav-user .nav-user-menu [class^="icon-"] {
     float: right;
     font-size: 20px;
 }
@@ -1547,6 +1549,19 @@ input:focus:user-invalid, textarea:focus:user-invalid, select:focus:user-invalid
     background: #fdf3e7;
     color: var(--color-brand-dark);
     font-weight: 600;
+}
+
+// At lg the sidebar column is at its narrowest, too narrow for "My organizations", its beta badge and its icon
+// on one line with the usual padding
+@media (min-width: 992px) and (max-width: 1199.98px) {
+    .nav-tabs.flex-column li a {
+        padding-left: 12px;
+        padding-right: 12px;
+    }
+    .nav-tabs.flex-column li > ul > li > a {
+        padding-left: 26px;
+        padding-right: 12px;
+    }
 }
 
 .account-form {
@@ -2905,6 +2920,24 @@ body {
     }
     &.bg-secondary {
         background-color: var(--color-secondary) !important;
+    }
+}
+
+// Outlined so it doesn't read as a status; takes the link colour on the orange active/hover menu items
+.badge-beta {
+    // inline rather than inline-block, so the non-breaking space before it keeps it with the last word
+    display: inline;
+    padding: 2px 6px;
+    font-size: 10px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--color-brand-orange-dark);
+    background: transparent;
+    border: 1px solid currentColor;
+    cursor: help;
+
+    .nav-tabs > li.active > a > &, .nav-tabs.flex-column > li > a:hover > & {
+        color: inherit;
     }
 }
 
