@@ -20,6 +20,7 @@ use App\Entity\SecurityAdvisory;
 use App\EventListener\SecurityAdvisoryUpdateListener;
 use App\Log\AuditLogEventType;
 use App\Model\PackageManager;
+use App\Model\ProviderManager;
 use App\SecurityAdvisory\AdvisoryBlockReason;
 use App\SecurityAdvisory\FriendsOfPhpSecurityAdvisoriesSource;
 use App\SecurityAdvisory\GitHubRepositorySecurityAdvisoriesSource;
@@ -28,6 +29,7 @@ use App\SecurityAdvisory\RemoteSecurityAdvisory;
 use App\SecurityAdvisory\RemoteSecurityAdvisoryCollection;
 use App\SecurityAdvisory\SecurityAdvisoryResolver;
 use App\SecurityAdvisory\SecurityAdvisorySourceInterface;
+use App\Service\FallbackGitHubAuthProvider;
 use App\Service\Locker;
 use App\Service\SecurityAdvisoryWorker;
 use Composer\IO\ConsoleIO;
@@ -36,6 +38,8 @@ use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\Persistence\ManagerRegistry;
 use Psr\Log\NullLogger;
 use Seld\Signal\SignalHandler;
+use Symfony\Component\HttpClient\MockHttpClient;
+use Symfony\Component\HttpClient\Response\MockResponse;
 
 class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
 {
@@ -292,6 +296,77 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
         $this->store($main, $frozen, $otherRepository);
 
         $this->assertSame(['acme'], $this->runRepositoryWorker($main, new RemoteSecurityAdvisoryCollection([])));
+    }
+
+    public function testSplitFetchDoesNotMarkAnExcludedVendorAsImported(): void
+    {
+        $main = self::createPackage('acme/framework', 'https://github.com/acme/framework', 'github.com/42');
+        $main->freeze(PackageFreezeReason::Temporary);
+        $split = self::createPackage('other/forms', 'https://github.com/other/forms', 'github.com/1');
+        $split->setAdvisoryMonorepo('acme/framework', 42);
+        $this->store($main, $split);
+
+        $this->assertSame([], $this->runRepositoryWorker($main, new RemoteSecurityAdvisoryCollection([])));
+        $this->getEM()->clear();
+        $packages = $this->getEM()->getRepository(Package::class);
+        self::assertNotNull($packages->find($split->getId())->monorepoAdvisoriesChangeKey);
+        self::assertNull($packages->find($main->getId())->getRepositoryAdvisoriesChangeKey());
+    }
+
+    public function testUnpublishedMonorepoOnlySpeaksForActiveSplitsThatStillPointToIt(): void
+    {
+        $forms = self::createPackage('acme/forms', 'https://github.com/acme/forms', 'github.com/1');
+        $tables = self::createPackage('other/tables', 'https://github.com/other/tables', 'github.com/2');
+        $frozen = self::createPackage('acme/frozen', 'https://github.com/acme/frozen', 'github.com/3');
+        $removed = self::createPackage('acme/removed', 'https://github.com/acme/removed', 'github.com/4');
+        foreach ([$forms, $tables, $frozen, $removed] as $split) {
+            $split->setAdvisoryMonorepo('acme/framework', 42);
+        }
+        $this->store($forms, $tables, $frozen, $removed);
+        $job = new Job('monorepo', 'security:repository-advisory', ['id' => $removed->getId(), 'repositoryId' => 42]);
+        $frozen->freeze(PackageFreezeReason::Temporary);
+        $this->getEM()->flush();
+
+        $state = 'published';
+        $client = new MockHttpClient(static function (string $method, string $url) use (&$state, $removed) {
+            self::assertSame(GitHubRepositorySecurityAdvisoriesSource::getListUrl(42), $url);
+
+            // The split that queued the job opts out while the worker is waiting for GitHub.
+            if (null !== $removed->advisoryMonorepoId) {
+                $removed->setAdvisoryMonorepo(null, null);
+                self::getEM()->flush();
+            }
+
+            return new MockResponse(json_encode([[
+                'ghsa_id' => 'GHSA-aaaa-bbbb-cccc', 'state' => $state,
+                'published_at' => '2026-12-01T00:00:00Z', 'updated_at' => '2026-12-01T00:00:00Z',
+                'vulnerabilities' => array_map(static fn (string $name) => [
+                    'package' => ['ecosystem' => 'composer', 'name' => $name],
+                    'vulnerable_version_range' => '<1.2.3',
+                ], ['Acme/Forms', 'other/tables', 'acme/frozen', 'acme/removed', 'other/unrelated']),
+            ]], \JSON_THROW_ON_ERROR));
+        });
+        $source = new GitHubRepositorySecurityAdvisoriesSource($client, new NullLogger(), $this->createStub(ProviderManager::class), $this->createStub(FallbackGitHubAuthProvider::class));
+        $result = $this->repositoryWorker($source)->process($job, SignalHandler::create());
+        self::assertSame(Job::STATUS_COMPLETED, $result['status']);
+        $this->getEM()->clear();
+        self::assertSame(['acme/forms', 'other/tables'], $this->getEM()->getConnection()->fetchFirstColumn('SELECT packageName FROM security_advisory ORDER BY packageName'));
+        $packages = $this->getEM()->getRepository(Package::class);
+        $key = $packages->find($forms->getId())->monorepoAdvisoriesChangeKey;
+        self::assertNotEmpty($key);
+        self::assertSame($key, $packages->find($tables->getId())->monorepoAdvisoriesChangeKey);
+        self::assertNull($packages->find($forms->getId())->getRepositoryAdvisoriesChangeKey());
+        self::assertNull($packages->find($frozen->getId())->monorepoAdvisoriesChangeKey);
+
+        // Removing support.source is not a withdrawal of a previously published advisory.
+        $packages->find($tables->getId())->setAdvisoryMonorepo(null, null);
+        $this->getEM()->flush();
+        $this->repositoryWorker($source)->process($job, SignalHandler::create());
+        self::assertCount(1, $this->getEM()->getRepository(SecurityAdvisory::class)->findByPackageName('other/tables'));
+
+        $state = 'withdrawn';
+        $this->repositoryWorker($source)->process($job, SignalHandler::create());
+        self::assertSame([], $this->getEM()->getConnection()->fetchFirstColumn('SELECT packageName FROM security_advisory'));
     }
 
     public function testRepositoryFetchSkipsFrozenPackagesAndUnknownRepositoryIds(): void
@@ -694,9 +769,6 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
      */
     private function runRepositoryWorker(Package $package, ?RemoteSecurityAdvisoryCollection $collection, string $expectedStatus = Job::STATUS_COMPLETED, bool $expectFetch = true, array $withdrawnIds = []): array
     {
-        $doctrine = static::getContainer()->get(ManagerRegistry::class);
-        \assert($doctrine instanceof ManagerRegistry);
-
         $allowedVendors = [];
         $repositorySource = $this->createMock(GitHubRepositorySecurityAdvisoriesSource::class);
         $repositorySource->expects($expectFetch ? $this->once() : $this->never())->method('getAdvisories')->willReturnCallback(static function (int $repositoryId, array $vendors) use ($collection, $withdrawnIds, &$allowedVendors) {
@@ -712,27 +784,30 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
                 }
             }
 
-            return ['advisories' => $collection, 'changeKey' => 'GHSA-latest@2026-12-01T00:00:00Z', 'listedIds' => array_values(array_unique($listedIds))];
+            return ['advisories' => $collection, 'changeKey' => 'GHSA-latest@2026-12-01T00:00:00Z', 'listedIds' => array_values(array_unique($listedIds)), 'withdrawnIds' => $withdrawnIds];
         });
 
-        $worker = new SecurityAdvisoryWorker(
+        $job = new Job('repository-advisory-job', 'security:repository-advisory', ['id' => $package->getId()]);
+        $result = $this->repositoryWorker($repositorySource)->process($job, SignalHandler::create());
+
+        $this->assertSame($expectedStatus, $result['status']);
+        sort($allowedVendors);
+
+        return $allowedVendors;
+    }
+
+    private function repositoryWorker(GitHubRepositorySecurityAdvisoriesSource $repositorySource): SecurityAdvisoryWorker
+    {
+        return new SecurityAdvisoryWorker(
             self::getService(Locker::class),
             new NullLogger(),
-            $doctrine,
+            self::getService(ManagerRegistry::class),
             [],
             new SecurityAdvisoryResolver(),
             static::getContainer()->get(SecurityAdvisoryUpdateListener::class),
             $repositorySource,
             $this->createStub(PackageManager::class),
         );
-
-        $job = new Job('repository-advisory-job', 'security:repository-advisory', ['id' => $package->getId()]);
-        $result = $worker->process($job, SignalHandler::create());
-
-        $this->assertSame($expectedStatus, $result['status']);
-        sort($allowedVendors);
-
-        return $allowedVendors;
     }
 
     private function runWorkerWithSource(RemoteSecurityAdvisoryCollection $collection, string $sourceName = GitHubSecurityAdvisoriesSource::SOURCE_NAME, ?PackageManager $packageManager = null): void

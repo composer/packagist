@@ -112,6 +112,7 @@ enum PackageFreezeReason: string
 #[ORM\Index(name: 'crawled_idx', columns: ['crawledAt'])]
 #[ORM\Index(name: 'repository_idx', columns: ['repository'])]
 #[ORM\Index(name: 'remoteid_idx', columns: ['remoteId'])]
+#[ORM\Index(name: 'advisory_monorepo_idx', columns: ['advisoryMonorepoId'])]
 #[ORM\Index(name: 'dumped2_requested_crawled_frozen_idx', columns: ['dumpedAtV2', 'dumpRequestedAt', 'crawledAt', 'frozen'])]
 #[ORM\Index(name: 'dump_requested_idx', columns: ['dumpRequestedAt'])]
 #[ORM\Index(name: 'vendor_idx', columns: ['vendor'])]
@@ -208,6 +209,16 @@ class Package
      */
     #[ORM\Column(type: 'string', length: 100, nullable: true)]
     private ?string $repositoryAdvisoriesChangeKey = null;
+
+    // Keep the GitHub id pinned while the default branch declares the same support.source.
+    #[ORM\Column(nullable: true)]
+    public private(set) ?string $advisoryMonorepoName = null;
+
+    #[ORM\Column(type: 'bigint', nullable: true)]
+    public private(set) ?int $advisoryMonorepoId = null;
+
+    #[ORM\Column(length: 100, nullable: true)]
+    public ?string $monorepoAdvisoriesChangeKey = null;
 
     #[ORM\Column(type: 'datetime_immutable', nullable: true)]
     private ?\DateTimeImmutable $dumpedAtV2 = null;
@@ -948,8 +959,18 @@ class Package
 
     public function setRemoteId(?string $remoteId, ?string $ownerId = null): void
     {
+        if ($this->remoteId !== $remoteId) {
+            $this->setAdvisoryMonorepo(null, null);
+        }
         $this->remoteId = $remoteId;
         $this->remoteOwnerId = null === $remoteId ? null : $ownerId;
+    }
+
+    public function setAdvisoryMonorepo(?string $name, ?int $id): void
+    {
+        $this->advisoryMonorepoName = $name;
+        $this->advisoryMonorepoId = $id;
+        $this->monorepoAdvisoriesChangeKey = null;
     }
 
     public function getRemoteId(): ?string

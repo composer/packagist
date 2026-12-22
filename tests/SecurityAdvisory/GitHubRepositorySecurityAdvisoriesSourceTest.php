@@ -18,6 +18,7 @@ use App\SecurityAdvisory\AdvisoryBlockReason;
 use App\SecurityAdvisory\GitHubRepositorySecurityAdvisoriesSource;
 use App\SecurityAdvisory\Severity;
 use App\Service\FallbackGitHubAuthProvider;
+use App\Tests\Fixtures\Fixtures;
 use Composer\Semver\Constraint\Constraint;
 use Composer\Semver\VersionParser;
 use PHPUnit\Framework\Attributes\DataProviderExternal;
@@ -28,6 +29,34 @@ use Symfony\Component\HttpClient\Response\MockResponse;
 
 class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
 {
+    use Fixtures;
+
+    public function testOnlyExplicitGitHubRepositoryRootsCanDelegateAdvisories(): void
+    {
+        $package = self::createPackage('acme/forms', 'https://github.com/acme/forms', 'github.com/1');
+        $client = new MockHttpClient([]);
+        $source = $this->createSource($client);
+        foreach (['https://github.com/Acme/Forms.git', 'https://github.com/acme/other/tree/main', 'https://github.com.example.org/acme/other', 'https://gitlab.com/acme/other'] as $url) {
+            $package->setAdvisoryMonorepo('acme/previous', 42);
+            $source->updateAdvisoryMonorepo($package, $url);
+            self::assertNull($package->advisoryMonorepoId);
+        }
+        self::assertSame(0, $client->getRequestsCount());
+    }
+
+    public function testFailedMonorepoChangeRevokesTheOldAssociationAndRetries(): void
+    {
+        $package = self::createPackage('acme/forms', 'https://github.com/acme/forms', 'github.com/1');
+        $package->setAdvisoryMonorepo('acme/previous', 42);
+        $package->monorepoAdvisoriesChangeKey = 'previous';
+        $source = $this->createSource(new MockHttpClient([new MockResponse('', ['http_code' => 503]), $this->jsonResponse(['id' => 43])]));
+        $source->updateAdvisoryMonorepo($package, 'https://github.com/acme/framework');
+        self::assertNull($package->advisoryMonorepoId);
+        self::assertNull($package->monorepoAdvisoriesChangeKey);
+        $source->updateAdvisoryMonorepo($package, 'https://github.com/acme/framework');
+        self::assertSame(43, $package->advisoryMonorepoId);
+    }
+
     public function testParsesTheRepositoryAdvisories(): void
     {
         $client = new MockHttpClient(function (string $method, string $url) {
@@ -171,15 +200,17 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
             $this->advisory('GHSA-aaaa-aaaa-aaaa', null, [
                 ['composer', 'acme/forms', '< 1.0'],
                 ['composer', 'victim/framework', '< 99.0'],
+                ['composer', ' Split/Forms ', '< 1.0'],
+                ['composer', 'split/other', '< 1.0'],
                 ['npm', 'acme/forms', '< 2.0'],
                 ['composer', 'acme/unknown-range', null],
             ]),
         ]));
 
-        $collection = $this->createSource($client)->getAdvisories(123, ['ACME'])['advisories'] ?? null;
+        $collection = $this->createSource($client)->getAdvisories(123, ['ACME'], ['split/forms'])['advisories'] ?? null;
 
         $this->assertNotNull($collection);
-        $this->assertSame(['acme/forms'], $collection->getPackageNames());
+        $this->assertSame(['acme/forms', 'split/forms'], $collection->getPackageNames());
         $this->assertSame('<1.0', $collection->getAdvisoriesForPackageName('acme/forms')[0]->affectedVersions);
     }
 
