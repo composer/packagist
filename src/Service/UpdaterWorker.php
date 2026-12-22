@@ -39,6 +39,7 @@ use Composer\Package\Loader\ArrayLoader;
 use Composer\Package\Loader\ValidatingArrayLoader;
 use Composer\Pcre\Preg;
 use Composer\Repository\InvalidRepositoryException;
+use Composer\Repository\VcsRepository;
 use Composer\Semver\Intervals;
 use DataDog\DogStatsd as StatsDClient;
 use Doctrine\ORM\EntityNotFoundException;
@@ -55,6 +56,7 @@ class UpdaterWorker
     use DoctrineTrait;
 
     private const string GONE_AFTER_UNREACHABLE_FOR = '4 weeks';
+    private const array TEMPORARY_FAILURE_RETRY_DELAYS = ['10 minutes', '30 minutes', '1 hour'];
 
     private LoggerInterface $logger;
     private ManagerRegistry $doctrine;
@@ -162,6 +164,7 @@ class UpdaterWorker
             $httpDownloader->loadMinimalVersions();
         }
 
+        $repository = null;
         try {
             $flags = 0;
             $useVersionCache = true;
@@ -207,6 +210,7 @@ class UpdaterWorker
             $emptyRefCache->setEmptyReferences($repository->getEmptyReferences());
             $em->persist($emptyRefCache);
             $em->flush();
+            $retryScheduled = $this->scheduleRetryOfSkippedVersions($job, $repository);
         } catch (\Throwable $e) {
             $e = VcsRepositoryFactory::unwrapDisabledGitFallback($e);
             $output = $this->cleanupOutput($io->getOutput());
@@ -232,6 +236,9 @@ class UpdaterWorker
             // invalid composer data somehow, notify the owner and then mark the job failed
             if ($e instanceof InvalidRepositoryException) {
                 $this->packageManager->notifyUpdateFailure($package, $e, $output);
+                if ($repository !== null) {
+                    $this->scheduleRetryOfSkippedVersions($job, $repository);
+                }
 
                 return [
                     'status' => Job::STATUS_FAILED,
@@ -315,10 +322,11 @@ class UpdaterWorker
                 $package->setCrawledAt(new \DateTimeImmutable('+7 days'));
                 $this->getEM()->persist($package);
                 $this->getEM()->flush();
+                $retryScheduled = $this->scheduleRetryIfTemporary($job, $e);
 
                 return [
                     'status' => Job::STATUS_FAILED,
-                    'message' => 'Package data of '.$packageName.' could not be downloaded. Could not reach remote VCS server. Please try again later.',
+                    'message' => 'Package data of '.$packageName.' could not be downloaded. Could not reach remote VCS server. '.($retryScheduled ? 'It will be retried automatically.' : 'Please try again later.'),
                     'details' => '<pre>'.$output.'</pre>',
                     'exception' => $e,
                     'vendor' => $packageVendor,
@@ -340,10 +348,11 @@ class UpdaterWorker
             // generic transport exception
             if ($e instanceof TransportException) {
                 $this->packageManager->recordFailedCrawl($package);
+                $retryScheduled = $this->scheduleRetryIfTemporary($job, $e);
 
                 return [
                     'status' => Job::STATUS_FAILED,
-                    'message' => 'Package data of '.$packageName.' could not be downloaded.',
+                    'message' => 'Package data of '.$packageName.' could not be downloaded.'.($retryScheduled ? ' It will be retried automatically.' : ''),
                     'exception' => $e,
                     'vendor' => $packageVendor,
                 ];
@@ -367,10 +376,54 @@ class UpdaterWorker
 
         return [
             'status' => Job::STATUS_COMPLETED,
-            'message' => 'Update of '.$packageName.' complete',
+            'message' => 'Update of '.$packageName.' complete'.($retryScheduled ? ', but some versions could not be read. They will be retried automatically.' : ''),
             'details' => '<pre>'.$this->cleanupOutput($io->getOutput()).'</pre>',
             'vendor' => $packageVendor,
         ];
+    }
+
+    /**
+     * @param Job<PackageUpdateJob> $job
+     */
+    private function scheduleRetryIfTemporary(Job $job, \Throwable $e): bool
+    {
+        $payload = $job->getPayload();
+        $retry = $payload['retry'] ?? 0;
+        $delay = self::TEMPORARY_FAILURE_RETRY_DELAYS[$retry] ?? null;
+        if ($delay === null || !UpdateFailureClassifier::isTemporary($e)) {
+            return false;
+        }
+
+        // a new job rather than STATUS_RESCHEDULE, so that this failure stays visible in the update history
+        $this->scheduler->scheduleUpdate(
+            $payload['id'],
+            $payload['source'],
+            $payload['update_source_dist_url'] ?? false,
+            $payload['delete_before'],
+            new \DateTimeImmutable('+'.$delay),
+            $payload['force_dump'],
+            $retry + 1,
+        );
+
+        return true;
+    }
+
+    /**
+     * Composer skips tags and branches it fails to read because of e.g. a timeout, without failing the update
+     *
+     * @param Job<PackageUpdateJob> $job
+     */
+    private function scheduleRetryOfSkippedVersions(Job $job, VcsRepository $repository): bool
+    {
+        foreach ($repository->getVersionTransportExceptions() as $exceptions) {
+            foreach ($exceptions as $e) {
+                if (UpdateFailureClassifier::isTemporary($e)) {
+                    return $this->scheduleRetryIfTemporary($job, $e);
+                }
+            }
+        }
+
+        return false;
     }
 
     private function cleanupOutput(string $str): string
