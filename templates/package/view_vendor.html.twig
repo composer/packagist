@@ -7,4 +7,11 @@
 
 {% block content_title %}
     <h1>{{ 'packages.from'|trans({ '%vendor%':vendor }) }} &middot; <small><a rel="nofollow noindex" href="{{ path('view_transparency_log', {vendor: vendor}) }}">Transparency log</a>{% if is_granted('ROLE_AUDITOR') %} &middot; <a rel="nofollow noindex" href="{{ path('admin_audit_log', {vendor: vendor}) }}">Audit log</a>{% endif %}</small></h1>
+    <form class="vendor-search mb-3" action="{{ path('search_web') }}" method="get" role="search">
+        <input type="hidden" name="vendor" value="{{ vendor }}" />
+        <div class="input-group">
+            <input type="search" name="query" class="form-control" autocomplete="off" placeholder="Search {{ vendor }} packages..." aria-label="Search {{ vendor }} packages" />
+            <button type="submit" class="btn btn-outline-secondary" aria-label="Search"><i class="bi bi-search"></i></button>
+        </div>
+    </form>
 {% endblock %}

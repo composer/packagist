@@ -35,3 +35,6 @@ paginationLimitedTo: 300
 attributesForFaceting:
     - "type"
     - "searchable(tags)"
+    - "meta.license"
+    - "filterOnly(package_organisation)"
+    - "filterOnly(abandoned)"
