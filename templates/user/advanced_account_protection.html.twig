@@ -1,10 +1,11 @@
 {% extends 'user/security_layout.html.twig' %}
+{% import "macros.html.twig" as packagist %}
 
 {% block title %}Advanced Account Protection - {{ parent() }}{% endblock %}
 
 {% block security_content %}
     <div class="d-flex justify-content-between align-items-center gap-3 mb-2">
-        <h3 class="mb-0">Advanced Account Protection</h3>
+        <h3 class="mb-0">Advanced Account Protection{{ packagist.betaBadge() }}</h3>
         <span class="badge {{ user.hasAdvancedAccountProtection ? 'text-bg-success' : 'text-bg-secondary' }}">{{ user.hasAdvancedAccountProtection ? 'On' : 'Off' }}</span>
     </div>
     <p class="text-body-secondary">Every sensitive action, such as changing your account, packages or organizations, requires a recent confirmation with a strong second factor. Currently, that is a verified hardware security key, and a confirmation is valid for 10 minutes.</p>
