@@ -67,12 +67,12 @@ class MigratePhpStatsCommand extends Command
             $keysToUpdate = RedisScanner::keys($this->redis, 'phpplatform:*:*:*');
 
             // skip today datapoints as we will store that to the DB tomorrow
-            $keysToUpdate = array_filter($keysToUpdate, static function (string $key) use ($todaySuffix) {
+            $keysToUpdate = array_filter($keysToUpdate, static function (string $key) use ($todaySuffix): bool {
                 return !str_ends_with($key, $todaySuffix);
             });
 
             // sort by package id then version
-            usort($keysToUpdate, static function (string $a, string $b) {
+            usort($keysToUpdate, static function (string $a, string $b): int {
                 $amin = Preg::replace('{^phpplatform:(\d+).*}', '$1', $a);
                 $bmin = Preg::replace('{^phpplatform:(\d+).*}', '$1', $b);
 

@@ -63,12 +63,12 @@ class MigrateDownloadCountsCommand extends Command
             $keysToUpdate = RedisScanner::keys($this->redis, 'dl:*:*');
 
             // skip today datapoints as we will store that to the DB tomorrow
-            $keysToUpdate = array_filter($keysToUpdate, static function (string $key) use ($todaySuffix) {
+            $keysToUpdate = array_filter($keysToUpdate, static function (string $key) use ($todaySuffix): bool {
                 return !str_contains($key, $todaySuffix);
             });
 
             // sort by package id, then package datapoint first followed by version datapoints
-            usort($keysToUpdate, static function (string $a, string $b) {
+            usort($keysToUpdate, static function (string $a, string $b): int {
                 $amin = Preg::replace('{^(dl:\d+).*}', '$1', $a);
                 $bmin = Preg::replace('{^(dl:\d+).*}', '$1', $b);
 

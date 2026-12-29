@@ -613,7 +613,7 @@ class Version implements VersionSummary
         }
 
         $funding = $this->funding;
-        usort($funding, static function ($a, $b) {
+        usort($funding, static function ($a, $b): int {
             $keyA = ($a['type'] ?? '').($a['url'] ?? '');
             $keyB = ($b['type'] ?? '').($b['url'] ?? '');
 

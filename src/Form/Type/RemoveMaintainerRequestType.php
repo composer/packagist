@@ -16,6 +16,7 @@ use App\Entity\Package;
 use App\Entity\User;
 use App\Entity\UserRepository;
 use App\Form\Model\MaintainerRequest;
+use Doctrine\ORM\QueryBuilder;
 use Symfony\Bridge\Doctrine\Form\Type\EntityType;
 use Symfony\Component\Form\AbstractType;
 use Symfony\Component\Form\FormBuilderInterface;
@@ -33,7 +34,7 @@ class RemoveMaintainerRequestType extends AbstractType
     {
         $builder->add('user', EntityType::class, [
             'class' => User::class,
-            'query_builder' => static function (UserRepository $er) use ($options) {
+            'query_builder' => static function (UserRepository $er) use ($options): QueryBuilder {
                 return $er->getPackageMaintainersQueryBuilder($options['package'], $options['excludeUser']);
             },
         ]);

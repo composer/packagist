@@ -402,7 +402,7 @@ class ApiController extends Controller
     public function trackDownloadsAction(Request $request, StatsDClient $statsd, string $trustedIpHeader, DownloadManager $downloadManager, VersionIdCache $versionIdCache): JsonResponse
     {
         $contents = json_decode($request->getContent(), true);
-        $invalidInputs = static function ($item) {
+        $invalidInputs = static function ($item): bool {
             return !isset($item['name'], $item['version']);
         };
 

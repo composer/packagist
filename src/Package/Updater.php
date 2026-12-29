@@ -275,7 +275,7 @@ class Updater
 
         $versions = $repository->getPackages();
         $unreadVersions = self::getUnreadVersions($repository);
-        usort($versions, static function ($a, $b) {
+        usort($versions, static function ($a, $b): int {
             $aVersion = $a->getVersion();
             $bVersion = $b->getVersion();
             if ($aVersion === '9999999-dev' || 'dev-' === substr($aVersion, 0, 4)) {

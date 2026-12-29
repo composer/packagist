@@ -121,18 +121,18 @@ class GitHubUserMigrationWorker
 
             $legacyHooks = array_values(array_filter(
                 $hooks,
-                static function (array $hook) {
+                static function (array $hook): bool {
                     return $hook['name'] === 'packagist' && $hook['active'] === true;
                 }
             ));
             $currentHooks = array_values(array_filter(
                 $hooks,
-                static function (array $hook) {
+                static function (array $hook): bool {
                     return $hook['name'] === 'web' && (str_starts_with($hook['config']['url'], self::HOOK_URL) || str_starts_with($hook['config']['url'], self::HOOK_URL_ALT));
                 }
             ));
             // sort shorter urls first as that should lead us to find the correct one first
-            usort($currentHooks, static function (array $a, array $b) {
+            usort($currentHooks, static function (array $a, array $b): int {
                 return \strlen($a['config']['url']) - \strlen($b['config']['url']);
             });
 
