@@ -73,7 +73,8 @@ class EmailChangeHandler
         }
 
         $this->emailVerifier->sendEmailConfirmation(
-            'profile_confirm_email',
+            // The profile route needs a login, which an account that was never enabled cannot do
+            $user->isEnabled() ? 'profile_confirm_email' : 'register_confirm_email',
             $user,
             new TemplatedEmail()
                 ->from(new Address($this->mailFromEmail, $this->mailFromName))

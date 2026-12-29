@@ -341,6 +341,25 @@ class ProfileControllerTest extends IntegrationTestCase
         self::assertTrue($this->reloadUser($user)->isEmailVerified());
     }
 
+    public function testAnAdminEmailChangeOfANeverEnabledAccountSendsALinkThatEnablesIt(): void
+    {
+        $admin = self::createUser('admin', 'admin@example.org', roles: ['ROLE_ADMIN']);
+        $user = self::createUser('johndoe', 'typo@example.org', enabled: false);
+        $this->store($admin, $user);
+
+        $this->loginWithAdvancedAccountProtection($admin);
+        $this->changeEmailAsAdmin('johndoe', 'john@example.org');
+        $link = $this->confirmationLink('john@example.org', '/register/verify');
+
+        $this->client->getCookieJar()->clear();
+        $this->client->request('GET', $link);
+        self::assertResponseRedirects('/');
+
+        $reloaded = $this->reloadUser($user);
+        self::assertTrue($reloaded->isEnabled());
+        self::assertTrue($reloaded->isEmailVerified());
+    }
+
     public function testAnAdminEmailChangeIsNotRateLimited(): void
     {
         $admin = self::createUser('admin', 'admin@example.org', roles: ['ROLE_ADMIN']);
@@ -440,14 +459,14 @@ class ProfileControllerTest extends IntegrationTestCase
         self::assertResponseRedirects('/users/'.$username.'/');
     }
 
-    private function confirmationLink(string $address): string
+    private function confirmationLink(string $address, string $path = '/profile/email/confirm'): string
     {
         foreach ($this->getMailerMessages() as $mail) {
             if (!$mail instanceof Email || $mail->getSubject() !== 'Please confirm your email' || $mail->getTo()[0]->getAddress() !== $address) {
                 continue;
             }
 
-            self::assertSame(1, preg_match('{/profile/email/confirm\?\S+}', $mail->getTextBody() ?? '', $match), 'The mail carries a confirmation link');
+            self::assertSame(1, preg_match('{'.$path.'\?\S+}', $mail->getTextBody() ?? '', $match), 'The mail carries a confirmation link');
 
             return $match[0];
         }
