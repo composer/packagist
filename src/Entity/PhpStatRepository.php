@@ -85,9 +85,9 @@ class PhpStatRepository extends ServiceEntityRepository
         }
 
         if ($period === 'months') {
-            $datePoints = array_map(static fn ($point): string => substr($point, 0, 4).'-'.substr($point, 4), $datePoints);
+            $datePoints = array_map(static fn (string $point): string => substr($point, 0, 4).'-'.substr($point, 4), $datePoints);
         } else {
-            $datePoints = array_map(static fn ($point): string => substr($point, 0, 4).'-'.substr($point, 4, 2).'-'.substr($point, 6), $datePoints);
+            $datePoints = array_map(static fn (string $point): string => substr($point, 0, 4).'-'.substr($point, 4, 2).'-'.substr($point, 6), $datePoints);
         }
 
         uksort($series, static function ($a, $b) {

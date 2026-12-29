@@ -121,13 +121,13 @@ class GitHubUserMigrationWorker
 
             $legacyHooks = array_values(array_filter(
                 $hooks,
-                static function ($hook) {
+                static function (array $hook) {
                     return $hook['name'] === 'packagist' && $hook['active'] === true;
                 }
             ));
             $currentHooks = array_values(array_filter(
                 $hooks,
-                static function ($hook) {
+                static function (array $hook) {
                     return $hook['name'] === 'web' && (str_starts_with($hook['config']['url'], self::HOOK_URL) || str_starts_with($hook['config']['url'], self::HOOK_URL_ALT));
                 }
             ));

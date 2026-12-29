@@ -78,7 +78,7 @@ class SecurityAdvisoryUpdateListener
 
         $this->packagesToMarkStale = [];
 
-        $redisKeys = array_map(static fn ($pkg): string => 'sec-adv:'.$pkg, $packageNames);
+        $redisKeys = array_map(static fn (string $pkg): string => 'sec-adv:'.$pkg, $packageNames);
         while (\count($redisKeys) > 0) {
             $keys = array_splice($redisKeys, 0, 1000);
             $this->redisCache->del($keys);

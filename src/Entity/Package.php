@@ -397,7 +397,7 @@ class Package
 
                 $slice = array_splice($partialVersions, 0, 100);
                 $fullVersions = $versionRepo->refreshVersions($slice);
-                $versionData = $versionRepo->getVersionData(array_map(static function ($v) {
+                $versionData = $versionRepo->getVersionData(array_map(static function (Version $v) {
                     return $v->getId();
                 }, $fullVersions));
                 $versions = array_merge($versions, $versionRepo->detachToArray($fullVersions, $versionData, $serializeForApi));

@@ -67,7 +67,7 @@ class MigratePhpStatsCommand extends Command
             $keysToUpdate = RedisScanner::keys($this->redis, 'phpplatform:*:*:*');
 
             // skip today datapoints as we will store that to the DB tomorrow
-            $keysToUpdate = array_filter($keysToUpdate, static function ($key) use ($todaySuffix) {
+            $keysToUpdate = array_filter($keysToUpdate, static function (string $key) use ($todaySuffix) {
                 return !str_ends_with($key, $todaySuffix);
             });
 

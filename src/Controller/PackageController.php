@@ -156,7 +156,7 @@ class PackageController extends Controller
             $filters = array_filter([
                 'type' => $type,
                 'vendor' => $vendor,
-            ], static fn ($val): bool => $val !== null);
+            ], static fn (?string $val): bool => $val !== null);
 
             return $this->streamedListResponse(['packages' => self::streamPackages($repo->iteratePackagesWithFields($filters, $fields))]);
         }
