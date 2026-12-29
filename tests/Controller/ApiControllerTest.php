@@ -57,7 +57,7 @@ class ApiControllerTest extends IntegrationTestCase
     }
 
     #[DataProvider('githubApiProvider')]
-    public function testGithubApi($url): void
+    public function testGithubApi(string $url): void
     {
         $user = self::createUser();
         $package = self::createPackage('test/'.bin2hex(random_bytes(10)), $url, maintainers: [$user]);
@@ -862,7 +862,7 @@ class ApiControllerTest extends IntegrationTestCase
 
     #[Depends('testGitHubFailsWithInvalidCredentials')]
     #[DataProvider('urlProvider')]
-    public function testUrlDetection($endpoint, $url, $expectedOK): void
+    public function testUrlDetection(string $endpoint, string $url, bool $expectedOK): void
     {
         if ($endpoint == 'bitbucket') {
             $canonUrl = substr($url, 0, 1);
