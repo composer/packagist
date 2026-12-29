@@ -369,7 +369,7 @@ class SupportControllerTest extends IntegrationTestCase
         $dispatcher = self::getService(EventDispatcherInterface::class);
 
         $failure = new \RuntimeException('Factor removal failed');
-        $fail = static function (SecondFactorsResetEvent $event) use ($failure): void {
+        $fail = static function (SecondFactorsResetEvent $event) use ($failure): never {
             self::assertFalse($event->user->hasSecondFactorAuthenticationEnabled());
             self::getEM()->flush();
 

@@ -1816,7 +1816,7 @@ class UpdaterTest extends IntegrationTestCase
         // the first version is committed, then the crawl dies with the EntityManager closed, as after a failed flush
         $em = $this->getEM();
         $versionIdCache = $this->createStub(VersionIdCache::class);
-        $versionIdCache->method('insertVersion')->willReturnCallback(static function () use ($em): void {
+        $versionIdCache->method('insertVersion')->willReturnCallback(static function () use ($em): never {
             $em->close();
 
             throw new \RuntimeException('Lock wait timeout exceeded');

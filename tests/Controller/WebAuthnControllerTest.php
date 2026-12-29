@@ -1730,7 +1730,7 @@ class WebAuthnControllerTest extends IntegrationTestCase
         $dispatcher = self::getContainer()->get(EventDispatcherInterface::class);
 
         $failure = new \RuntimeException('Recovery failed');
-        $listener = static function (SecondFactorsResetEvent $event) use ($em, $failure): void {
+        $listener = static function (SecondFactorsResetEvent $event) use ($em, $failure): never {
             self::assertFalse($event->user->hasSecondFactorAuthenticationEnabled());
             self::assertFalse($event->user->isBackupCode('abc12345'));
             $em->flush();
