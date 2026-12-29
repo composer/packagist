@@ -175,7 +175,7 @@ final class RemoteRepository
      */
     private function fetchCommits(array $commits): void
     {
-        $missing = array_values(array_unique(array_filter($commits, fn ($commit): bool => !isset($this->objects[$commit]))));
+        $missing = array_values(array_unique(array_filter($commits, fn (string $commit): bool => !isset($this->objects[$commit]))));
         if ($missing === []) {
             return;
         }

@@ -133,7 +133,7 @@ class PackagistExtension
     #[AsTwigFilter(name: 'sort_links')]
     public function sortLinks(array $links): array
     {
-        usort($links, static function (PackageLink $a, PackageLink $b) {
+        usort($links, static function (PackageLink $a, PackageLink $b): int {
             $aPlatform = PlatformRepository::isPlatformPackage($a->getPackageName());
             $bPlatform = PlatformRepository::isPlatformPackage($b->getPackageName());
 

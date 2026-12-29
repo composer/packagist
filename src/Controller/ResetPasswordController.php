@@ -33,7 +33,7 @@ use Symfony\Component\Security\Http\Authentication\UserAuthenticatorInterface;
 
 class ResetPasswordController extends Controller
 {
-    private const RESET_TTL = 86400;
+    private const int RESET_TTL = 86400;
     private string $mailFromName;
     private string $mailFromEmail;
 

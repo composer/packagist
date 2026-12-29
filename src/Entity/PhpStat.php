@@ -24,13 +24,13 @@ use Doctrine\ORM\Mapping as ORM;
 #[ORM\Index(name: 'package_idx', columns: ['package_id'])]
 class PhpStat
 {
-    public const TYPE_PHP = 1;
-    public const TYPE_PLATFORM = 2;
+    public const int TYPE_PHP = 1;
+    public const int TYPE_PLATFORM = 2;
 
-    public const DEPTH_PACKAGE = 0;
-    public const DEPTH_MAJOR = 1;
-    public const DEPTH_MINOR = 2;
-    public const DEPTH_EXACT = 3;
+    public const int DEPTH_PACKAGE = 0;
+    public const int DEPTH_MAJOR = 1;
+    public const int DEPTH_MINOR = 2;
+    public const int DEPTH_EXACT = 3;
 
     /**
      * Version prefix

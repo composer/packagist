@@ -31,7 +31,7 @@ class BackfillTransparencyLogSearchCommand extends Command
 {
     use \App\Util\DoctrineTrait;
 
-    private const BATCH_SIZE = 500;
+    private const int BATCH_SIZE = 500;
 
     public function __construct(
         private ManagerRegistry $doctrine,

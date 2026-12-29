@@ -20,8 +20,8 @@ use Doctrine\ORM\Mapping as ORM;
 #[ORM\Index(name: 'by_type', columns: ['packageName', 'type'])]
 class Dependent
 {
-    public const TYPE_REQUIRE = 1;
-    public const TYPE_REQUIRE_DEV = 2;
+    public const int TYPE_REQUIRE = 1;
+    public const int TYPE_REQUIRE_DEV = 2;
 
     #[ORM\Id]
     #[ORM\ManyToOne(targetEntity: Package::class)]

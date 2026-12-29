@@ -54,7 +54,7 @@ class V2Dumper
 {
     use DoctrineTrait;
 
-    private const CDN_PURGE_SETTLE_SECONDS = 2;
+    private const int CDN_PURGE_SETTLE_SECONDS = 2;
 
     /** @var list<string> */
     private array $writtenFiles = [];

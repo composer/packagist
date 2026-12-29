@@ -17,11 +17,11 @@ use Predis\Command\ScriptCommand;
 class DownloadsIncr extends ScriptCommand
 {
     /** Five aggregate stats keys, then the single per-IP throttle key. */
-    private const INIT_KEYS = 6;
+    private const int INIT_KEYS = 6;
     /** Stats keys incremented once per job. */
-    private const KEYS_PER_JOB = 4;
+    private const int KEYS_PER_JOB = 4;
     /** day, month, throttleExpiry — followed by one package id per job. */
-    private const SCALAR_ARGS = 3;
+    private const int SCALAR_ARGS = 3;
 
     /**
      * @var array<string|int>

@@ -34,7 +34,7 @@ use Doctrine\ORM\Mapping as ORM;
 #[ORM\Index(name: 'updated_at_idx', columns: ['updatedAt'])]
 class SecurityAdvisory
 {
-    public const PACKAGIST_ORG = 'https://packagist.org';
+    public const string PACKAGIST_ORG = 'https://packagist.org';
 
     #[ORM\Id]
     #[ORM\Column(type: 'integer')]

@@ -23,8 +23,8 @@ use Symfony\Component\Security\Core\Exception\CustomUserMessageAuthenticationExc
  */
 class TwoFactorAuthRateLimiter implements EventSubscriberInterface
 {
-    public const MAX_ATTEMPTS = 5;
-    public const RATE_LIMIT_DURATION = 15; // in minutes
+    public const int MAX_ATTEMPTS = 5;
+    public const int RATE_LIMIT_DURATION = 15; // in minutes
 
     public function __construct(private Client $redisCache)
     {

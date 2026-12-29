@@ -21,7 +21,7 @@ use Symfony\Contracts\HttpClient\ResponseStreamInterface;
 class CdnClient
 {
     /** Per-request cap for a single-file storage write, well below the client default of 30s: the dumper waits on it synchronously. */
-    private const STORAGE_MAX_DURATION = 10;
+    private const int STORAGE_MAX_DURATION = 10;
 
     public function __construct(
         private NoPrivateNetworkHttpClient $httpClient,

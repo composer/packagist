@@ -16,8 +16,8 @@ use Symfony\Component\HttpFoundation\Request;
 
 class RecaptchaContext
 {
-    private const LOGIN_BASE_KEY_IP = 'bf:login:ip:';
-    private const LOGIN_BASE_KEY_USER = 'bf:login:user:';
+    private const string LOGIN_BASE_KEY_IP = 'bf:login:ip:';
+    private const string LOGIN_BASE_KEY_USER = 'bf:login:user:';
 
     public function __construct(
         public readonly string $ip,

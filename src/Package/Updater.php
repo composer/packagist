@@ -118,11 +118,11 @@ class Updater
      * Used after a repo rename/move (CLI --update-source-dist-url, the "Update All" UI button,
      * the Updater following a moved repository, or a GitHub hook for a repository GitHub confirms has moved).
      */
-    public const UPDATE_SOURCE_DIST_URL = 1;
-    public const DELETE_BEFORE = 2;
-    public const FORCE_DUMP = 4;
+    public const int UPDATE_SOURCE_DIST_URL = 1;
+    public const int DELETE_BEFORE = 2;
+    public const int FORCE_DUMP = 4;
 
-    private const SUPPORTED_LINK_TYPES = [
+    private const array SUPPORTED_LINK_TYPES = [
         'require' => [
             'composer-getter' => 'getRequires',
             'getter' => 'getRequire',
@@ -275,7 +275,7 @@ class Updater
 
         $versions = $repository->getPackages();
         $unreadVersions = self::getUnreadVersions($repository);
-        usort($versions, static function ($a, $b) {
+        usort($versions, static function ($a, $b): int {
             $aVersion = $a->getVersion();
             $bVersion = $b->getVersion();
             if ($aVersion === '9999999-dev' || 'dev-' === substr($aVersion, 0, 4)) {

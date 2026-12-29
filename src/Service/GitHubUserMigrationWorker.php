@@ -30,8 +30,8 @@ class GitHubUserMigrationWorker
 {
     use DoctrineTrait;
 
-    public const HOOK_URL = 'https://packagist.org/api/github';
-    public const HOOK_URL_ALT = 'https://packagist.org/api/update-package';
+    public const string HOOK_URL = 'https://packagist.org/api/github';
+    public const string HOOK_URL_ALT = 'https://packagist.org/api/update-package';
 
     public function __construct(
         private LoggerInterface $logger,
@@ -121,18 +121,18 @@ class GitHubUserMigrationWorker
 
             $legacyHooks = array_values(array_filter(
                 $hooks,
-                static function ($hook) {
+                static function (array $hook): bool {
                     return $hook['name'] === 'packagist' && $hook['active'] === true;
                 }
             ));
             $currentHooks = array_values(array_filter(
                 $hooks,
-                static function ($hook) {
+                static function (array $hook): bool {
                     return $hook['name'] === 'web' && (str_starts_with($hook['config']['url'], self::HOOK_URL) || str_starts_with($hook['config']['url'], self::HOOK_URL_ALT));
                 }
             ));
             // sort shorter urls first as that should lead us to find the correct one first
-            usort($currentHooks, static function ($a, $b) {
+            usort($currentHooks, static function (array $a, array $b): int {
                 return \strlen($a['config']['url']) - \strlen($b['config']['url']);
             });
 

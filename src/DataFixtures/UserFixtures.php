@@ -15,7 +15,7 @@ use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
  */
 class UserFixtures extends Fixture implements FixtureGroupInterface
 {
-    public const PACKAGE_MAINTAINER = 'package-maintainer';
+    public const string PACKAGE_MAINTAINER = 'package-maintainer';
 
     public function __construct(private UserPasswordHasherInterface $passwordHasher)
     {

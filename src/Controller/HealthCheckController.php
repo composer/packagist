@@ -93,7 +93,7 @@ class HealthCheckController
 
     private function logResults(Collection $results, string $msg): void
     {
-        $this->logger->critical('Health Check '.$msg, array_map(static function ($checker) use ($results) {
+        $this->logger->critical('Health Check '.$msg, array_map(static function ($checker) use ($results): array {
             /** @var ResultInterface $result */
             $result = $results[$checker];
 

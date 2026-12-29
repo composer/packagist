@@ -55,7 +55,7 @@ use Twig\Environment;
 class PackageManager
 {
     use DoctrineTrait;
-    private const SECURITY_ADVISORY_CONTACT = 'contact@packagist.org';
+    private const string SECURITY_ADVISORY_CONTACT = 'contact@packagist.org';
 
     public function __construct(
         private ManagerRegistry $doctrine,

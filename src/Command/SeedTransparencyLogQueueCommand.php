@@ -42,9 +42,9 @@ use Symfony\Component\Uid\NilUlid;
  */
 class SeedTransparencyLogQueueCommand extends Command
 {
-    private const BATCH_SIZE = 500;
+    private const int BATCH_SIZE = 500;
 
-    private const MAX_EXAMPLE_IDS = 5;
+    private const int MAX_EXAMPLE_IDS = 5;
 
     public function __construct(
         private PackageTransparencyLogQueueRepository $queueRepository,

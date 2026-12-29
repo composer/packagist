@@ -82,7 +82,7 @@ class GitHubAuthenticator extends OAuth2Authenticator
                         $validToken = false;
                     }
                     // validate that the token we have on file is still correct
-                    if ($validToken && $this->callGitHub(fn () => $this->httpClient->request('GET', 'https://api.github.com/user', ['headers' => ['Authorization: token '.$existingUser->getGithubToken()]])->getStatusCode()) === 401) {
+                    if ($validToken && $this->callGitHub(fn (): int => $this->httpClient->request('GET', 'https://api.github.com/user', ['headers' => ['Authorization: token '.$existingUser->getGithubToken()]])->getStatusCode()) === 401) {
                         $validToken = false;
                     }
                     if (!$validToken) {
