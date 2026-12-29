@@ -15,6 +15,7 @@ namespace App\Security;
 use App\Entity\AuditRecord;
 use App\Entity\User;
 use App\Util\DoctrineTrait;
+use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\Persistence\ManagerRegistry;
 use Symfony\Bridge\Twig\Mime\TemplatedEmail;
 use Symfony\Component\HttpFoundation\Exception\SignedUriException;
@@ -73,13 +74,25 @@ class EmailVerifier
             return false;
         }
 
-        $user->setEnabled(true);
-        $user->markEmailVerified(new \DateTimeImmutable());
+        $confirmed = $this->getEM()->wrapInTransaction(static function (EntityManagerInterface $em) use ($user, $emailToVerify): bool {
+            $verifiedAt = new \DateTimeImmutable();
+            if (!$em->getRepository(User::class)->confirmEmail($user, $emailToVerify, $verifiedAt)) {
+                return false;
+            }
 
-        $this->getEM()->persist(AuditRecord::userVerified($user, $user, $emailToVerify));
-        $this->getEM()->persist($user);
-        $this->getEM()->flush();
+            $user->setEnabled(true);
+            $user->markEmailVerified($verifiedAt);
+            $em->persist(AuditRecord::userVerified($user, $user, $emailToVerify));
 
-        return true;
+            return true;
+        });
+
+        if (!$confirmed) {
+            // Another request changed the address, which makes the link invalid, or confirmed it already
+            $this->getEM()->refresh($user);
+            $this->uriSigner->verify($request, $user->getEmail());
+        }
+
+        return $confirmed;
     }
 }
