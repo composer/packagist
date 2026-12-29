@@ -46,6 +46,7 @@ use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
 use Symfony\Component\Security\Core\Authentication\Token\RememberMeToken;
 use Symfony\Component\Security\Core\Exception\BadCredentialsException;
 use Symfony\Component\Security\Csrf\TokenStorage\SessionTokenStorage;
+use Webauthn\MetadataService\Statement\MetadataStatement;
 use Webauthn\MetadataService\Statement\StatusReport;
 
 class WebAuthnControllerTest extends IntegrationTestCase
@@ -457,7 +458,7 @@ class WebAuthnControllerTest extends IntegrationTestCase
             'revoked' => 'REVOKED', 'compromised' => 'ATTESTATION_KEY_COMPROMISE', default => 'FIDO_CERTIFIED',
         };
         $repository = $this->metadata;
-        $repository->method('findOneByAAGUID')->willReturnCallback(function () use ($failure, $statement) {
+        $repository->method('findOneByAAGUID')->willReturnCallback(function () use ($failure, $statement): ?MetadataStatement {
             if ($this->metadataFailure === 'unavailable') {
                 throw new FidoMetadataUnavailableException('The FIDO metadata feed has expired');
             }

@@ -234,7 +234,7 @@ class HttpGitDriverTest extends TestCase
     public function testFallsBackToSnapshotsWhenObjectsCannotBeFetchedById(): void
     {
         $downloader = new GitHttpBackendDownloader(self::$projectRoot, ...self::SERVERS['v2 with filters']);
-        $downloader->interceptor = static function (string $url, string $method, ?string $body) {
+        $downloader->interceptor = static function (string $url, string $method, ?string $body): ?CurlResponse {
             if ($body !== null && str_contains($body, 'command=fetch') && !str_contains($body, 'deepen')) {
                 return GitHttpBackendDownloader::response(200, 'application/x-git-upload-pack-result', PktLine::encode("ERR upload-pack: not our ref\n"));
             }
