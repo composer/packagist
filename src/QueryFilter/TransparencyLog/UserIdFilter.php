@@ -26,7 +26,7 @@ class UserIdFilter implements QueryFilterInterface
 {
     use JoinsSearchIndex;
 
-    private const KEY = 'user_id';
+    private const string KEY = 'user_id';
 
     private function __construct(
         private readonly ?int $value,

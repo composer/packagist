@@ -32,7 +32,7 @@ class SupportRequestMessage
      * keep that escalation to one per request, so reworking the wording below cannot silently re-arm
      * it.
      */
-    public const DISPUTE_NOTE_PREFIX = 'DISPUTED:';
+    public const string DISPUTE_NOTE_PREFIX = 'DISPUTED:';
 
     #[ORM\Id]
     #[ORM\Column(type: 'ulid')]

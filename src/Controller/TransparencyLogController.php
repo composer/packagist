@@ -36,7 +36,7 @@ use Symfony\Component\Security\Http\Attribute\IsGranted;
 
 class TransparencyLogController extends Controller
 {
-    private const PER_PAGE = 20;
+    private const int PER_PAGE = 20;
 
     #[IsGranted('ROLE_USER')]
     #[Route(path: '/transparency-log', name: 'view_transparency_log', methods: ['GET'])]

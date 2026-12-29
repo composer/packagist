@@ -44,7 +44,7 @@ class IndexPackagesCommand extends Command
      * cron interval, so a few missed runs still overlap; anything crawled before that is left to
      * the nightly --all pass rather than paid for on every run.
      */
-    private const CRAWL_WINDOW = '-1 hour';
+    private const string CRAWL_WINDOW = '-1 hour';
 
     public function __construct(
         private PackageIndex $packageIndex,

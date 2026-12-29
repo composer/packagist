@@ -32,8 +32,8 @@ use Symfony\Component\Yaml\Yaml;
  */
 class FriendsOfPhpSecurityAdvisoriesSource implements SecurityAdvisorySourceInterface
 {
-    public const SOURCE_NAME = 'FriendsOfPHP/security-advisories';
-    public const SECURITY_PACKAGE = 'sensiolabs/security-advisories';
+    public const string SOURCE_NAME = 'FriendsOfPHP/security-advisories';
+    public const string SECURITY_PACKAGE = 'sensiolabs/security-advisories';
 
     private ManagerRegistry $doctrine;
     private LoggerInterface $logger;

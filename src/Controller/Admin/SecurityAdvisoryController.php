@@ -32,7 +32,7 @@ use Symfony\Component\Security\Http\Attribute\IsGranted;
 #[IsGranted('ROLE_ADMIN_SECURITY_ADVISORIES')]
 class SecurityAdvisoryController extends Controller
 {
-    public const CSRF_TOKEN_ID = 'admin_security_advisory';
+    public const string CSRF_TOKEN_ID = 'admin_security_advisory';
 
     public function __construct(
         private readonly SecurityAdvisoryUpdateListener $advisoryUpdateListener,

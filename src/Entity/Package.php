@@ -125,9 +125,9 @@ enum PackageFreezeReason: string
 #[PopularPackageSafety(groups: ['Update'])]
 class Package
 {
-    public const AUTO_NONE = 0;
-    public const AUTO_MANUAL_HOOK = 1;
-    public const AUTO_GITHUB_HOOK = 2;
+    public const int AUTO_NONE = 0;
+    public const int AUTO_MANUAL_HOOK = 1;
+    public const int AUTO_GITHUB_HOOK = 2;
 
     public const int MAX_MAINTAINERS = 10;
 

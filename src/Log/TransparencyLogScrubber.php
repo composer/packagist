@@ -23,7 +23,7 @@ class TransparencyLogScrubber
     /**
      * Scalar keys published out of a version metadata blob.
      */
-    private const PUBLISHED_METADATA_KEYS = [
+    private const array PUBLISHED_METADATA_KEYS = [
         'version_normalized',
     ];
 
@@ -36,7 +36,7 @@ class TransparencyLogScrubber
      * told us at crawl time, not bytes we verified: `dist.shasum` is whatever the VCS driver reported
      * ({@see \App\Package\Updater}).
      */
-    private const PUBLISHED_METADATA_SECTIONS = [
+    private const array PUBLISHED_METADATA_SECTIONS = [
         'source' => ['type', 'url', 'reference'],
         'dist' => ['type', 'url', 'reference', 'shasum'],
     ];

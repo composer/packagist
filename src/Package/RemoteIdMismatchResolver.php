@@ -32,9 +32,9 @@ class RemoteIdMismatchResolver
      * Ids stored before the updater checked them went stale unnoticed, so deleted repositories are accepted
      * until then to let those packages recover without support requests.
      */
-    public const GRACE_PERIOD_END = '2027-01-07 00:00:00 UTC';
+    public const string GRACE_PERIOD_END = '2027-01-07 00:00:00 UTC';
 
-    public const LOW_DOWNLOADS_THRESHOLD = 1000;
+    public const int LOW_DOWNLOADS_THRESHOLD = 1000;
 
     /** A self-hosted server controls both ids it reports, so only these hosts' owner ids are trusted */
     private const array OWNER_ID_HOSTS = ['gitlab.com', 'bitbucket.org', 'codeberg.org'];

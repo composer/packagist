@@ -15,7 +15,7 @@ namespace App\Service;
 class IdGenerator
 {
     // All alphanumeric symbols except vowels and some to avoid misspellings (I, O, l, 0), case insensitive, 34 character alphabet
-    private const ALNUM_SAFE_CI = 'bcdfghjkmnpqrstvwxyz123456789';
+    private const string ALNUM_SAFE_CI = 'bcdfghjkmnpqrstvwxyz123456789';
 
     public static function generateSecurityAdvisoryId(): string
     {

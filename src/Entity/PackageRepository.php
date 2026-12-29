@@ -34,17 +34,17 @@ class PackageRepository extends ServiceEntityRepository
      * PackageController::viewPackageAction(), shared so packagist:clean-view-counters can tell which
      * view counters are still live by exactly the same rules.
      */
-    public const SUSPECT_VIEWS_MIN_CREATED_AT = '2019-05-01';
-    public const SUSPECT_VIEWS_MAX_DOWNLOADS = 10;
+    public const string SUSPECT_VIEWS_MIN_CREATED_AT = '2019-05-01';
+    public const int SUSPECT_VIEWS_MAX_DOWNLOADS = 10;
 
-    private const LISTING_FIELDS = 'id, name, description, type, gitHubStars, frozen, language, abandoned, replacementPackage';
+    private const string LISTING_FIELDS = 'id, name, description, type, gitHubStars, frozen, language, abandoned, replacementPackage';
 
     /**
      * The index ranges, counts and annotations on the listing path, none of which sorts anything.
      * 3s is far above what any of them should need; it is here to stop a bad plan holding a worker,
      * not as a budget anything is expected to spend.
      */
-    private const LISTING_QUERY_TIMEOUT_HINT = '/*+ MAX_EXECUTION_TIME(3000) */';
+    private const string LISTING_QUERY_TIMEOUT_HINT = '/*+ MAX_EXECUTION_TIME(3000) */';
 
     /**
      * The download sort filesorts the whole joined set before paginating however shallow the page,
@@ -53,19 +53,19 @@ class PackageRepository extends ServiceEntityRepository
      * spent in full and then the caller pays for the unsorted listing on top. 5s buys the packages
      * that sit just past 3s a correct answer for roughly what the timeout already costs them.
      */
-    private const SORTED_LISTING_TIMEOUT_HINT = '/*+ MAX_EXECUTION_TIME(5000) */';
+    private const string SORTED_LISTING_TIMEOUT_HINT = '/*+ MAX_EXECUTION_TIME(5000) */';
 
     /** Predates every row, so an unbounded sweep needs no second query. */
-    private const DUMP_SWEEP_EPOCH = '2000-01-01 00:00:00';
+    private const string DUMP_SWEEP_EPOCH = '2000-01-01 00:00:00';
 
     /**
      * Spread of the per-package offset on the monthly crawl, in hours (31 days). A quiet package is
      * only ever crawled by that clause, so an exact anniversary kept packages crawled together due
      * together, forever; the offset makes each package's period its own.
      */
-    public const MONTHLY_CRAWL_STAGGER_HOURS = 744;
+    public const int MONTHLY_CRAWL_STAGGER_HOURS = 744;
     // @phpstan-ignore classConstant.unused
-    private const LISTING_WITH_AUTO_UPDATE_WARNINGS_FIELDS = 'id, name, description, type, gitHubStars, frozen, language, abandoned, replacementPackage, autoUpdated, repository';
+    private const string LISTING_WITH_AUTO_UPDATE_WARNINGS_FIELDS = 'id, name, description, type, gitHubStars, frozen, language, abandoned, replacementPackage, autoUpdated, repository';
 
     public function __construct(
         ManagerRegistry $registry,

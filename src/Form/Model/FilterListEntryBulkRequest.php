@@ -25,7 +25,7 @@ use Symfony\Component\Validator\Context\ExecutionContextInterface;
 class FilterListEntryBulkRequest
 {
     /** Each line costs a uniqueness query, so cap what a single paste can trigger. */
-    private const MAX_LINES = 500;
+    private const int MAX_LINES = 500;
 
     #[Assert\NotNull]
     public ?FilterLists $list = null;

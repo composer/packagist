@@ -31,7 +31,7 @@ use Symfony\Component\Console\Output\OutputInterface;
 
 class SecurityAdvisoryWorker
 {
-    private const ADVISORY_WORKER_RUN = 'run';
+    private const string ADVISORY_WORKER_RUN = 'run';
 
     /**
      * @param SecurityAdvisorySourceInterface[] $sources

@@ -55,9 +55,9 @@ use Symfony\Contracts\HttpClient\HttpClientInterface;
  */
 class ApiController extends Controller
 {
-    private const COMPOSER_VERSIONS_URL = 'https://getcomposer.org/versions';
+    private const string COMPOSER_VERSIONS_URL = 'https://getcomposer.org/versions';
 
-    private const REGEXES = [
+    private const array REGEXES = [
         'gitlab' => '{^(?:ssh://git@|https?://|git://|git@)?(?P<host>[a-z0-9.-]+)(?::[0-9]+/|[:/])(?P<path>[\w.-]+(?:/[\w.-]+?)+)(?:\.git|/)?$}i',
         'any' => '{^(?:ssh://git@|https?://|git://|git@)?(?P<host>[a-z0-9.-]+)(?::[0-9]+/|[:/])(?P<path>[\w.-]+(?:/[\w.-]+?)*)(?:\.git|/)?$}i',
         'bitbucket_push' => '{^(?:https?://|git://|git@)?(?:api\.)?(?P<host>bitbucket\.org)[/:](?P<path>[\w.-]+/[\w.-]+?)(?:\.git)?/?$}i',
@@ -173,7 +173,7 @@ class ApiController extends Controller
      * hook can subscribe to (workflow runs, checks, comments, stars, ...) has nothing to crawl. ping is
      * kept as it is what marks a newly set up hook's package as auto-updated.
      */
-    private const GITHUB_HOOK_EVENTS = ['push', 'create', 'delete', 'release', 'repository', 'ping'];
+    private const array GITHUB_HOOK_EVENTS = ['push', 'create', 'delete', 'release', 'repository', 'ping'];
 
     #[Route(path: '/api/update-package', name: 'generic_postreceive', defaults: ['_format' => 'json'], methods: ['POST'])]
     #[Route(path: '/api/github', name: 'github_postreceive', defaults: ['_format' => 'json'], methods: ['POST'])]

@@ -21,8 +21,8 @@ use Doctrine\ORM\Mapping as ORM;
 #[ORM\Index(name: 'package_idx', columns: ['package_id'])]
 class Download
 {
-    public const TYPE_PACKAGE = 1;
-    public const TYPE_VERSION = 2;
+    public const int TYPE_PACKAGE = 1;
+    public const int TYPE_VERSION = 2;
 
     #[ORM\Id]
     #[ORM\Column(type: 'bigint')]
