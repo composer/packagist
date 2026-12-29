@@ -1614,6 +1614,117 @@ class UpdaterTest extends IntegrationTestCase
         self::assertNotNull($em->getRepository(Version::class)->find($devId)?->getSoftDeletedAt());
     }
 
+    /**
+     * @param list<string> $expected
+     */
+    #[TestWith([0, ['1.0.0', 'dev-Feature+1', '2.x-dev', '1.1.0']])]
+    #[TestWith([Updater::DELETE_BEFORE, ['1.0.0', '1.1.0']])]
+    public function testVersionsWhichCouldNotBeReadAreKeptUnlessRebuilding(int $flags, array $expected): void
+    {
+        $em = self::getEM();
+        $ids = [];
+        foreach (['1.0.0', 'dev-Feature+1', '2.x-dev', '1.1.0', 'dev-gone', 'dev-no-composer-json'] as $version) {
+            $ids[$version] = $this->seedVersion($this->package, $version, 'abcdef1234567890')->getId();
+        }
+
+        $this->updateWithUnreadVersions(
+            [$this->buildCompletePackage('test/pkg', '1.1.0', '1.1.0.0', 'abcdef1234567890')],
+            [
+                'tags' => ['v1.0.0' => self::timeout()],
+                'branches' => ['Feature#1' => self::timeout(), '2.x' => self::timeout(), 'no-composer-json' => new TransportException('Not found', 404)],
+            ],
+            $flags,
+        );
+
+        $em->clear();
+        $kept = [];
+        foreach ($ids as $version => $id) {
+            $row = $em->getRepository(Version::class)->find($id);
+            if ($row !== null && $row->getSoftDeletedAt() === null) {
+                $kept[] = $version;
+            }
+        }
+        self::assertSame($expected, $kept);
+    }
+
+    public function testUnreadVersionSoftDeletedEarlierIsNotPurged(): void
+    {
+        $em = self::getEM();
+        $dev = $this->seedVersion($this->package, 'dev-main', 'abcdef1234567890');
+        $dev->setSoftDeletedAt(new \DateTimeImmutable('-2 days'));
+        $dev->setDeletionReason(VersionDeletionReason::AutoDeletedMissing);
+        $em->flush();
+        $id = $dev->getId();
+
+        $this->updateWithUnreadVersions([], ['branches' => ['main' => self::timeout()]]);
+
+        $em->clear();
+        self::assertNotNull($em->getRepository(Version::class)->find($id));
+    }
+
+    public function testUnreadDefaultBranchKeepsItsFlagAndItsDependents(): void
+    {
+        $em = self::getEM();
+        $main = $this->seedVersion($this->package, 'dev-main', 'abcdef1234567890');
+        $main->setIsDefaultBranch(true);
+        $link = new RequireLink();
+        $link->setPackageName('acme/dependency');
+        $link->setPackageVersion('^1.0');
+        $link->setVersion($main);
+        $main->addRequireLink($link);
+        $em->persist($link);
+        $this->seedVersion($this->package, '1.0.0', 'fedcba0987654321');
+        $em->flush();
+        $id = $main->getId();
+
+        $this->updateWithUnreadVersions(
+            [$this->buildCompletePackage('test/pkg', '1.0.0', '1.0.0.0', 'fedcba0987654321')],
+            ['branches' => ['main' => self::timeout()]],
+        );
+
+        $em->clear();
+        self::assertTrue($em->getRepository(Version::class)->find($id)?->isDefaultBranch());
+        self::assertSame(['acme/dependency'], $em->getConnection()->fetchFirstColumn('SELECT packageName FROM dependent WHERE package_id = ?', [$this->package->getId()]));
+    }
+
+    public function testUnreadBranchLosesTheDefaultFlagToTheNewDefaultBranch(): void
+    {
+        $em = self::getEM();
+        $master = $this->seedVersion($this->package, 'dev-master', 'abcdef1234567890');
+        $master->setIsDefaultBranch(true);
+        $em->flush();
+        $id = $master->getId();
+        $main = $this->buildCompletePackage('test/pkg', 'dev-main', 'dev-main', 'fedcba0987654321');
+        $main->setIsDefaultBranch(true);
+
+        $this->updateWithUnreadVersions([$main], ['branches' => ['master' => self::timeout()]]);
+
+        $em->clear();
+        $master = $em->getRepository(Version::class)->find($id);
+        self::assertNotNull($master);
+        self::assertNull($master->getSoftDeletedAt());
+        self::assertFalse($master->isDefaultBranch());
+    }
+
+    /**
+     * @param list<CompletePackage>                                       $packages
+     * @param array<'tags'|'branches', array<string, TransportException>> $exceptions
+     */
+    private function updateWithUnreadVersions(array $packages, array $exceptions, int $flags = 0): void
+    {
+        $repository = $this->createStub(VcsRepository::class);
+        $repository->method('getPackages')->willReturn($packages);
+        $repository->method('getVersionTransportExceptions')->willReturn($exceptions);
+        $repository->method('getDriver')->willReturn($this->stableDriver());
+
+        $this->updater->update($this->ioMock, $this->config, $this->httpDownloader, $this->package, $repository, $flags);
+    }
+
+    private static function timeout(): TransportException
+    {
+        return new TransportException('curl error 28 while downloading https://api.github.com/repos/test/pkg/contents/composer.json: Operation timed out');
+    }
+
     public function testMarksForDumpWhenAVersionChanges(): void
     {
         $this->markPackageAsDumped();
