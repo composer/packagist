@@ -43,7 +43,7 @@ class VersionConstraintMatcherTest extends TestCase
 
         $matches = new VersionConstraintMatcher()->filter($versions, $constraint);
 
-        self::assertSame($expected, array_map(static fn (VersionListItem $v) => $v->getVersion(), $matches));
+        self::assertSame($expected, array_map(static fn (VersionListItem $v): string => $v->getVersion(), $matches));
     }
 
     public static function provideConstraints(): iterable

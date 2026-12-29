@@ -111,7 +111,7 @@ class GitHubSecurityAdvisoriesSource implements SecurityAdvisorySourceInterface
      */
     public static function splitPatchedVersions(?string $patchedVersions): array
     {
-        return array_values(array_filter(array_map(trim(...), explode(',', $patchedVersions ?? '')), static fn (string $version) => '' !== $version));
+        return array_values(array_filter(array_map(trim(...), explode(',', $patchedVersions ?? '')), static fn (string $version): bool => '' !== $version));
     }
 
     private static function joinBranches(string $range): string

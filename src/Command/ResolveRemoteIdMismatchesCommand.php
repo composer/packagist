@@ -63,7 +63,7 @@ class ResolveRemoteIdMismatchesCommand extends Command
         $packages = $this->getEM()->getRepository(Package::class)->findBy($criteria, ['id' => 'ASC']);
 
         try {
-            $downloads = $this->downloadManager->getPackagesDownloads(array_map(static fn (Package $package) => $package->getId(), $packages));
+            $downloads = $this->downloadManager->getPackagesDownloads(array_map(static fn (Package $package): int => $package->getId(), $packages));
         } catch (PredisException) {
             $downloads = [];
         }

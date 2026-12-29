@@ -156,7 +156,7 @@ class PackageController extends Controller
             $filters = array_filter([
                 'type' => $type,
                 'vendor' => $vendor,
-            ], static fn ($val) => $val !== null);
+            ], static fn ($val): bool => $val !== null);
 
             return $this->streamedListResponse(['packages' => self::streamPackages($repo->iteratePackagesWithFields($filters, $fields))]);
         }
@@ -1355,7 +1355,7 @@ class PackageController extends Controller
             $this->getEM()->flush();
 
             if ($result) {
-                $usernames = array_map(static fn (User $user) => $user->getUsername(), $newMaintainers);
+                $usernames = array_map(static fn (User $user): string => $user->getUsername(), $newMaintainers);
                 $this->addFlash('success', \sprintf('Package has been transferred to %s', implode(', ', $usernames)));
             } else {
                 $this->addFlash('warning', 'Package maintainers are identical and have not been changed');

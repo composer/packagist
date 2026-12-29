@@ -671,7 +671,7 @@ class PackageRepository extends ServiceEntityRepository
 
         $tagsById = [];
         foreach ($rows as $row) {
-            $tagsById[(int) $row['pid']] = array_values(array_filter(explode(',', (string) $row['tags']), static fn (string $t) => $t !== ''));
+            $tagsById[(int) $row['pid']] = array_values(array_filter(explode(',', (string) $row['tags']), static fn (string $t): bool => $t !== ''));
         }
 
         return $tagsById;

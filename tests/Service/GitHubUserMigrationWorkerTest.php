@@ -71,7 +71,7 @@ class GitHubUserMigrationWorkerTest extends TestCase
             ['GET', 'https://api.github.com/repos/acme/widget/hooks'],
             ['DELETE', 'https://api.github.com/repos/acme/widget/hooks/2'],
             ['PATCH', 'https://api.github.com/repos/acme/widget/hooks/1'],
-        ], array_map(static fn (array $request) => [$request[0], $request[1]], $requests));
+        ], array_map(static fn (array $request): array => [$request[0], $request[1]], $requests));
         self::assertSame(['push', 'repository_advisory'], $requests[2][2]['events'] ?? null);
     }
 

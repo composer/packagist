@@ -85,9 +85,9 @@ class PhpStatRepository extends ServiceEntityRepository
         }
 
         if ($period === 'months') {
-            $datePoints = array_map(static fn ($point) => substr($point, 0, 4).'-'.substr($point, 4), $datePoints);
+            $datePoints = array_map(static fn ($point): string => substr($point, 0, 4).'-'.substr($point, 4), $datePoints);
         } else {
-            $datePoints = array_map(static fn ($point) => substr($point, 0, 4).'-'.substr($point, 4, 2).'-'.substr($point, 6), $datePoints);
+            $datePoints = array_map(static fn ($point): string => substr($point, 0, 4).'-'.substr($point, 4, 2).'-'.substr($point, 6), $datePoints);
         }
 
         uksort($series, static function ($a, $b) {
@@ -233,7 +233,7 @@ class PhpStatRepository extends ServiceEntityRepository
             ['package' => $package->getId(), 'type' => $type, 'exact' => PhpStat::DEPTH_EXACT, 'major' => PhpStat::DEPTH_MAJOR]
         );
 
-        $minorPhpVersions = array_filter($minorPhpVersions, static fn ($version) => \is_string($version));
+        $minorPhpVersions = array_filter($minorPhpVersions, static fn ($version): bool => \is_string($version));
         if (!$minorPhpVersions) {
             return;
         }

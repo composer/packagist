@@ -121,7 +121,7 @@ class SecurityAdvisory
             $this->updatedAt = $now;
         }
 
-        $allSeverities = $this->sources->map(static fn (SecurityAdvisorySource $source) => $source->getSeverity())->toArray();
+        $allSeverities = $this->sources->map(static fn (SecurityAdvisorySource $source): ?Severity => $source->getSeverity())->toArray();
         if ($advisory->severity && (!$this->severity || !\in_array($this->severity, $allSeverities, true))) {
             $this->updatedAt = $now;
             $this->severity = $advisory->severity;

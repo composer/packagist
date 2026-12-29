@@ -142,7 +142,7 @@ class BackfillRemoteIdsCommandTest extends IntegrationTestCase
         $this->respond('https://api.github.com/repos/old-owner/transferred', ['id' => 5, 'owner' => ['id' => 51], 'html_url' => 'https://github.com/new-owner/transferred']);
 
         $scheduler = $this->createMock(Scheduler::class);
-        $scheduler->expects($this->exactly(2))->method('scheduleUpdate')->with($this->callback(static fn (Package $package) => \in_array($package->getId(), [$renamed->getId(), $transferred->getId()], true)), 'backfill remote ids', true, false, null, true);
+        $scheduler->expects($this->exactly(2))->method('scheduleUpdate')->with($this->callback(static fn (Package $package): bool => \in_array($package->getId(), [$renamed->getId(), $transferred->getId()], true)), 'backfill remote ids', true, false, null, true);
         $tester = $this->runBackfill([], $scheduler);
 
         self::assertSame('https://github.com/test/new-name', $this->reload($renamed)->getRepository());

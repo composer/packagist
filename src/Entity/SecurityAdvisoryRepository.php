@@ -173,7 +173,7 @@ class SecurityAdvisoryRepository extends ServiceEntityRepository
 
         // optimize the search by package name as this is massively used by Composer
         if ($useCache) {
-            $redisKeys = array_map(static fn ($pkg) => 'sec-adv:'.$pkg, $packageNames);
+            $redisKeys = array_map(static fn ($pkg): string => 'sec-adv:'.$pkg, $packageNames);
             $advisoryCache = $this->redisCache->mget($redisKeys);
             foreach ($packageNames as $index => $name) {
                 if (isset($advisoryCache[$index])) {

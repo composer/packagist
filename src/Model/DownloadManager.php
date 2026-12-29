@@ -127,7 +127,7 @@ class DownloadManager
         }
 
         try {
-            $this->redis->del(array_map(static fn (int $id) => 'views:'.$id, $packageIds));
+            $this->redis->del(array_map(static fn (int $id): string => 'views:'.$id, $packageIds));
         } catch (PredisException) {
         }
     }

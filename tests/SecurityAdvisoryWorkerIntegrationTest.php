@@ -356,7 +356,7 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
 
         $this->getEM()->clear();
         $advisories = $this->getEM()->getRepository(SecurityAdvisory::class)->findByPackageName('acme/forms');
-        $ids = array_map(static fn (SecurityAdvisory $advisory) => $advisory->getRemoteId(), $advisories);
+        $ids = array_map(static fn (SecurityAdvisory $advisory): string => $advisory->getRemoteId(), $advisories);
         sort($ids);
         $this->assertSame(['GHSA-0001', 'GHSA-0009'], $ids);
     }
@@ -576,8 +576,8 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
 
         $packageManager = $this->createMock(PackageManager::class);
         $packageManager->expects($this->once())->method('notifySecurityAdvisoryBlocked')->with(
-            $this->callback(static fn (Package $notified) => $notified->getName() === 'acme/package'),
-            $this->callback(static fn (SecurityAdvisory $advisory) => $advisory->getRemoteId() === 'GHSA-aaaa-aaaa-aaaa'),
+            $this->callback(static fn (Package $notified): bool => $notified->getName() === 'acme/package'),
+            $this->callback(static fn (SecurityAdvisory $advisory): bool => $advisory->getRemoteId() === 'GHSA-aaaa-aaaa-aaaa'),
         );
         $broken = $this->remoteAdvisory('GHSA-aaaa-aaaa-aaaa', 'acme/package', 'CVE-2026-0001')->withAffectedVersions('<=1.5.0')->withFixedVersions(['1.5.0']);
         $published = $this->remoteAdvisory('GHSA-bbbb-bbbb-bbbb', 'acme/package', 'CVE-2026-0002')->withAffectedVersions('<2.0.0')->withFixedVersions(['2.0.0']);
@@ -587,7 +587,7 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
 
         $this->getEM()->clear();
         $repository = $this->getEM()->getRepository(SecurityAdvisory::class);
-        $blocked = array_values(array_filter($repository->findByPackageName('acme/package'), static fn (SecurityAdvisory $advisory) => $advisory->isBlocked()));
+        $blocked = array_values(array_filter($repository->findByPackageName('acme/package'), static fn (SecurityAdvisory $advisory): bool => $advisory->isBlocked()));
         $this->assertCount(1, $blocked);
         $this->assertSame('GHSA-aaaa-aaaa-aaaa', $blocked[0]->getRemoteId());
         $this->assertSame(AdvisoryBlockReason::AffectedVersionsIncludeFixedVersion->value, $blocked[0]->getBlockedReason());

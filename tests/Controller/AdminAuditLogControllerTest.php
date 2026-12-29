@@ -39,7 +39,7 @@ class AdminAuditLogControllerTest extends IntegrationTestCase
         $crawler = $this->client->request('GET', '/admin/audit-log');
         static::assertResponseIsSuccessful();
 
-        $types = $crawler->filter('[data-test=log-type]')->each(static fn ($element) => trim($element->text()));
+        $types = $crawler->filter('[data-test=log-type]')->each(static fn ($element): string => trim($element->text()));
         static::assertContains('Organization created', $types);
 
         $link = $crawler->filter('a[href="/organizations/acme"]');
@@ -209,7 +209,7 @@ class AdminAuditLogControllerTest extends IntegrationTestCase
         static::assertResponseIsSuccessful();
 
         $rows = $crawler->filter('[data-test=log-type]');
-        static::assertSame($expected, $rows->each(static fn ($element) => trim($element->text())));
+        static::assertSame($expected, $rows->each(static fn ($element): string => trim($element->text())));
     }
 
     public function testViewAuditLogsFilteredByUsername(): void
@@ -227,7 +227,7 @@ class AdminAuditLogControllerTest extends IntegrationTestCase
         // The search is case-insensitive and matches the record where naderman is the subject user.
         $crawler = $this->client->request('GET', '/admin/audit-log?'.http_build_query(['user' => 'NADERMAN']));
         static::assertResponseIsSuccessful();
-        $rowTexts = $crawler->filter('[data-test=log-type]')->each(static fn ($element) => trim($element->text()));
+        $rowTexts = $crawler->filter('[data-test=log-type]')->each(static fn ($element): string => trim($element->text()));
         static::assertContains('Maintainer added', $rowTexts);
 
         // A username with no records returns an empty, non-crashing result

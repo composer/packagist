@@ -32,7 +32,7 @@ class FilterListEntryBulkType extends AbstractType
         $builder
             ->add('list', EnumType::class, [
                 'class' => FilterLists::class,
-                'choice_label' => static fn (FilterLists $list) => $list->value,
+                'choice_label' => static fn (FilterLists $list): string => $list->value,
                 'label' => 'List',
             ])
             ->add('source', EnumType::class, [

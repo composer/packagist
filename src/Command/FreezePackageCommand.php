@@ -38,7 +38,7 @@ class FreezePackageCommand extends Command
 
     protected function configure(): void
     {
-        $reasons = implode(', ', array_map(static fn (PackageFreezeReason $reason) => $reason->value, PackageFreezeReason::casesForRole(true)));
+        $reasons = implode(', ', array_map(static fn (PackageFreezeReason $reason): string => $reason->value, PackageFreezeReason::casesForRole(true)));
 
         $this
             ->setDefinition([

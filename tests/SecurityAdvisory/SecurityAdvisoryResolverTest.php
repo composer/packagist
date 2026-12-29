@@ -169,7 +169,7 @@ class SecurityAdvisoryResolverTest extends TestCase
         [$new, $removed] = $this->resolver->resolve([], new RemoteSecurityAdvisoryCollection($remoteAdvisories), 'test');
 
         $this->assertSame([], $removed);
-        $this->assertSame(['CVE-2024-2222', 'CVE-2024-3333'], array_map(static fn (SecurityAdvisory $advisory) => $advisory->getCve(), $new));
+        $this->assertSame(['CVE-2024-2222', 'CVE-2024-3333'], array_map(static fn (SecurityAdvisory $advisory): ?string => $advisory->getCve(), $new));
     }
 
     public function testResolveCveMovedToUnusedOneBlocksNewAdvisoryWithSameCve(): void

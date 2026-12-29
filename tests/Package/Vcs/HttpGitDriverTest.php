@@ -37,6 +37,7 @@ use Composer\Downloader\TransportException;
 use Composer\IO\NullIO;
 use Composer\Repository\Vcs\VcsDriver;
 use Composer\Repository\VcsRepository;
+use Composer\Util\Http\CurlResponse;
 use Composer\Util\Platform;
 use Composer\Util\ProcessExecutor;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -325,23 +326,23 @@ class HttpGitDriverTest extends TestCase
      */
     public static function provideFailingDiscoveries(): iterable
     {
-        $status = static fn (int $status) => static fn () => GitHttpBackendDownloader::response($status, 'text/plain', 'error');
-        $throw = static fn (string $message) => static function () use ($message): never {
+        $status = static fn (int $status): \Closure => static fn (): CurlResponse => GitHttpBackendDownloader::response($status, 'text/plain', 'error');
+        $throw = static fn (string $message): \Closure => static function () use ($message): never {
             throw new TransportException($message, 0);
         };
 
         yield '404' => [$status(404), RepositoryNotFoundException::class, 'HTTP 404'];
         yield '401 auth prompt' => [$status(401), RepositoryNotFoundException::class, 'HTTP 401'];
         yield '403' => [$status(403), RepositoryNotFoundException::class, 'HTTP 403'];
-        yield 'login page' => [static fn () => GitHttpBackendDownloader::response(200, 'text/html; charset=utf-8', '<html>Sign in</html>'), RepositoryNotFoundException::class, 'got text/html instead of a git ref advertisement'];
-        yield 'redirect away from the repository' => [static fn () => GitHttpBackendDownloader::response(200, 'application/x-git-upload-pack-advertisement', '', GitHttpBackendDownloader::BASE_URL.'users/sign_in'), RepositoryNotFoundException::class, 'redirected to an unexpected location'];
-        yield 'dumb http' => [static fn () => GitHttpBackendDownloader::response(200, 'text/plain', str_repeat('a', 40)."\trefs/heads/main\n"), UnsupportedRepositoryException::class, 'dumb HTTP protocol'];
+        yield 'login page' => [static fn (): CurlResponse => GitHttpBackendDownloader::response(200, 'text/html; charset=utf-8', '<html>Sign in</html>'), RepositoryNotFoundException::class, 'got text/html instead of a git ref advertisement'];
+        yield 'redirect away from the repository' => [static fn (): CurlResponse => GitHttpBackendDownloader::response(200, 'application/x-git-upload-pack-advertisement', '', GitHttpBackendDownloader::BASE_URL.'users/sign_in'), RepositoryNotFoundException::class, 'redirected to an unexpected location'];
+        yield 'dumb http' => [static fn (): CurlResponse => GitHttpBackendDownloader::response(200, 'text/plain', str_repeat('a', 40)."\trefs/heads/main\n"), UnsupportedRepositoryException::class, 'dumb HTTP protocol'];
         yield '500' => [$status(500), RepositoryUnavailableException::class, 'HTTP 500'];
         yield '503' => [$status(503), RepositoryUnavailableException::class, 'HTTP 503'];
         yield '429' => [$status(429), RepositoryUnavailableException::class, 'HTTP 429'];
         yield 'dns failure' => [$throw('curl error 6 while downloading: Could not resolve host: git.example.org'), RepositoryUnavailableException::class, 'Could not resolve host'];
         yield 'private ip' => [$throw('IP "10.0.0.1" is blocked for "https://git.example.org/foo.git/info/refs?service=git-upload-pack".'), BlockedHostException::class, 'is blocked'];
-        yield 'server error packet' => [static fn () => GitHttpBackendDownloader::response(200, 'application/x-git-upload-pack-advertisement', PktLine::encode("# service=git-upload-pack\n").PktLine::FLUSH.PktLine::encode("ERR access denied\n"), GitHttpBackendDownloader::BASE_URL.'foo-sha1.git/info/refs?service=git-upload-pack'), ServerRefusedException::class, 'access denied'];
+        yield 'server error packet' => [static fn (): CurlResponse => GitHttpBackendDownloader::response(200, 'application/x-git-upload-pack-advertisement', PktLine::encode("# service=git-upload-pack\n").PktLine::FLUSH.PktLine::encode("ERR access denied\n"), GitHttpBackendDownloader::BASE_URL.'foo-sha1.git/info/refs?service=git-upload-pack'), ServerRefusedException::class, 'access denied'];
     }
 
     public function testResponsesAboveTheSizeLimitAreRefused(): void
@@ -366,7 +367,7 @@ class HttpGitDriverTest extends TestCase
         $repository = new RemoteRepository(new SmartHttpClient($downloader, $url, maxResponseSize: $combinedSize - 1));
         $repository->prefetch($commits, ['composer.json']);
 
-        $fetches = array_filter($downloader->requests, static fn ($request) => str_contains((string) $request['body'], 'command=fetch'));
+        $fetches = array_filter($downloader->requests, static fn ($request): bool => str_contains((string) $request['body'], 'command=fetch'));
         self::assertGreaterThan(2, \count($fetches), 'the refused batch and its halves');
         foreach ($commits as $commit) {
             self::assertStringContainsString('acme/foo', (string) $repository->readFile($commit, 'composer.json'));
@@ -452,7 +453,7 @@ class HttpGitDriverTest extends TestCase
     public function testMissingRepositoryWithoutGitSuffixFailsWithTheDiscoveryError(): void
     {
         $downloader = new GitHttpBackendDownloader(self::$projectRoot);
-        $downloader->interceptor = static fn () => GitHttpBackendDownloader::response(404, 'text/plain', 'not found');
+        $downloader->interceptor = static fn (): CurlResponse => GitHttpBackendDownloader::response(404, 'text/plain', 'not found');
         $repository = VcsRepositoryFactory::create(GitHttpBackendDownloader::BASE_URL.'acme/missing', new NullIO(), $this->createConfig(), $downloader);
 
         try {
@@ -494,7 +495,7 @@ class HttpGitDriverTest extends TestCase
         sort($versions);
         self::assertSame(['9999999-dev', 'dev-feature', 'dev-main', 'v1.0.0'], $versions);
 
-        preg_match_all('{want ([0-9a-f]{40})}', implode("\n", array_map(static fn ($request) => (string) $request['body'], $downloader->requests)), $wants);
+        preg_match_all('{want ([0-9a-f]{40})}', implode("\n", array_map(static fn ($request): string => (string) $request['body'], $downloader->requests)), $wants);
         foreach (['main', 'feature', 'v1.0.0'] as $ref) {
             self::assertContains(self::$skippedRefs[$ref], $wants[1], $ref.' is fetched');
         }
@@ -527,15 +528,15 @@ class HttpGitDriverTest extends TestCase
      */
     public static function provideVersionReadFailures(): iterable
     {
-        yield '503' => [static fn () => GitHttpBackendDownloader::response(503, 'text/plain', 'error'), RepositoryUnavailableException::class];
+        yield '503' => [static fn (): CurlResponse => GitHttpBackendDownloader::response(503, 'text/plain', 'error'), RepositoryUnavailableException::class];
         yield 'timeout' => [static function (): never {
             throw new TransportException('curl error 28 while downloading: Operation timed out', 0);
         }, RepositoryUnavailableException::class];
         yield 'host now resolving to a private ip' => [static function (): never {
             throw new TransportException('IP "10.0.0.1" is blocked for "https://git.example.org/foo.git/git-upload-pack".', 0);
         }, BlockedHostException::class];
-        yield 'garbage instead of a pack' => [static fn () => GitHttpBackendDownloader::response(200, 'application/x-git-upload-pack-result', 'not a pkt-line'), ProtocolException::class];
-        yield 'refused' => [static fn () => GitHttpBackendDownloader::response(200, 'application/x-git-upload-pack-result', PktLine::encode("ERR upload-pack: not our ref\n")), ServerRefusedException::class];
+        yield 'garbage instead of a pack' => [static fn (): CurlResponse => GitHttpBackendDownloader::response(200, 'application/x-git-upload-pack-result', 'not a pkt-line'), ProtocolException::class];
+        yield 'refused' => [static fn (): CurlResponse => GitHttpBackendDownloader::response(200, 'application/x-git-upload-pack-result', PktLine::encode("ERR upload-pack: not our ref\n")), ServerRefusedException::class];
     }
 
     public function testPacksAreInflatedWithinTheStorageBudget(): void

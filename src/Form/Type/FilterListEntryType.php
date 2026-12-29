@@ -43,7 +43,7 @@ class FilterListEntryType extends AbstractType
             ])
             ->add('list', EnumType::class, [
                 'class' => FilterLists::class,
-                'choice_label' => static fn (FilterLists $list) => $list->value,
+                'choice_label' => static fn (FilterLists $list): string => $list->value,
                 'label' => 'List',
                 'disabled' => $upstreamLocked,
             ])

@@ -124,7 +124,7 @@ final readonly class FilterListWorker
 
                     $body .= 'Package: '.$packageUrl."\n"
                         .'List: '.$list->value."\n"
-                        .'Versions: '.implode(', ', array_map(static fn (FilterListEntry $e) => $e->getVersion(), $entries))."\n"
+                        .'Versions: '.implode(', ', array_map(static fn (FilterListEntry $e): string => $e->getVersion(), $entries))."\n"
                         .'Reason: '.($entries[0]->getReason() ?? 'N/A')."\n"
                         .'Link: '.($entries[0]->getLink() ?? 'N/A')."\n";
 

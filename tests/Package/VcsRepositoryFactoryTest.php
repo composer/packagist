@@ -172,7 +172,7 @@ class VcsRepositoryFactoryTest extends TestCase
     public function testGitHubApiFailuresFailInsteadOfFallingBackToGit(int $status): void
     {
         $downloader = new GitHttpBackendDownloader(sys_get_temp_dir());
-        $downloader->interceptor = static fn () => new Response(['url' => 'https://api.github.com/repos/acme/foo'], $status, [], '{"message": "Not Found"}');
+        $downloader->interceptor = static fn (): Response => new Response(['url' => 'https://api.github.com/repos/acme/foo'], $status, [], '{"message": "Not Found"}');
         $config = new Config(false);
         // keeps GitHub from looking up a token in the local git config
         $config->merge(['config' => ['github-domains' => [], 'cache-dir' => sys_get_temp_dir().'/packagist-test-cache']]);

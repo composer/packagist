@@ -79,7 +79,7 @@ class PackageManagerTest extends IntegrationTestCase
 
         $this->assertTrue($result);
 
-        $callable = static fn (User $user) => $user->getUsernameCanonical();
+        $callable = static fn (User $user): string => $user->getUsernameCanonical();
         $this->assertEqualsCanonicalizing(['alice', 'bob'], array_map($callable, $package->getMaintainers()->toArray()));
         $this->assertAuditLogWasCreated($package, ['john', 'alice'], ['bob', 'alice']);
         $this->assertEmailCount($expectedEmailCount);

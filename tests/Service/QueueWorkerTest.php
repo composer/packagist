@@ -215,7 +215,7 @@ class QueueWorkerTest extends TestCase
     {
         $repo = $this->createStub(JobRepository::class);
         $repo->method('start')->willReturn(true);
-        $repo->method('find')->willReturnCallback(static fn (string $id) => new Job($id, 'package:purge', ['name' => 'test/pkg']));
+        $repo->method('find')->willReturnCallback(static fn (string $id): Job => new Job($id, 'package:purge', ['name' => 'test/pkg']));
 
         $em = $this->createStub(EntityManager::class);
         $em->method('getRepository')->willReturn($repo);

@@ -46,7 +46,7 @@ class LoggingHttpDownloaderTest extends TestCase
     public function testReportsGitHubApiFailureWithoutLeakingResponse(int $status, array $headers, string $body, string $expected): void
     {
         $io = new BufferIO();
-        $downloader = $this->createDownloader($io, false, static fn () => null, [self::createException($status, $headers, $body)]);
+        $downloader = $this->createDownloader($io, false, static fn (): null => null, [self::createException($status, $headers, $body)]);
 
         try {
             $downloader->get(self::REPO_URL);
@@ -65,7 +65,7 @@ class LoggingHttpDownloaderTest extends TestCase
     public function testStripsQueryString(): void
     {
         $io = new BufferIO();
-        $downloader = $this->createDownloader($io, false, static fn () => null, [self::createException(403, ['x-ratelimit-remaining: 0'])]);
+        $downloader = $this->createDownloader($io, false, static fn (): null => null, [self::createException(403, ['x-ratelimit-remaining: 0'])]);
 
         try {
             $downloader->get(self::REPO_URL.'/git/refs/heads?per_page=100&page=2');
@@ -84,7 +84,7 @@ class LoggingHttpDownloaderTest extends TestCase
     {
         $io = new BufferIO();
         $io->setAuthentication('github.com', 'maintainer-token', 'x-oauth-basic');
-        $downloader = $this->createDownloader($io, false, static fn () => 'packagist-token', [
+        $downloader = $this->createDownloader($io, false, static fn (): string => 'packagist-token', [
             self::createException($status),
             new Response(['url' => self::REPO_URL], 200, [], '{"name":"lib"}'),
         ]);
@@ -113,7 +113,7 @@ class LoggingHttpDownloaderTest extends TestCase
     #[DataProvider('refusalProvider')]
     public function testRecordsWhyTheMaintainerTokenWasRefused(int $status, array $headers, string $body, ?GitHubTokenRefusal $expected): void
     {
-        $downloader = $this->createDownloader(new BufferIO(), false, static fn () => 'packagist-token', [
+        $downloader = $this->createDownloader(new BufferIO(), false, static fn (): string => 'packagist-token', [
             self::createException($status, $headers, $body),
             new Response(['url' => self::REPO_URL], 200, [], '{"name":"lib"}'),
         ]);
@@ -125,7 +125,7 @@ class LoggingHttpDownloaderTest extends TestCase
 
     public function testKeepsTheMaintainerTokenRefusalWhenThePackagistTokenIsRefusedToo(): void
     {
-        $downloader = $this->createDownloader(new BufferIO(), false, static fn () => 'packagist-token', [
+        $downloader = $this->createDownloader(new BufferIO(), false, static fn (): string => 'packagist-token', [
             self::createException(401),
             self::createException(403, ['x-ratelimit-remaining: 0']),
         ]);
@@ -141,7 +141,7 @@ class LoggingHttpDownloaderTest extends TestCase
 
     public function testDoesNotRecordRefusalsOfThePackagistTokenOrOtherUrls(): void
     {
-        $packagistDownloader = $this->createDownloader(new BufferIO(), true, static fn () => 'packagist-token', [self::createException(401)]);
+        $packagistDownloader = $this->createDownloader(new BufferIO(), true, static fn (): string => 'packagist-token', [self::createException(401)]);
         try {
             $packagistDownloader->get(self::REPO_URL);
             $this->fail('Expected the TransportException to be rethrown');
@@ -149,7 +149,7 @@ class LoggingHttpDownloaderTest extends TestCase
         }
         $this->assertNull($packagistDownloader->maintainerTokenRefusal);
 
-        $contentsDownloader = $this->createDownloader(new BufferIO(), false, static fn () => 'packagist-token', [self::createException(401)]);
+        $contentsDownloader = $this->createDownloader(new BufferIO(), false, static fn (): string => 'packagist-token', [self::createException(401)]);
         try {
             $contentsDownloader->get(self::REPO_URL.'/contents/composer.json?ref=abc');
             $this->fail('Expected the TransportException to be rethrown');
@@ -161,7 +161,7 @@ class LoggingHttpDownloaderTest extends TestCase
     public function testRetriesOnlyOnce(): void
     {
         $io = new BufferIO();
-        $downloader = $this->createDownloader($io, false, static fn () => 'packagist-token', [
+        $downloader = $this->createDownloader($io, false, static fn (): string => 'packagist-token', [
             self::createException(404),
             self::createException(404),
         ]);
@@ -178,7 +178,7 @@ class LoggingHttpDownloaderTest extends TestCase
 
     public function testDoesNotRetryWhenAlreadyUsingPackagistToken(): void
     {
-        $downloader = $this->createDownloader(new BufferIO(), true, static fn () => 'packagist-token', [self::createException(403)]);
+        $downloader = $this->createDownloader(new BufferIO(), true, static fn (): string => 'packagist-token', [self::createException(403)]);
 
         $this->expectException(TransportException::class);
         $downloader->get(self::REPO_URL);
@@ -190,7 +190,7 @@ class LoggingHttpDownloaderTest extends TestCase
     public function testIgnoresOtherFailures(string $url, int $status): void
     {
         $io = new BufferIO();
-        $downloader = $this->createDownloader($io, false, static fn () => 'packagist-token', [self::createException($status)]);
+        $downloader = $this->createDownloader($io, false, static fn (): string => 'packagist-token', [self::createException($status)]);
 
         try {
             $downloader->get($url);

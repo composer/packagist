@@ -118,7 +118,7 @@ class SpamController extends Controller
     public function markSafeAction(Request $req): RedirectResponse
     {
         /** @var string[] $vendors */
-        $vendors = array_filter($req->request->all('vendor'), static fn ($vendor) => $vendor !== '' && $vendor !== null);
+        $vendors = array_filter($req->request->all('vendor'), static fn ($vendor): bool => $vendor !== '' && $vendor !== null);
 
         $repo = $this->getEM()->getRepository(Vendor::class);
         foreach ($vendors as $vendor) {

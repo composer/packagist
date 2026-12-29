@@ -25,6 +25,7 @@ use Doctrine\Persistence\ManagerRegistry;
 use Doctrine\Persistence\ObjectManager;
 use Doctrine\Persistence\ObjectRepository;
 use PHPUnit\Framework\Attributes\TestWith;
+use PHPUnit\Framework\MockObject\Stub;
 use PHPUnit\Framework\TestCase;
 use Seld\Signal\SignalHandler;
 
@@ -117,7 +118,7 @@ class PackagePurgeWorkerTest extends TestCase
 
         $registry = $this->createStub(ManagerRegistry::class);
         $registry->method('getRepository')->willReturnCallback(
-            static fn (string $class) => $class === Version::class && $versionRepo !== null ? $versionRepo : $packageRepo,
+            static fn (string $class): VersionRepository|Stub => $class === Version::class && $versionRepo !== null ? $versionRepo : $packageRepo,
         );
         $registry->method('getManager')->willReturn($this->createStub(ObjectManager::class));
 

@@ -86,6 +86,6 @@ class FeatureExtractorTest extends TestCase
         $this->assertContains('rlc:0', $tokens);
         $this->assertContains('r:plain', $tokens);
         // No link host tokens
-        $this->assertSame([], array_values(array_filter($tokens, static fn (string $t) => str_starts_with($t, 'rl:'))));
+        $this->assertSame([], array_values(array_filter($tokens, static fn (string $t): bool => str_starts_with($t, 'rl:'))));
     }
 }

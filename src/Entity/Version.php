@@ -369,7 +369,7 @@ class Version implements VersionSummary
             ksort($array['support']);
         }
         if (isset($array['php-ext']['configure-options']) && \is_array($array['php-ext']['configure-options'])) {
-            usort($array['php-ext']['configure-options'], static fn ($a, $b) => ($a['name'] ?? '') <=> ($b['name'] ?? ''));
+            usort($array['php-ext']['configure-options'], static fn ($a, $b): int => ($a['name'] ?? '') <=> ($b['name'] ?? ''));
         }
 
         return $array;
