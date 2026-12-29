@@ -151,7 +151,7 @@ class WebControllerTest extends IntegrationTestCase
         }
         static::assertResponseIsSuccessful();
 
-        $ratios = $crawler->filter('.chart[data-partial-ratio]')->each(static fn ($el) => (float) $el->attr('data-partial-ratio'));
+        $ratios = $crawler->filter('.chart[data-partial-ratio]')->each(static fn ($el): float => (float) $el->attr('data-partial-ratio'));
         static::assertSame([0.5, round(14.5 / 30, 4)], $ratios);
 
         // the projected last bucket is the one the ratio was computed for

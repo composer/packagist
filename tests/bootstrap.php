@@ -84,7 +84,7 @@ function prepareTestDatabase(string $testToken): void
     $createSql = new Doctrine\ORM\Tools\SchemaTool($em)->getCreateSchemaSql($em->getMetadataFactory()->getAllMetadata());
     $schemaHash = sha1(implode(";\n", $createSql).implode(',', array_map('basename', glob(dirname(__DIR__).'/migrations/*.php') ?: [])));
     $hashFile = dirname(__DIR__).'/var/test-schema'.$testToken.'.sha1';
-    $tables = array_filter(array_map(static fn (string $sql) => preg_match('{^CREATE TABLE (\w+)}', $sql, $m) ? $m[1] : null, $createSql));
+    $tables = array_filter(array_map(static fn (string $sql): ?string => preg_match('{^CREATE TABLE (\w+)}', $sql, $m) ? $m[1] : null, $createSql));
 
     try {
         $reusable = @file_get_contents($hashFile) === $schemaHash && $conn->fetchOne('SELECT COUNT(*) FROM doctrine_migration_versions') > 0;

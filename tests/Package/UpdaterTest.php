@@ -1291,7 +1291,7 @@ class UpdaterTest extends IntegrationTestCase
         self::assertFalse($softDeleted->isDefaultBranch());
         self::assertSame(0, $this->countAudits(AuditLogEventType::VersionSoftDeleted), 'dev branch churn is not audited');
         $defaults = $em->getRepository(Version::class)->findBy(['package' => $this->package->getId(), 'isDefaultBranch' => true]);
-        self::assertSame(['dev-main'], array_map(static fn (Version $v) => $v->getVersion(), $defaults));
+        self::assertSame(['dev-main'], array_map(static fn (Version $v): string => $v->getVersion(), $defaults));
 
         // master comes back as the default within the grace period
         $upstreamMain->setIsDefaultBranch(false);
@@ -1307,7 +1307,7 @@ class UpdaterTest extends IntegrationTestCase
         self::assertNull($recovered->getSoftDeletedAt());
         self::assertTrue($recovered->isDefaultBranch());
         $defaults = $em->getRepository(Version::class)->findBy(['package' => $this->package->getId(), 'isDefaultBranch' => true]);
-        self::assertSame(['dev-master'], array_map(static fn (Version $v) => $v->getVersion(), $defaults));
+        self::assertSame(['dev-master'], array_map(static fn (Version $v): string => $v->getVersion(), $defaults));
     }
 
     public function testDeleteBeforeWipesDevRowsButPreservesStableAndSoftDeletedStable(): void

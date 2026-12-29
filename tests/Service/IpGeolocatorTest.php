@@ -66,7 +66,7 @@ class IpGeolocatorTest extends TestCase
 
     public function testSkipsTheLookupWithoutAToken(): void
     {
-        $client = new MockHttpClient(static fn () => throw new \LogicException('No request expected'));
+        $client = new MockHttpClient(static fn (): never => throw new \LogicException('No request expected'));
         $geolocator = new IpGeolocator($client, new ArrayAdapter(), new NullLogger(), '');
 
         self::assertNull($geolocator->locate('203.0.113.7'));
@@ -74,7 +74,7 @@ class IpGeolocatorTest extends TestCase
 
     public function testSkipsTheLookupForAMissingOrInvalidIp(): void
     {
-        $client = new MockHttpClient(static fn () => throw new \LogicException('No request expected'));
+        $client = new MockHttpClient(static fn (): never => throw new \LogicException('No request expected'));
         $geolocator = new IpGeolocator($client, new ArrayAdapter(), new NullLogger(), 'secret');
 
         self::assertNull($geolocator->locate(null));

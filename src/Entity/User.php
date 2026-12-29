@@ -350,13 +350,13 @@ class User implements UserInterface, TwoFactorInterface, BackupCodeInterface, Tr
     /** @return list<WebAuthnCredential> */
     public function getWebAuthnCredentials(): array
     {
-        return array_values($this->webAuthnCredentials->filter(static fn (WebAuthnCredential $credential) => $credential->revokedAt === null)->toArray());
+        return array_values($this->webAuthnCredentials->filter(static fn (WebAuthnCredential $credential): bool => $credential->revokedAt === null)->toArray());
     }
 
     public function hasVerifiedHardwareKey(): bool
     {
         // Disabled keys still protect the account until explicitly removed or reset by support
-        return array_any($this->getWebAuthnCredentials(), static fn (WebAuthnCredential $key) => $key->credentialType === CredentialType::VerifiedHardware);
+        return array_any($this->getWebAuthnCredentials(), static fn (WebAuthnCredential $key): bool => $key->credentialType === CredentialType::VerifiedHardware);
     }
 
     public function hasAdvancedAccountProtection(): bool

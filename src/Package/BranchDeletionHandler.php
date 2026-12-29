@@ -54,7 +54,7 @@ class BranchDeletionHandler
         }
 
         try {
-            return $this->getEM()->wrapInTransaction(fn () => $this->remove($package, $branch));
+            return $this->getEM()->wrapInTransaction(fn (): BranchDeletionOutcome => $this->remove($package, $branch));
         } finally {
             $this->locker->unlockPackageUpdate($package->getId());
         }

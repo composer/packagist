@@ -465,7 +465,7 @@ class WebAuthnControllerTest extends IntegrationTestCase
             return $failure === 'unknown' || $this->metadataFailure === 'missing' ? null : $statement;
         });
         $this->metadataStatuses = $statuses ?? ($failure === 'no_status' ? [] : [$status]);
-        $repository->method('findStatusReportsByAAGUID')->willReturnCallback(fn () => array_map(static fn (string $status) => new StatusReport($status, null, null, null, null, null, null, null), $this->metadataStatuses));
+        $repository->method('findStatusReportsByAAGUID')->willReturnCallback(fn (): array => array_map(static fn (string $status): StatusReport => new StatusReport($status, null, null, null, null, null, null, null), $this->metadataStatuses));
     }
 
     #[TestWith(['REVOKED', false])]

@@ -71,7 +71,7 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
     #[DataProviderExternal(GitHubSecurityAdvisoriesSourceTest::class, 'provideAdvisoryRanges')]
     public function testEachAdvisoryRangeUsesItsOwnPatchedVersion(array $ranges, string $expected, ?AdvisoryBlockReason $blockReason = null): void
     {
-        $vulnerabilities = array_map(static fn (array $range) => ['composer', 'acme/forms', $range[0], $range[1]], $ranges);
+        $vulnerabilities = array_map(static fn (array $range): array => ['composer', 'acme/forms', $range[0], $range[1]], $ranges);
         // another package of the same advisory is capped on its own
         $vulnerabilities[] = ['composer', 'acme/actions', '>= 4.0', '4.2.1'];
         $client = new MockHttpClient($this->jsonResponse([
@@ -345,7 +345,7 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
             'updated_at' => $updatedAt,
             'published_at' => '2026-11-28T21:47:45Z',
             'withdrawn_at' => null,
-            'vulnerabilities' => array_map(static fn (array $vulnerability) => [
+            'vulnerabilities' => array_map(static fn (array $vulnerability): array => [
                 'package' => ['ecosystem' => $vulnerability[0], 'name' => $vulnerability[1]],
                 'vulnerable_version_range' => $vulnerability[2],
                 'patched_versions' => $vulnerability[3] ?? null,

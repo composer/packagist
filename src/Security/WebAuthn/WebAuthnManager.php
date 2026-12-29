@@ -130,7 +130,7 @@ class WebAuthnManager
             throw new BadCredentialsException('webauthn.error.no_credential');
         }
 
-        $available = array_filter($credentials, static fn (WebAuthnCredential $credential) => $credential->disabledAt === null
+        $available = array_filter($credentials, static fn (WebAuthnCredential $credential): bool => $credential->disabledAt === null
             && (!$hardwareOnly || $credential->credentialType === CredentialType::VerifiedHardware));
 
         if ($available === []) {
@@ -382,7 +382,7 @@ class WebAuthnManager
     private function descriptors(array $credentials): array
     {
         return array_map(
-            static fn (WebAuthnCredential $credential) => $credential->getPublicKeyCredentialDescriptor(),
+            static fn (WebAuthnCredential $credential): PublicKeyCredentialDescriptor => $credential->getPublicKeyCredentialDescriptor(),
             $credentials,
         );
     }

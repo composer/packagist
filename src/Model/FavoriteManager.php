@@ -106,7 +106,7 @@ class FavoriteManager
      */
     public function getFaverCounts(array $packageIds): array
     {
-        $res = $this->fetchFavoriteCounts(array_filter($packageIds, static fn ($id) => ctype_digit((string) $id)));
+        $res = $this->fetchFavoriteCounts(array_filter($packageIds, static fn ($id): bool => ctype_digit((string) $id)));
         if (\count($res) === 0) {
             return [];
         }

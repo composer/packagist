@@ -14,6 +14,7 @@ namespace App\Tests\Controller;
 
 use App\Entity\AuditRecord;
 use App\Entity\FilterListEntry;
+use App\Entity\Package;
 use App\FilterList\FilterLists;
 use App\FilterList\FilterSources;
 use App\FilterList\RemoteFilterListEntry;
@@ -409,7 +410,7 @@ class FilterListControllerTest extends IntegrationTestCase
         $entries = $em->getRepository(FilterListEntry::class)->findBy(['packageName' => 'vendor/multi-source']);
         static::assertCount(2, $entries, 'The same slot must be allowed once per source.');
 
-        $sources = array_map(static fn (FilterListEntry $entry) => $entry->getSource(), $entries);
+        $sources = array_map(static fn (FilterListEntry $entry): FilterSources => $entry->getSource(), $entries);
         static::assertContains(FilterSources::AIKIDO, $sources);
         static::assertContains(FilterSources::PACKAGIST, $sources);
     }
@@ -418,7 +419,7 @@ class FilterListControllerTest extends IntegrationTestCase
     {
         $admin = self::createUser('filter-admin', 'admin@example.com', roles: ['ROLE_ADMIN_FILTER_LISTS']);
         $names = ['vendor/bulk-one', 'vendor/bulk-two', 'vendor/bulk-three'];
-        $packages = array_map(static fn (string $name) => self::createPackage($name, 'https://example.com/'.$name), $names);
+        $packages = array_map(static fn (string $name): Package => self::createPackage($name, 'https://example.com/'.$name), $names);
         $this->store($admin, ...$packages);
 
         $em = self::getEM();

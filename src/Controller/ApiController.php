@@ -497,7 +497,7 @@ class ApiController extends Controller
         }
 
         $packagesInput = $request->request->all()['packages'] ?? $request->query->all()['packages'] ?? null;
-        $packageNames = array_filter((array) $packagesInput, static fn ($name) => \is_string($name) && $name !== '');
+        $packageNames = array_filter((array) $packagesInput, static fn ($name): bool => \is_string($name) && $name !== '');
 
         if ((!$request->query->has('updatedSince') && $packagesInput === null) || (!$packageNames && $packagesInput !== null)) {
             return new JsonResponse(['status' => 'error', 'message' => 'Missing array of package names as the "packages" parameter'], Response::HTTP_BAD_REQUEST);
@@ -792,7 +792,7 @@ class ApiController extends Controller
 
         $packageRepo = $this->getEM()->getRepository(Package::class);
         // the repository at a package's URL may since have been replaced by another one
-        $packages = array_filter($packageRepo->findBy(['repository' => $url]), static fn (Package $package) => '' === $remoteId || null === $package->getRemoteId() || $package->getRemoteId() === $remoteId);
+        $packages = array_filter($packageRepo->findBy(['repository' => $url]), static fn (Package $package): bool => '' === $remoteId || null === $package->getRemoteId() || $package->getRemoteId() === $remoteId);
         $movedPackageIds = null;
 
         // maybe url changed, look up by remoteId

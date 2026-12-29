@@ -48,7 +48,7 @@ class PackParserTest extends TestCase
         }
 
         $objectList = $builder->git('rev-list', '--objects', '--all');
-        $oids = array_map(static fn ($line) => explode(' ', $line)[0], array_filter(explode("\n", $objectList)));
+        $oids = array_map(static fn ($line): string => explode(' ', $line)[0], array_filter(explode("\n", $objectList)));
         $packArgs = ['pack-objects', '-q', '--stdout', '--window=10', '--depth=5'];
         if ($offsetDeltas) {
             $packArgs[] = '--delta-base-offset';
@@ -107,7 +107,7 @@ class PackParserTest extends TestCase
     {
         // every object is a delta against the one after it, inserting its own contents, so only the last object is a plain blob
         $count = 20_000;
-        $contents = static fn (int $i) => \sprintf('object %08d', $i);
+        $contents = static fn (int $i): string => \sprintf('object %08d', $i);
         $pack = [];
         for ($i = 0; $i < $count - 1; $i++) {
             $base = $contents($i + 1);
@@ -138,31 +138,31 @@ class PackParserTest extends TestCase
      */
     public static function provideInvalidPacks(): iterable
     {
-        $valid = static fn () => self::buildPack([self::object(ObjectType::Blob->value, 'contents')]);
+        $valid = static fn (): string => self::buildPack([self::object(ObjectType::Blob->value, 'contents')]);
 
-        yield 'not a pack' => [static fn () => str_repeat('x', 40), ProtocolException::class, 'Not a pack file'];
-        yield 'bad version' => [static fn () => self::buildPack([], 4), ProtocolException::class, 'Unsupported pack version 4'];
+        yield 'not a pack' => [static fn (): string => str_repeat('x', 40), ProtocolException::class, 'Not a pack file'];
+        yield 'bad version' => [static fn (): string => self::buildPack([], 4), ProtocolException::class, 'Unsupported pack version 4'];
         yield 'checksum mismatch' => [static fn () => substr_replace($valid(), 'X', 14, 1), ProtocolException::class, 'Pack checksum mismatch'];
-        yield 'too many objects' => [static fn () => self::buildPack([], 2, 11), LimitExceededException::class, 'Pack contains 11 objects'];
-        yield 'object count above the actual objects' => [static fn () => self::buildPack([self::object(ObjectType::Blob->value, 'a')], 2, 2), ProtocolException::class, 'Pack is truncated'];
-        yield 'object larger than the limit' => [static fn () => self::buildPack([self::object(ObjectType::Blob->value, str_repeat('a', 1001))]), LimitExceededException::class, 'exceeds the limit of 1000'];
-        yield 'total size above the limit' => [static fn () => self::buildPack([self::object(ObjectType::Blob->value, str_repeat('a', 900)), self::object(ObjectType::Blob->value, str_repeat('b', 900))]), LimitExceededException::class, 'Pack contents exceed the limit of 1500 bytes'];
-        yield 'zlib bomb' => [static fn () => self::buildPack([self::object(ObjectType::Blob->value, str_repeat("\0", 5_000_000), declaredSize: 10)]), ProtocolException::class, 'larger than its declared size'];
-        yield 'object smaller than declared' => [static fn () => self::buildPack([self::object(ObjectType::Blob->value, 'abc', declaredSize: 10)]), ProtocolException::class, 'smaller than its declared size'];
-        yield 'invalid compressed data' => [static fn () => self::buildPack([self::rawObject(ObjectType::Blob->value, 5, 'not zlib data')]), ProtocolException::class, 'Invalid compressed data'];
-        yield 'invalid object type' => [static fn () => self::buildPack([self::object(5, 'x')]), ProtocolException::class, 'Invalid object type 5'];
-        yield 'trailing data' => [static fn () => self::buildPack([self::object(ObjectType::Blob->value, 'a').'junk']), ProtocolException::class, 'Unexpected data after the last pack object'];
-        yield 'offset delta to nowhere' => [static fn () => self::buildPack([self::offsetDelta(5, self::deltaHeader(1, 1)."\x01a")]), ProtocolException::class, 'Delta base offset does not point to an earlier object'];
-        yield 'ref delta to a missing base' => [static fn () => self::buildPack([self::refDelta(str_repeat("\1", 20), self::deltaHeader(1, 1)."\x01a")]), ProtocolException::class, 'deltas against objects it does not include'];
-        yield 'delta copying outside its base' => [static fn () => self::buildPack([
+        yield 'too many objects' => [static fn (): string => self::buildPack([], 2, 11), LimitExceededException::class, 'Pack contains 11 objects'];
+        yield 'object count above the actual objects' => [static fn (): string => self::buildPack([self::object(ObjectType::Blob->value, 'a')], 2, 2), ProtocolException::class, 'Pack is truncated'];
+        yield 'object larger than the limit' => [static fn (): string => self::buildPack([self::object(ObjectType::Blob->value, str_repeat('a', 1001))]), LimitExceededException::class, 'exceeds the limit of 1000'];
+        yield 'total size above the limit' => [static fn (): string => self::buildPack([self::object(ObjectType::Blob->value, str_repeat('a', 900)), self::object(ObjectType::Blob->value, str_repeat('b', 900))]), LimitExceededException::class, 'Pack contents exceed the limit of 1500 bytes'];
+        yield 'zlib bomb' => [static fn (): string => self::buildPack([self::object(ObjectType::Blob->value, str_repeat("\0", 5_000_000), declaredSize: 10)]), ProtocolException::class, 'larger than its declared size'];
+        yield 'object smaller than declared' => [static fn (): string => self::buildPack([self::object(ObjectType::Blob->value, 'abc', declaredSize: 10)]), ProtocolException::class, 'smaller than its declared size'];
+        yield 'invalid compressed data' => [static fn (): string => self::buildPack([self::rawObject(ObjectType::Blob->value, 5, 'not zlib data')]), ProtocolException::class, 'Invalid compressed data'];
+        yield 'invalid object type' => [static fn (): string => self::buildPack([self::object(5, 'x')]), ProtocolException::class, 'Invalid object type 5'];
+        yield 'trailing data' => [static fn (): string => self::buildPack([self::object(ObjectType::Blob->value, 'a').'junk']), ProtocolException::class, 'Unexpected data after the last pack object'];
+        yield 'offset delta to nowhere' => [static fn (): string => self::buildPack([self::offsetDelta(5, self::deltaHeader(1, 1)."\x01a")]), ProtocolException::class, 'Delta base offset does not point to an earlier object'];
+        yield 'ref delta to a missing base' => [static fn (): string => self::buildPack([self::refDelta(str_repeat("\1", 20), self::deltaHeader(1, 1)."\x01a")]), ProtocolException::class, 'deltas against objects it does not include'];
+        yield 'delta copying outside its base' => [static fn (): string => self::buildPack([
             self::object(ObjectType::Blob->value, 'base'),
             self::offsetDelta(\strlen(self::object(ObjectType::Blob->value, 'base')), self::deltaHeader(4, 10)."\x90\x0A"),
         ]), ProtocolException::class, 'Delta copies outside of its base'];
-        yield 'delta with wrong base size' => [static fn () => self::buildPack([
+        yield 'delta with wrong base size' => [static fn (): string => self::buildPack([
             self::object(ObjectType::Blob->value, 'base'),
             self::offsetDelta(\strlen(self::object(ObjectType::Blob->value, 'base')), self::deltaHeader(5, 1)."\x01a"),
         ]), ProtocolException::class, 'Delta base size mismatch'];
-        yield 'delta result larger than declared' => [static fn () => self::buildPack([
+        yield 'delta result larger than declared' => [static fn (): string => self::buildPack([
             self::object(ObjectType::Blob->value, 'base'),
             self::offsetDelta(\strlen(self::object(ObjectType::Blob->value, 'base')), self::deltaHeader(4, 1)."\x02ab"),
         ]), ProtocolException::class, 'Delta result is larger than its declared size'];
