@@ -61,7 +61,7 @@ class PackParserTest extends TestCase
         $packFile = $builder->workDir.'/test.pack';
         file_put_contents($packFile, $pack);
         GitRepositoryBuilder::run(['index-pack', '--object-format='.$objectFormat, $packFile], $builder->workDir);
-        $deltaLines = array_filter(explode("\n", GitRepositoryBuilder::run(['verify-pack', '-v', $builder->workDir.'/test.idx'], $builder->workDir)), static fn ($line) => Preg::isMatch('{^[0-9a-f]+ +\w+ +\d+ \d+ \d+ \d+ [0-9a-f]+$}', $line));
+        $deltaLines = array_filter(explode("\n", GitRepositoryBuilder::run(['verify-pack', '-v', $builder->workDir.'/test.idx'], $builder->workDir)), static fn ($line): bool => Preg::isMatch('{^[0-9a-f]+ +\w+ +\d+ \d+ \d+ \d+ [0-9a-f]+$}', $line));
         self::assertNotEmpty($deltaLines);
         self::assertSame($offsetDeltas, self::hasOffsetDelta($pack, ObjectFormat::from($objectFormat)));
 

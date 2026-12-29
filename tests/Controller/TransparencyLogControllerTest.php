@@ -118,7 +118,7 @@ class TransparencyLogControllerTest extends IntegrationTestCase
         ]));
         static::assertResponseIsSuccessful();
 
-        $links = $crawler->filter('[data-test="log-search-link"]')->each(static fn (Crawler $link) => $link->attr('href'));
+        $links = $crawler->filter('[data-test="log-search-link"]')->each(static fn (Crawler $link): ?string => $link->attr('href'));
         static::assertSame([
             '/transparency-log?package=acme/actor-only',
             '/transparency-log?user_id='.$actorId,
@@ -140,7 +140,7 @@ class TransparencyLogControllerTest extends IntegrationTestCase
         $crawler = $this->client->request('GET', '/transparency-log');
         static::assertResponseIsSuccessful();
 
-        $links = $crawler->filter('[data-test="log-search-link"]')->each(static fn (Crawler $link) => $link->attr('href'));
+        $links = $crawler->filter('[data-test="log-search-link"]')->each(static fn (Crawler $link): ?string => $link->attr('href'));
         static::assertSame(['/transparency-log?package=auto/p1'], $links);
     }
 
