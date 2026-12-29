@@ -132,7 +132,7 @@ class GitHubUserMigrationWorker
                 }
             ));
             // sort shorter urls first as that should lead us to find the correct one first
-            usort($currentHooks, static function ($a, $b) {
+            usort($currentHooks, static function (array $a, array $b) {
                 return \strlen($a['config']['url']) - \strlen($b['config']['url']);
             });
 

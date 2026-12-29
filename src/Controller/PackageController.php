@@ -1565,7 +1565,7 @@ class PackageController extends Controller
         $versions = $phpStatRepo->getStatVersions($package);
         $defaultVersion = $this->getEM()->getConnection()->fetchOne('SELECT normalizedVersion from package_version WHERE package_id = :id AND defaultBranch = 1', ['id' => $package->getId()]);
 
-        usort($versions, static function ($a, $b) use ($defaultVersion) {
+        usort($versions, static function (array $a, array $b) use ($defaultVersion) {
             if ($defaultVersion === $a['version'] && $b['depth'] !== PhpStat::DEPTH_PACKAGE) {
                 return -1;
             }
