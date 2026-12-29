@@ -15,6 +15,7 @@ namespace App\Security;
 use App\Entity\AuditRecord;
 use App\Entity\User;
 use App\Util\DoctrineTrait;
+use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\Persistence\ManagerRegistry;
 use Symfony\Bridge\Twig\Mime\TemplatedEmail;
 use Symfony\Component\HttpFoundation\Exception\SignedUriException;
@@ -54,7 +55,7 @@ class EmailVerifier
     }
 
     /**
-     * @return bool false if the email was verified already, in which case nothing changes
+     * @return bool false if the account was enabled and its email confirmed already, in which case nothing changes
      *
      * @throws SignedUriException
      */
@@ -67,16 +68,31 @@ class EmailVerifier
         $emailToVerify = $user->getEmail();
         $this->uriSigner->verify($request, $emailToVerify);
 
-        if ($user->isEnabled()) {
+        // An enabled account can still have an address that is not confirmed, for example after an
+        // address change on the profile page. A link sent to that address must confirm it.
+        if ($user->isEnabled() && $user->isEmailVerified()) {
             return false;
         }
 
-        $user->setEnabled(true);
+        $confirmed = $this->getEM()->wrapInTransaction(static function (EntityManagerInterface $em) use ($user, $emailToVerify): bool {
+            $verifiedAt = new \DateTimeImmutable();
+            if (!$em->getRepository(User::class)->confirmEmail($user, $emailToVerify, $verifiedAt)) {
+                return false;
+            }
 
-        $this->getEM()->persist(AuditRecord::userVerified($user, $user, $emailToVerify));
-        $this->getEM()->persist($user);
-        $this->getEM()->flush();
+            $user->setEnabled(true);
+            $user->markEmailVerified($verifiedAt);
+            $em->persist(AuditRecord::userVerified($user, $user, $emailToVerify));
 
-        return true;
+            return true;
+        });
+
+        if (!$confirmed) {
+            // Another request changed the address, which makes the link invalid, or confirmed it already
+            $this->getEM()->refresh($user);
+            $this->uriSigner->verify($request, $user->getEmail());
+        }
+
+        return $confirmed;
     }
 }

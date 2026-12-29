@@ -12,6 +12,7 @@
 
 namespace App\Tests\Organization;
 
+use App\Entity\OrganizationInvitationRepository;
 use App\Entity\OrganizationRepository;
 use App\Entity\OrganizationTeamMemberRepository;
 use App\Entity\OrganizationTeamRepository;
@@ -21,10 +22,13 @@ use App\Organization\Domain\Exception\TeamNameTakenException;
 use App\Organization\Domain\Exception\TeamProtectedException;
 use App\Organization\Domain\Organization;
 use App\Organization\Domain\OrganizationTeamKind;
+use App\Organization\InvitationManager;
 use App\Organization\OrganizationManager;
 use App\Organization\OrganizationMembershipManager;
 use App\Tests\IntegrationTestCase;
 use Doctrine\DBAL\Connection;
+use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInterface;
+use Symfony\Component\Security\Core\Authentication\Token\UsernamePasswordToken;
 
 class OrganizationMembershipTest extends IntegrationTestCase
 {
@@ -111,6 +115,113 @@ class OrganizationMembershipTest extends IntegrationTestCase
 
         $this->expectException(LastOwnerProtectedException::class);
         $this->membership()->leave($this->readModel('acme'), $owner, null);
+    }
+
+    public function testOwnerWithModeratorRoleWhoLeavesActsAsUser(): void
+    {
+        $moderator = self::createUser('moderator', 'moderator@example.org', roles: ['ROLE_ADMIN_ORGS']);
+        $moderator->setTotpSecret('totp-secret');
+        $this->store($moderator);
+        $this->createOrg($moderator, 'acme');
+        $this->joinAsOwner($this->readModel('acme'), $moderator, $this->persistOwner('alice'));
+
+        $this->logIn($moderator);
+        $this->membership()->leave($this->readModel('acme'), $moderator, null);
+
+        self::assertSame('user', $this->lastActorLabel('acme', 'member-left'));
+    }
+
+    public function testPlainMemberWithModeratorRoleWhoLeavesActsAsUser(): void
+    {
+        $owner = $this->persistOwner('orgowner');
+        $this->createOrg($owner, 'acme');
+
+        $moderator = self::createUser('moderator', 'moderator@example.org', roles: ['ROLE_ADMIN_ORGS']);
+        $this->store($moderator);
+        $this->joinAsPlainMember($this->readModel('acme'), $owner, $moderator);
+
+        $this->logIn($moderator);
+        $this->membership()->leave($this->readModel('acme'), $moderator, null);
+
+        self::assertSame('user', $this->lastActorLabel('acme', 'member-left'));
+    }
+
+    public function testPlainMemberWithModeratorRoleWhoManagesTheOrgActsAsPackagistAdmin(): void
+    {
+        $owner = $this->persistOwner('orgowner');
+        $this->createOrg($owner, 'acme');
+
+        $moderator = self::createUser('moderator', 'moderator@example.org', roles: ['ROLE_ADMIN_ORGS']);
+        $this->store($moderator);
+        $this->joinAsPlainMember($this->readModel('acme'), $owner, $moderator);
+
+        $this->logIn($moderator);
+        $this->membership()->createTeam($this->readModel('acme'), $moderator, 'backend', null);
+
+        self::assertSame('packagist-admin', $this->lastActorLabel('acme', 'team-created'));
+    }
+
+    public function testModeratorWhoRemovesMemberActsAsPackagistAdmin(): void
+    {
+        $owner = $this->persistOwner('orgowner');
+        $alice = $this->persistOwner('alice');
+        $this->createOrg($owner, 'acme');
+        $this->joinAsOwner($this->readModel('acme'), $owner, $alice);
+
+        $moderator = self::createUser('moderator', 'moderator@example.org', roles: ['ROLE_ADMIN_ORGS']);
+        $this->store($moderator);
+
+        $this->logIn($moderator);
+        $this->membership()->removeMember($this->readModel('acme'), $moderator, $alice->getId(), null);
+
+        self::assertSame('packagist-admin', $this->lastActorLabel('acme', 'member-removed'));
+    }
+
+    private function joinAsOwner(\App\Entity\Organization $organization, User $inviter, User $user): void
+    {
+        self::assertNotNull($organization->ownersTeamId);
+        $this->join($organization, $inviter, $user, [$organization->ownersTeamId]);
+    }
+
+    /**
+     * Adds $user to a new custom team, so that $user is a member of the org but not an owner.
+     */
+    private function joinAsPlainMember(\App\Entity\Organization $organization, User $owner, User $user): void
+    {
+        $this->membership()->createTeam($organization, $owner, 'members', null);
+        $teams = static::getService(OrganizationTeamRepository::class)->findByOrg($organization->id);
+        $membersTeam = array_values(array_filter($teams, static fn ($team): bool => $team->name === 'members'));
+        self::assertCount(1, $membersTeam);
+
+        $this->join($organization, $owner, $user, [$membersTeam[0]->teamId]);
+    }
+
+    /**
+     * @param list<\Symfony\Component\Uid\Ulid> $teamIds
+     */
+    private function join(\App\Entity\Organization $organization, User $inviter, User $user, array $teamIds): void
+    {
+        $invitations = static::getService(InvitationManager::class);
+        $invitations->invite($organization, $inviter, $user->getEmail(), $teamIds, null);
+        $pending = static::getService(OrganizationInvitationRepository::class)->findByOrg($organization->id);
+        self::assertNotEmpty($pending);
+        $invitations->accept($pending[0], $user, null);
+    }
+
+    private function logIn(User $user): void
+    {
+        static::getService(TokenStorageInterface::class)->setToken(new UsernamePasswordToken($user, 'main', $user->getRoles()));
+    }
+
+    private function lastActorLabel(string $slug, string $type): string
+    {
+        $label = static::getService(Connection::class)->fetchOne(
+            'SELECT actorLabel FROM organization_event WHERE aggregateId = :id AND type = :type ORDER BY sequence DESC LIMIT 1',
+            ['id' => $this->readModel($slug)->id->toBinary(), 'type' => $type],
+        );
+        self::assertIsString($label);
+
+        return $label;
     }
 
     private function createOrg(User $owner, string $slug): Organization

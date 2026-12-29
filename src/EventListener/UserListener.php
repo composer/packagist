@@ -23,6 +23,7 @@ use Doctrine\Persistence\ManagerRegistry;
 use Symfony\Bundle\SecurityBundle\Security;
 
 #[AsEntityListener(event: 'postPersist', entity: User::class)]
+#[AsEntityListener(event: 'postUpdate', entity: User::class)]
 #[AsEntityListener(event: 'preRemove', entity: User::class)]
 #[AsEntityListener(event: 'postRemove', entity: User::class)]
 class UserListener
@@ -50,6 +51,20 @@ class UserListener
         }
 
         $this->getEM()->getRepository(AuditRecord::class)->insert(AuditRecord::userCreated($user, $method));
+    }
+
+    /**
+     * @param LifecycleEventArgs<EntityManager> $event
+     */
+    public function postUpdate(User $user, LifecycleEventArgs $event): void
+    {
+        $em = $this->getEM();
+
+        // Doctrine leaves out emailVerifiedAt if it was null when $user was loaded, so a confirmation of
+        // the old address that was saved since then would carry over to the new one
+        if (isset($em->getUnitOfWork()->getEntityChangeSet($user)['emailCanonical']) && !$user->isEmailVerified()) {
+            $em->getConnection()->executeStatement('UPDATE fos_user SET emailVerifiedAt = NULL WHERE id = :id', ['id' => $user->getId()]);
+        }
     }
 
     /**
