@@ -43,6 +43,7 @@ use DataDog\DogStatsd as StatsDClient;
 use Doctrine\DBAL\Connection;
 use Doctrine\Persistence\ManagerRegistry;
 use Monolog\Level;
+use PHPUnit\Framework\Attributes\TestWith;
 use Psr\Log\NullLogger;
 use Seld\Signal\SignalHandler;
 use Symfony\Component\Cache\Adapter\ArrayAdapter;
@@ -434,6 +435,19 @@ class UpdaterWorkerTest extends IntegrationTestCase
         self::assertSame(Job::STATUS_COMPLETED, $result['status']);
         self::assertStringContainsString('retried automatically', $result['message'] ?? '');
         self::assertCount(1, $this->queuedUpdateJobs($package));
+    }
+
+    #[TestWith([true, false])]
+    #[TestWith([false, true])]
+    public function testRetriesOnlyDeleteVersionsIfTheUpdateDidNotComplete(bool $completed, bool $expected): void
+    {
+        $package = $this->storePackage();
+
+        $this->runWorker($package, $completed ? null : self::timeout(), payload: ['delete_before' => true], versionErrors: $completed ? ['tags' => ['1.1.0' => self::timeout()]] : []);
+
+        $jobs = $this->queuedUpdateJobs($package);
+        self::assertCount(1, $jobs);
+        self::assertSame($expected, $jobs[0]->getPayload()['delete_before']);
     }
 
     public function testVersionsSkippedByATimeoutAreRetriedWhenOthersAreInvalid(): void

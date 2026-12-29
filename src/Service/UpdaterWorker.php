@@ -322,7 +322,7 @@ class UpdaterWorker
                 $package->setCrawledAt(new \DateTimeImmutable('+7 days'));
                 $this->getEM()->persist($package);
                 $this->getEM()->flush();
-                $retryScheduled = $this->scheduleRetryIfTemporary($job, $e);
+                $retryScheduled = $this->scheduleRetryIfTemporary($job, $e, $job->getPayload()['delete_before']);
 
                 return [
                     'status' => Job::STATUS_FAILED,
@@ -348,7 +348,7 @@ class UpdaterWorker
             // generic transport exception
             if ($e instanceof TransportException) {
                 $this->packageManager->recordFailedCrawl($package);
-                $retryScheduled = $this->scheduleRetryIfTemporary($job, $e);
+                $retryScheduled = $this->scheduleRetryIfTemporary($job, $e, $job->getPayload()['delete_before']);
 
                 return [
                     'status' => Job::STATUS_FAILED,
@@ -385,7 +385,7 @@ class UpdaterWorker
     /**
      * @param Job<PackageUpdateJob> $job
      */
-    private function scheduleRetryIfTemporary(Job $job, \Throwable $e): bool
+    private function scheduleRetryIfTemporary(Job $job, \Throwable $e, bool $deleteBefore): bool
     {
         $payload = $job->getPayload();
         $retry = $payload['retry'] ?? 0;
@@ -399,7 +399,7 @@ class UpdaterWorker
             $payload['id'],
             $payload['source'],
             $payload['update_source_dist_url'] ?? false,
-            $payload['delete_before'],
+            $deleteBefore,
             new \DateTimeImmutable('+'.$delay),
             $payload['force_dump'],
             $retry + 1,
@@ -418,7 +418,8 @@ class UpdaterWorker
         foreach ($repository->getVersionTransportExceptions() as $exceptions) {
             foreach ($exceptions as $e) {
                 if (UpdateFailureClassifier::isTemporary($e)) {
-                    return $this->scheduleRetryIfTemporary($job, $e);
+                    // the versions were already deleted and rebuilt, only the skipped ones are missing
+                    return $this->scheduleRetryIfTemporary($job, $e, deleteBefore: false);
                 }
             }
         }
