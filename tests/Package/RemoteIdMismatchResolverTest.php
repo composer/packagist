@@ -31,8 +31,8 @@ class RemoteIdMismatchResolverTest extends TestCase
 {
     use Fixtures;
 
-    private const BEFORE_GRACE_END = '2026-12-10 12:00:00 UTC';
-    private const AFTER_GRACE_END = '2027-01-07 00:00:00 UTC';
+    private const string BEFORE_GRACE_END = '2026-12-10 12:00:00 UTC';
+    private const string AFTER_GRACE_END = '2027-01-07 00:00:00 UTC';
 
     /** @var list<string> */
     private array $requestedUrls = [];

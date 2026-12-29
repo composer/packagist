@@ -18,7 +18,7 @@ use PHPUnit\Framework\TestCase;
 
 class UserAgentParserTest extends TestCase
 {
-    private const NOTHING_PARSED = [
+    private const array NOTHING_PARSED = [
         'composer' => null,
         'composerMajor' => null,
         'php' => null,

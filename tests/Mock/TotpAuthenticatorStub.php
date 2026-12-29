@@ -19,8 +19,8 @@ use Scheb\TwoFactorBundle\Security\TwoFactor\Provider\Totp\TotpFactory;
 
 class TotpAuthenticatorStub implements TotpAuthenticatorInterface
 {
-    public const MOCKED_VALID_CODE = '999999';
-    public const NEXT_VALID_CODE = '888888';
+    public const string MOCKED_VALID_CODE = '999999';
+    public const string NEXT_VALID_CODE = '888888';
 
     public function __construct(
         private readonly TotpFactory $totpFactory,

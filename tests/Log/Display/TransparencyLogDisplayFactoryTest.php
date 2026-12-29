@@ -28,7 +28,7 @@ class TransparencyLogDisplayFactoryTest extends TestCase
     /**
      * Superset of every attribute the factory reads, so one fixture covers all types.
      */
-    private const ATTRIBUTES = [
+    private const array ATTRIBUTES = [
         'name' => 'acme/logged',
         'version' => '1.2.3',
         'repository' => 'https://github.com/acme/logged',

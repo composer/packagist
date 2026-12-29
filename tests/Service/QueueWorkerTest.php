@@ -33,7 +33,7 @@ use Seld\Signal\SignalHandler;
 
 class QueueWorkerTest extends TestCase
 {
-    private const WARNING = ['warning' => 'Repository is deprecated'];
+    private const array WARNING = ['warning' => 'Repository is deprecated'];
 
     protected function tearDown(): void
     {

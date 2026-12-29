@@ -18,7 +18,7 @@ use Predis\Client;
 
 class RedisScannerTest extends IntegrationTestCase
 {
-    private const PREFIX = 'scantest:';
+    private const string PREFIX = 'scantest:';
 
     private Client $redis;
 
