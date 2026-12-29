@@ -43,6 +43,7 @@ use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
 use Symfony\Component\HttpKernel\KernelEvents;
+use Symfony\Component\Mime\RawMessage;
 use Symfony\Component\Security\Csrf\TokenStorage\SessionTokenStorage;
 
 class SupportControllerTest extends IntegrationTestCase
@@ -619,7 +620,7 @@ class SupportControllerTest extends IntegrationTestCase
         // transferPackage() is called with notifyMaintainers, so the requester hears about it even
         // if the admin never gets round to writing a reply, and the previous maintainer is told too.
         $this->assertEmailCount(2);
-        $recipients = array_map(static fn ($email) => $email->getHeaders()->get('To')?->getBodyAsString(), $this->getMailerMessages());
+        $recipients = array_map(static fn (RawMessage $email) => $email->getHeaders()->get('To')?->getBodyAsString(), $this->getMailerMessages());
         self::assertEqualsCanonicalizing(['requester@example.org', 'goneaway@example.org'], $recipients);
 
         $em = self::getEM();

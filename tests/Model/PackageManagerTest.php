@@ -30,6 +30,7 @@ use App\Tests\IntegrationTestCase;
 use Doctrine\DBAL\Connection;
 use PHPUnit\Framework\Attributes\TestWith;
 use Predis\Client;
+use Symfony\Component\Mime\RawMessage;
 
 class PackageManagerTest extends IntegrationTestCase
 {
@@ -167,7 +168,7 @@ class PackageManagerTest extends IntegrationTestCase
         self::assertTrue($this->packageManager->transferPackage($alice, $package, [$bob], true));
 
         $this->assertEmailCount(2);
-        $recipients = array_map(static fn ($email) => $email->getHeaders()->get('To')?->getBodyAsString(), $this->getMailerMessages());
+        $recipients = array_map(static fn (RawMessage $email) => $email->getHeaders()->get('To')?->getBodyAsString(), $this->getMailerMessages());
         $this->assertEqualsCanonicalizing(['bob@example.org', 'john@example.org'], $recipients);
         $removal = $this->getMailerMessage(1);
         $this->assertNotNull($removal);

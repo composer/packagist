@@ -367,7 +367,7 @@ class HttpGitDriverTest extends TestCase
         $repository = new RemoteRepository(new SmartHttpClient($downloader, $url, maxResponseSize: $combinedSize - 1));
         $repository->prefetch($commits, ['composer.json']);
 
-        $fetches = array_filter($downloader->requests, static fn ($request): bool => str_contains((string) $request['body'], 'command=fetch'));
+        $fetches = array_filter($downloader->requests, static fn (array $request): bool => str_contains((string) $request['body'], 'command=fetch'));
         self::assertGreaterThan(2, \count($fetches), 'the refused batch and its halves');
         foreach ($commits as $commit) {
             self::assertStringContainsString('acme/foo', (string) $repository->readFile($commit, 'composer.json'));
@@ -495,7 +495,7 @@ class HttpGitDriverTest extends TestCase
         sort($versions);
         self::assertSame(['9999999-dev', 'dev-feature', 'dev-main', 'v1.0.0'], $versions);
 
-        preg_match_all('{want ([0-9a-f]{40})}', implode("\n", array_map(static fn ($request): string => (string) $request['body'], $downloader->requests)), $wants);
+        preg_match_all('{want ([0-9a-f]{40})}', implode("\n", array_map(static fn (array $request): string => (string) $request['body'], $downloader->requests)), $wants);
         foreach (['main', 'feature', 'v1.0.0'] as $ref) {
             self::assertContains(self::$skippedRefs[$ref], $wants[1], $ref.' is fetched');
         }

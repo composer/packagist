@@ -48,7 +48,7 @@ class PackParserTest extends TestCase
         }
 
         $objectList = $builder->git('rev-list', '--objects', '--all');
-        $oids = array_map(static fn ($line): string => explode(' ', $line)[0], array_filter(explode("\n", $objectList)));
+        $oids = array_map(static fn (string $line): string => explode(' ', $line)[0], array_filter(explode("\n", $objectList)));
         $packArgs = ['pack-objects', '-q', '--stdout', '--window=10', '--depth=5'];
         if ($offsetDeltas) {
             $packArgs[] = '--delta-base-offset';

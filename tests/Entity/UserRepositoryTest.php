@@ -17,6 +17,7 @@ use App\Entity\UserFreezeReason;
 use App\Entity\UserRepository;
 use App\Security\WebAuthn\CredentialType;
 use App\Tests\IntegrationTestCase;
+use Doctrine\DBAL\Schema\Index;
 
 class UserRepositoryTest extends IntegrationTestCase
 {
@@ -34,7 +35,7 @@ class UserRepositoryTest extends IntegrationTestCase
         // Without this index, each GitHub login scanned the entire fos_user table to find the account
         $indexes = self::getEM()->getConnection()->createSchemaManager()->listTableIndexes('fos_user');
 
-        $indexedColumns = array_map(static fn ($index): array => $index->getColumns(), array_values($indexes));
+        $indexedColumns = array_map(static fn (Index $index): array => $index->getColumns(), array_values($indexes));
 
         self::assertContains(['githubId'], $indexedColumns, 'fos_user needs an index on githubId');
     }
