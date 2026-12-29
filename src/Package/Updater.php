@@ -47,6 +47,7 @@ use Composer\IO\ConsoleIO;
 use Composer\IO\IOInterface;
 use Composer\Package\AliasPackage;
 use Composer\Package\CompletePackageInterface;
+use Composer\Package\Version\VersionParser;
 use Composer\Pcre\Preg;
 use Composer\Repository\InvalidRepositoryException;
 use Composer\Repository\Vcs\GitHubDriver;
@@ -273,6 +274,7 @@ class Updater
         }
 
         $versions = $repository->getPackages();
+        $unreadVersions = self::getUnreadVersions($repository);
         usort($versions, static function ($a, $b) {
             $aVersion = $a->getVersion();
             $bVersion = $b->getVersion();
@@ -319,6 +321,9 @@ class Updater
                     ->setParameter('package', $package)
                     ->getQuery()->getResult();
                 foreach ($devVersions as $version) {
+                    if (isset($unreadVersions[strtolower($version->getNormalizedVersion())])) {
+                        continue;
+                    }
                     $committedWrites = true;
                     $versionRepository->remove($version);
                 }
@@ -426,6 +431,15 @@ class Updater
                 unset($existingVersions[$result->version]);
             }
 
+            // an unread default branch stays the source, instead of whichever other version was read
+            if ($defaultBranchReference === null) {
+                foreach (array_intersect_key($existingVersions, $unreadVersions) as $version) {
+                    if ($version['defaultBranch'] && $version['softDeletedAt'] === null) {
+                        $dependentSuggesterSource = $version['id'];
+                    }
+                }
+            }
+
             if ($dependentSuggesterSource !== null) {
                 $this->doctrine->getRepository(Dependent::class)->updateDependentSuggesters($package->getId(), $dependentSuggesterSource);
             }
@@ -472,6 +486,16 @@ class Updater
 
                 // Intentionally-pulled versions (admin/maintainer/hidden): leave them as they are.
                 if (!$isAutoOrEmpty) {
+                    continue;
+                }
+
+                // Still upstream but could not be read this time. Only one version may be flagged as default branch.
+                if (isset($unreadVersions[strtolower((string) $version['normalizedVersion'])])) {
+                    if ($version['defaultBranch'] && $defaultBranchReference !== null) {
+                        $em->getConnection()->executeStatement('UPDATE package_version SET defaultBranch = 0 WHERE id = :id', ['id' => $version['id']]);
+                        $dumpableChanged = true;
+                        $committedWrites = true;
+                    }
                     continue;
                 }
 
@@ -593,6 +617,33 @@ class Updater
         }
 
         return $package;
+    }
+
+    /**
+     * Versions which exist upstream but failed to be read, e.g. because of a timeout
+     *
+     * @return array<string, true> keyed by lowercased normalized version
+     */
+    private static function getUnreadVersions(VcsRepository $repository): array
+    {
+        $versionParser = new VersionParser();
+        $unread = [];
+        foreach ($repository->getVersionTransportExceptions() as $type => $exceptions) {
+            foreach ($exceptions as $name => $e) {
+                // a 404 means the composer.json is gone, so the version is too
+                if ($e->getCode() === 404) {
+                    continue;
+                }
+
+                // same normalization as VcsRepository, which only records names it could normalize
+                $version = $type === 'tags'
+                    ? $versionParser->normalize((string) $name)
+                    : str_replace('#', '+', $versionParser->normalizeBranch((string) $name));
+                $unread[strtolower($version)] = true;
+            }
+        }
+
+        return $unread;
     }
 
     /**
