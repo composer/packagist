@@ -43,7 +43,7 @@ class GitHubSecurityAdvisoriesSourceTest extends TestCase
 
     public function testWithoutPagination(): void
     {
-        $responseFactory = function (string $method, string $url, array $options) {
+        $responseFactory = function (string $method, string $url, array $options): MockResponse {
             $this->assertSame('POST', $method);
             $this->assertSame('https://api.github.com/graphql', $url);
             $this->assertSame('{"query":"query{securityVulnerabilities(ecosystem:COMPOSER,first:100){nodes{advisory{summary,permalink,publishedAt,withdrawnAt,severity,identifiers{type,value},references{url}},vulnerableVersionRange,firstPatchedVersion{identifier},package{name}},pageInfo{hasNextPage,endCursor}}}"}', $options['body']);
@@ -276,7 +276,7 @@ class GitHubSecurityAdvisoriesSourceTest extends TestCase
             ]);
 
         $counter = 0;
-        $responseFactory = function (string $method, string $url, array $options) use (&$counter) {
+        $responseFactory = function (string $method, string $url, array $options) use (&$counter): MockResponse {
             $this->assertSame('POST', $method);
             $this->assertSame('https://api.github.com/graphql', $url);
 
@@ -333,7 +333,7 @@ class GitHubSecurityAdvisoriesSourceTest extends TestCase
 
     public function testDuplicateCvePerPackage(): void
     {
-        $responseFactory = function (string $method, string $url, array $options) {
+        $responseFactory = function (string $method, string $url, array $options): MockResponse {
             $this->assertSame('POST', $method);
             $this->assertSame('https://api.github.com/graphql', $url);
             $this->assertSame('{"query":"query{securityVulnerabilities(ecosystem:COMPOSER,first:100){nodes{advisory{summary,permalink,publishedAt,withdrawnAt,severity,identifiers{type,value},references{url}},vulnerableVersionRange,firstPatchedVersion{identifier},package{name}},pageInfo{hasNextPage,endCursor}}}"}', $options['body']);

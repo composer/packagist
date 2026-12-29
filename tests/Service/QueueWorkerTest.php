@@ -27,13 +27,14 @@ use Doctrine\Persistence\ManagerRegistry;
 use Monolog\Handler\TestHandler;
 use Monolog\Level;
 use Monolog\Logger;
+use PHPUnit\Framework\MockObject\Stub;
 use PHPUnit\Framework\TestCase;
 use Predis\Client as Redis;
 use Seld\Signal\SignalHandler;
 
 class QueueWorkerTest extends TestCase
 {
-    private const WARNING = ['warning' => 'Repository is deprecated'];
+    private const array WARNING = ['warning' => 'Repository is deprecated'];
 
     protected function tearDown(): void
     {
@@ -44,7 +45,7 @@ class QueueWorkerTest extends TestCase
     {
         $outputs = [];
         $jobWorker = $this->createStub(PackagePurgeWorker::class);
-        $jobWorker->method('process')->willReturnCallback(static function () use (&$outputs) {
+        $jobWorker->method('process')->willReturnCallback(static function () use (&$outputs): array {
             $io = new BufferIO();
             ResponseWarnings::output($io, 'https://example.org/packages.json', self::WARNING);
             $outputs[] = $io->getOutput();
@@ -173,7 +174,7 @@ class QueueWorkerTest extends TestCase
 
         $doctrine = $this->createStub(ManagerRegistry::class);
         $doctrine->method('getManager')->willReturn($em);
-        $doctrine->method('resetManager')->willReturnCallback(static function () use (&$open, &$resets, $em) {
+        $doctrine->method('resetManager')->willReturnCallback(static function () use (&$open, &$resets, $em): Stub {
             $open = true;
             ++$resets;
 

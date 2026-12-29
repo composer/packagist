@@ -30,7 +30,7 @@ class GitHubUserMigrationWorkerTest extends TestCase
     public function testExistingHooksAreUpdatedToReportRepositoryAdvisories(): void
     {
         $requests = [];
-        $client = new MockHttpClient(static function (string $method, string $url, array $options) use (&$requests) {
+        $client = new MockHttpClient(static function (string $method, string $url, array $options) use (&$requests): MockResponse {
             $requests[] = [$method, $url, isset($options['body']) ? json_decode($options['body'], true) : null];
             if ('GET' === $method) {
                 return new MockResponse(json_encode([[
@@ -182,7 +182,7 @@ class GitHubUserMigrationWorkerTest extends TestCase
      */
     private function createWorker(array $hooks, array &$requests, ?Scheduler $scheduler = null, string $createdHookUrl = 'https://api.github.com/repos/acme/widget/hooks/9'): GitHubUserMigrationWorker
     {
-        $client = new MockHttpClient(static function (string $method, string $url, array $options) use (&$requests, $hooks, $createdHookUrl) {
+        $client = new MockHttpClient(static function (string $method, string $url, array $options) use (&$requests, $hooks, $createdHookUrl): MockResponse {
             $requests[] = [$method, $url, isset($options['body']) ? json_decode($options['body'], true) : null];
             if ('GET' === $method) {
                 return new MockResponse(json_encode($hooks, \JSON_THROW_ON_ERROR));

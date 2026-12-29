@@ -20,8 +20,8 @@ use PHPUnit\Framework\TestCase;
  */
 class LogDisplayTemplatesTest extends TestCase
 {
-    private const DISPLAY_DIR = __DIR__.'/../../../src/Log/Display';
-    private const TEMPLATE_DIR = __DIR__.'/../../../templates/log/display';
+    private const string DISPLAY_DIR = __DIR__.'/../../../src/Log/Display';
+    private const string TEMPLATE_DIR = __DIR__.'/../../../templates/log/display';
 
     public function testEveryTemplateReferencedByADisplayClassExists(): void
     {

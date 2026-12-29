@@ -25,7 +25,7 @@ use PHPUnit\Framework\TestCase;
 
 class LoggingHttpDownloaderTest extends TestCase
 {
-    private const REPO_URL = 'https://api.github.com/repos/acme/lib';
+    private const string REPO_URL = 'https://api.github.com/repos/acme/lib';
 
     /**
      * @return iterable<string, array{int, list<string>, string, string}>

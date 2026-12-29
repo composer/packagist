@@ -19,6 +19,7 @@ use App\Entity\PackageRepository;
 use App\Entity\ProvideLink;
 use App\Entity\Suggester;
 use App\Tests\IntegrationTestCase;
+use Doctrine\DBAL\Schema\Index;
 use Doctrine\Persistence\ManagerRegistry;
 use Predis\Client;
 use Predis\ClientException;
@@ -570,7 +571,7 @@ class PackageRepositoryTest extends IntegrationTestCase
         // Without this index, findProviders() scanned all ~78k rows on every /providers/{name} request
         $indexes = self::getEM()->getConnection()->createSchemaManager()->listTableIndexes('link_provide');
 
-        $indexedColumns = array_map(static fn ($index): array => $index->getColumns(), array_values($indexes));
+        $indexedColumns = array_map(static fn (Index $index): array => $index->getColumns(), array_values($indexes));
 
         self::assertContains(['packageName'], $indexedColumns, 'link_provide needs an index on packageName');
     }
@@ -753,7 +754,7 @@ class PackageRepositoryTest extends IntegrationTestCase
         // The bounded select ranges on dumpRequestedAt, which dumped2_requested_crawled_frozen_idx cannot lead
         $indexes = self::getEM()->getConnection()->createSchemaManager()->listTableIndexes('package');
 
-        $indexedColumns = array_map(static fn ($index): array => $index->getColumns(), array_values($indexes));
+        $indexedColumns = array_map(static fn (Index $index): array => $index->getColumns(), array_values($indexes));
 
         self::assertContains(['dumpRequestedAt'], $indexedColumns, 'package needs an index leading on dumpRequestedAt');
     }

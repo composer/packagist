@@ -32,6 +32,7 @@ use App\Organization\Domain\Organization;
 use App\Organization\Domain\OrganizationTeamKind;
 use App\Organization\Domain\Slug;
 use App\Organization\Domain\TeamName;
+use App\Organization\EventStore\DomainEvent;
 use App\Organization\EventStore\OrganizationEventType;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Uid\Ulid;
@@ -94,7 +95,7 @@ class OrganizationAggregateTest extends TestCase
         $ownersTeamId = new Ulid();
         $created = Organization::create($id, new Slug('acme'), new DisplayName('ACME Corp'), $ownersTeamId, new Ulid(), self::OWNER);
         $history = array_map(
-            static fn ($event): array => ['type' => $event->eventType(), 'payload' => $event->toPayload()],
+            static fn (DomainEvent $event): array => ['type' => $event->eventType(), 'payload' => $event->toPayload()],
             $created->pullPendingEvents(),
         );
 

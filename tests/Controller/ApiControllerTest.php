@@ -57,7 +57,7 @@ class ApiControllerTest extends IntegrationTestCase
     }
 
     #[DataProvider('githubApiProvider')]
-    public function testGithubApi($url): void
+    public function testGithubApi(string $url): void
     {
         $user = self::createUser();
         $package = self::createPackage('test/'.bin2hex(random_bytes(10)), $url, maintainers: [$user]);
@@ -635,7 +635,7 @@ class ApiControllerTest extends IntegrationTestCase
     private function mockGitHubBranchLookups(int $status): void
     {
         $this->gitHubRequests = [];
-        self::getContainer()->set('http_client', new MockHttpClient(function (string $method, string $url) use ($status) {
+        self::getContainer()->set('http_client', new MockHttpClient(function (string $method, string $url) use ($status): MockResponse {
             $this->gitHubRequests[] = $url;
 
             return new MockResponse('{}', ['http_code' => $status]);
@@ -862,7 +862,7 @@ class ApiControllerTest extends IntegrationTestCase
 
     #[Depends('testGitHubFailsWithInvalidCredentials')]
     #[DataProvider('urlProvider')]
-    public function testUrlDetection($endpoint, $url, $expectedOK): void
+    public function testUrlDetection(string $endpoint, string $url, bool $expectedOK): void
     {
         if ($endpoint == 'bitbucket') {
             $canonUrl = substr($url, 0, 1);
@@ -1066,7 +1066,7 @@ class ApiControllerTest extends IntegrationTestCase
     public function testComposerVersionsProxiesUpstream(): void
     {
         $body = '{"stable":[{"path":"/download/2.7.1/composer.phar","version":"2.7.1"}]}';
-        $mockClient = new MockHttpClient(function (string $method, string $url) use ($body) {
+        $mockClient = new MockHttpClient(function (string $method, string $url) use ($body): MockResponse {
             $this->assertSame('GET', $method);
             $this->assertSame('https://getcomposer.org/versions', $url);
 

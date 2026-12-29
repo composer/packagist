@@ -349,7 +349,7 @@ class UpdaterTest extends IntegrationTestCase
         // like VcsRepository, load the cache's stub when it has the branch, and the composer.json otherwise
         $repository = $this->createStub(VcsRepository::class);
         $repository->method('getDriver')->willReturn($this->repositoryMock->getDriver());
-        $repository->method('getPackages')->willReturnCallback(static function () use ($versionCache) {
+        $repository->method('getPackages')->willReturnCallback(static function () use ($versionCache): array {
             $cached = $versionCache->getVersionPackage('dev-feature', 'featureref');
             if ($cached) {
                 return [new ArrayLoader()->load($cached)];
@@ -551,7 +551,7 @@ class UpdaterTest extends IntegrationTestCase
         $driver->method('getRepoData')->willReturn([]);
         $this->repositoryMock->method('getDriver')->willReturn($driver);
 
-        $client = new MockHttpClient(static function (string $method, string $url) use ($advisories) {
+        $client = new MockHttpClient(static function (string $method, string $url) use ($advisories): MockResponse {
             if ($url !== GitHubRepositorySecurityAdvisoriesSource::getListUrl(1, changeCheck: true) || null === $advisories) {
                 return new MockResponse('', ['http_code' => 404]);
             }
@@ -634,7 +634,7 @@ class UpdaterTest extends IntegrationTestCase
     private function bindDefaultBranchRepository(string $name, string $branch, array &$branches): void
     {
         $this->repositoryMock = $this->createStub(VcsRepository::class);
-        $this->repositoryMock->method('getPackages')->willReturnCallback(function () use ($name, $branch, &$branches) {
+        $this->repositoryMock->method('getPackages')->willReturnCallback(function () use ($name, $branch, &$branches): array {
             $package = $this->buildCompletePackage($name, 'dev-'.$branch, 'dev-'.$branch, $branches[$branch]);
             $package->setIsDefaultBranch(true);
 
@@ -1816,7 +1816,7 @@ class UpdaterTest extends IntegrationTestCase
         // the first version is committed, then the crawl dies with the EntityManager closed, as after a failed flush
         $em = $this->getEM();
         $versionIdCache = $this->createStub(VersionIdCache::class);
-        $versionIdCache->method('insertVersion')->willReturnCallback(static function () use ($em): void {
+        $versionIdCache->method('insertVersion')->willReturnCallback(static function () use ($em): never {
             $em->close();
 
             throw new \RuntimeException('Lock wait timeout exceeded');
