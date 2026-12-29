@@ -314,6 +314,7 @@ class Updater
                 // Source the rows from the DB rather than $package->getVersions() — the in-memory
                 // collection state depends on how the caller loaded the package, and we must not
                 // silently skip removals just because the collection isn't lazy-loaded yet.
+                // Unread versions are wiped too, or the retry would reuse their old metadata from the version cache.
                 /** @var list<Version> $devVersions */
                 $devVersions = $versionRepository->createQueryBuilder('v')
                     ->where('v.package = :package')
@@ -321,9 +322,6 @@ class Updater
                     ->setParameter('package', $package)
                     ->getQuery()->getResult();
                 foreach ($devVersions as $version) {
-                    if (isset($unreadVersions[strtolower($version->getNormalizedVersion())])) {
-                        continue;
-                    }
                     $committedWrites = true;
                     $versionRepository->remove($version);
                 }

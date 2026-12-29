@@ -1614,9 +1614,12 @@ class UpdaterTest extends IntegrationTestCase
         self::assertNotNull($em->getRepository(Version::class)->find($devId)?->getSoftDeletedAt());
     }
 
-    #[TestWith([0])]
-    #[TestWith([Updater::DELETE_BEFORE])]
-    public function testVersionsWhichCouldNotBeReadAreKept(int $flags): void
+    /**
+     * @param list<string> $expected
+     */
+    #[TestWith([0, ['1.0.0', 'dev-Feature+1', '2.x-dev', '1.1.0']])]
+    #[TestWith([Updater::DELETE_BEFORE, ['1.0.0', '1.1.0']])]
+    public function testVersionsWhichCouldNotBeReadAreKeptUnlessRebuilding(int $flags, array $expected): void
     {
         $em = self::getEM();
         $ids = [];
@@ -1641,7 +1644,7 @@ class UpdaterTest extends IntegrationTestCase
                 $kept[] = $version;
             }
         }
-        self::assertSame(['1.0.0', 'dev-Feature+1', '2.x-dev', '1.1.0'], $kept);
+        self::assertSame($expected, $kept);
     }
 
     public function testUnreadVersionSoftDeletedEarlierIsNotPurged(): void
