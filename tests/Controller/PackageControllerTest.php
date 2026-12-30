@@ -22,6 +22,7 @@ use App\Entity\Package;
 use App\Entity\PackageFreezeReason;
 use App\Entity\PackageReadme;
 use App\Entity\PackageRepository;
+use App\Entity\PhpStat;
 use App\Entity\SecurityAdvisory;
 use App\Entity\User;
 use App\Entity\Vendor;
@@ -1074,6 +1075,70 @@ class PackageControllerTest extends IntegrationTestCase
 
         self::getEM()->clear();
         self::assertTrue(self::getEM()->getRepository(Package::class)->find($packageId)->isFrozen());
+    }
+
+    #[TestWith([PackageFreezeReason::Spam, 404])]
+    #[TestWith([PackageFreezeReason::Malware, 404])]
+    #[TestWith([PackageFreezeReason::Temporary, 200])]
+    public function testPackageDataIsOnlyHiddenForSuppressingFreezes(PackageFreezeReason $reason, int $expectedStatus): void
+    {
+        foreach ($this->createFrozenPackageUrls($reason) as $url) {
+            $this->client->request('GET', $url);
+            self::assertSame($expectedStatus, $this->client->getResponse()->getStatusCode(), $url);
+        }
+    }
+
+    public function testSuppressedPackageDataIsHiddenFromItsMaintainer(): void
+    {
+        $owner = self::createUser('owner', 'owner@example.org');
+        $this->store($owner);
+        $urls = $this->createFrozenPackageUrls(PackageFreezeReason::Spam, $owner);
+
+        $this->client->loginUser($owner);
+        foreach ($urls as $url) {
+            $this->client->request('GET', $url);
+            self::assertSame(404, $this->client->getResponse()->getStatusCode(), $url);
+        }
+    }
+
+    public function testModeratorsSeeSuppressedPackageDataUncached(): void
+    {
+        $mod = self::createUser('mod', 'mod@example.org', roles: ['ROLE_DISABLE_PACKAGES']);
+        $this->store($mod);
+        $urls = $this->createFrozenPackageUrls(PackageFreezeReason::Malware);
+
+        $this->client->loginUser($mod);
+        foreach ($urls as $url) {
+            $this->client->request('GET', $url);
+            self::assertSame(200, $this->client->getResponse()->getStatusCode(), $url);
+            self::assertFalse($this->client->getResponse()->headers->hasCacheControlDirective('s-maxage'), $url.' would be served to everyone from the shared cache');
+        }
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function createFrozenPackageUrls(PackageFreezeReason $reason, ?User $maintainer = null): array
+    {
+        $package = self::createPackage('test/pkg', 'https://example.org/pkg', maintainers: $maintainer ? [$maintainer] : []);
+        $package->freeze($reason);
+        $version = self::createVersion($package, '1.0.0', releasedAt: new \DateTimeImmutable('-1 day'));
+        $this->store($package, $version);
+        $this->store(new PhpStat($package, PhpStat::TYPE_PLATFORM, ''));
+
+        return [
+            '/packages/test/pkg/downloads.json',
+            '/packages/test/pkg/versions.json?constraint=1.0.0',
+            '/packages/test/pkg/stats',
+            '/packages/test/pkg/stats.json',
+            '/packages/test/pkg/stats/all.json',
+            '/packages/test/pkg/stats/major/all.json',
+            '/packages/test/pkg/stats/1.0.0.json',
+            '/packages/test/pkg/php-stats',
+            '/packages/test/pkg/php-stats.json',
+            '/packages/test/pkg/php-stats/platform/all.json?from=2026-01-01&to=2026-01-05',
+            '/versions/'.$version->getId().'.json',
+        ];
     }
 
     public function testMarkVendorNotSpamRejectsInvalidCsrfToken(): void

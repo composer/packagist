@@ -119,9 +119,10 @@ class PackageRepository extends ServiceEntityRepository
             ->leftJoin('pv.provide', 'pr')
             ->where('pv.development = true')
             ->andWhere('pr.packageName = :name')
+            ->andWhere('(p.frozen IS NULL OR p.frozen NOT IN (:suppressed))')
             ->orderBy('p.name')
             ->getQuery()
-            ->setParameters(['name' => $name]);
+            ->setParameters(['name' => $name, 'suppressed' => PackageFreezeReason::suppressingCases()]);
 
         $result = $query->getResult();
 
@@ -131,6 +132,7 @@ class PackageRepository extends ServiceEntityRepository
                 ->leftJoin('p.versions', 'pv')
                 ->where('pv.development = true')
                 ->andWhere('(p.type = :extType OR p.type = :extTypeAlt)')
+                ->andWhere('(p.frozen IS NULL OR p.frozen NOT IN (:suppressed))')
                 ->andWhere('(JSON_EXTRACT(pv.phpExt, \'$."extension-name"\') IN (:name, :altName) OR (JSON_EXTRACT(pv.phpExt, \'$."extension-name"\') IS NULL AND p.name LIKE :pkgName))')
                 ->orderBy('p.name')
                 ->getQuery()
@@ -140,9 +142,15 @@ class PackageRepository extends ServiceEntityRepository
                     'name' => $match[1],
                     'altName' => 'ext-'.$match[1],
                     'pkgName' => '%/'.$match[1],
+                    'suppressed' => PackageFreezeReason::suppressingCases(),
                 ]);
 
-            $result = array_merge($result, $query->getResult());
+            // an extension can also explicitly provide its own ext-* name and match both queries
+            $providers = [];
+            foreach ([...$result, ...$query->getResult()] as $package) {
+                $providers[$package->getId()] = $package;
+            }
+            $result = array_values($providers);
         }
 
         return $result;
