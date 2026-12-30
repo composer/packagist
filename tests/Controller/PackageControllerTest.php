@@ -61,6 +61,37 @@ class PackageControllerTest extends IntegrationTestCase
 {
     private const int ER_QUERY_TIMEOUT = 3024;
 
+    public function testProvidersJsonIncludesDownloadsAndFavers(): void
+    {
+        $popular = self::createPackage('test/popular', 'https://example.com/test/popular');
+        $popular->setType('php-ext');
+        $popular->setDescription('Popular extension');
+        $popular->setGitHubStars(12);
+        $unused = self::createPackage('test/unused', 'https://example.com/test/unused');
+        $unused->setType('php-ext');
+
+        $popularVersion = self::createVersion($popular, 'dev-main', development: true);
+        $popularVersion->setPhpExt(['extension-name' => 'example']);
+        $unusedVersion = self::createVersion($unused, 'dev-main', development: true);
+        $unusedVersion->setPhpExt(['extension-name' => 'example']);
+        $this->store($popular, $unused, $popularVersion, $unusedVersion);
+
+        $redis = $this->redis();
+        $redis->set('dl:'.$popular->getId(), '1234');
+
+        try {
+            $this->client->request('GET', '/providers/ext-example.json');
+        } finally {
+            $redis->del('dl:'.$popular->getId());
+        }
+
+        self::assertResponseIsSuccessful();
+        self::assertEqualsCanonicalizing([
+            ['name' => 'test/popular', 'description' => 'Popular extension', 'type' => 'php-ext', 'downloads' => 1234, 'favers' => 12],
+            ['name' => 'test/unused', 'description' => null, 'type' => 'php-ext', 'downloads' => 0, 'favers' => 0],
+        ], json_decode((string) $this->client->getResponse()->getContent(), true, flags: \JSON_THROW_ON_ERROR)['providers']);
+    }
+
     public function testDependentsPaginationIgnoresACachedCount(): void
     {
         $required = self::createPackage('test/required', 'https://example.com/test/required');
