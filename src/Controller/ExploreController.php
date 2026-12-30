@@ -13,6 +13,7 @@
 namespace App\Controller;
 
 use App\Entity\Package;
+use App\Entity\PackageFreezeReason;
 use App\Entity\Version;
 use App\Model\DownloadManager;
 use App\Model\FavoriteManager;
@@ -41,6 +42,7 @@ class ExploreController extends Controller
         $maxId = max(1, (int) $this->getEM()->getConnection()->fetchOne('SELECT max(id) FROM package'));
         $random = $pkgRepo
             ->createQueryBuilder('p')->where('p.id >= :randId')->andWhere('p.abandoned = 0')
+            ->andWhere('(p.frozen IS NULL OR p.frozen NOT IN (:suppressed))')->setParameter('suppressed', PackageFreezeReason::suppressingCases())
             ->setParameter('randId', random_int(1, $maxId))->setMaxResults(10)
             ->getQuery()->getResult();
         try {
@@ -48,6 +50,7 @@ class ExploreController extends Controller
             $popularIds = $redis->zrevrange('downloads:trending', 0, 9);
             if ($popularIds) {
                 $popular = $pkgRepo->createQueryBuilder('p')->where('p.id IN (:ids)')->setParameter('ids', $popularIds)
+                    ->andWhere('(p.frozen IS NULL OR p.frozen NOT IN (:suppressed))')->setParameter('suppressed', PackageFreezeReason::suppressingCases())
                     ->getQuery()->enableResultCache(900)->getResult();
                 usort($popular, static function ($a, $b) use ($popularIds): int {
                     return array_search($a->getId(), $popularIds) > array_search($b->getId(), $popularIds) ? 1 : -1;
@@ -87,6 +90,7 @@ class ExploreController extends Controller
             );
             $popular = $this->getEM()->getRepository(Package::class)
                 ->createQueryBuilder('p')->where('p.id IN (:ids)')->setParameter('ids', $popularIds)
+                ->andWhere('(p.frozen IS NULL OR p.frozen NOT IN (:suppressed))')->setParameter('suppressed', PackageFreezeReason::suppressingCases())
                 ->getQuery()->enableResultCache(900)->getResult();
             usort($popular, static function ($a, $b) use ($popularIds): int {
                 return array_search($a->getId(), $popularIds) > array_search($b->getId(), $popularIds) ? 1 : -1;

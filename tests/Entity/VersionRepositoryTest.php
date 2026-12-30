@@ -502,4 +502,19 @@ class VersionRepositoryTest extends IntegrationTestCase
 
         self::assertSame(['1.0.0'], array_column(array_filter($releases, static fn (array $release): bool => $release['name'] === 'acme/latest'), 'version'));
     }
+
+    public function testLatestReleasesLeaveOutSuppressedPackages(): void
+    {
+        foreach (['active' => null, 'temporary' => PackageFreezeReason::Temporary, 'spam' => PackageFreezeReason::Spam, 'malware' => PackageFreezeReason::Malware] as $name => $reason) {
+            $package = self::createPackage('acme/'.$name, 'https://example.com/acme/'.$name);
+            if ($reason !== null) {
+                $package->freeze($reason);
+            }
+            $this->store($package, self::createVersion($package, '1.0.0', releasedAt: new \DateTimeImmutable('-1 hour')));
+        }
+
+        $releases = self::getEM()->getRepository(Version::class)->getLatestReleases(10);
+
+        self::assertEqualsCanonicalizing(['acme/active', 'acme/temporary'], array_column($releases, 'name'));
+    }
 }

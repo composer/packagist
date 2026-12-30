@@ -398,6 +398,8 @@ class VersionRepository extends ServiceEntityRepository
                 ->setParameter(1, $package);
         }
 
+        self::withoutSuppressedPackages($qb);
+
         return $qb;
     }
 
@@ -408,6 +410,17 @@ class VersionRepository extends ServiceEntityRepository
     private static function onlyInstallable(QueryBuilder $qb, string $alias = 'v'): QueryBuilder
     {
         return $qb->andWhere($alias.'.softDeletedAt IS NULL');
+    }
+
+    /**
+     * A counting subquery because it stays a primary key lookup per version: MySQL turns NOT EXISTS into a
+     * scan of the whole package table on the global feeds.
+     */
+    private static function withoutSuppressedPackages(QueryBuilder $qb, string $alias = 'v'): QueryBuilder
+    {
+        return $qb
+            ->andWhere('(SELECT COUNT(suppressedPackage.id) FROM App\Entity\Package suppressedPackage WHERE suppressedPackage.id = '.$alias.'.package AND suppressedPackage.frozen IN (:suppressed)) = 0')
+            ->setParameter('suppressed', PackageFreezeReason::suppressingCases());
     }
 
     /**
@@ -428,6 +441,7 @@ class VersionRepository extends ServiceEntityRepository
             ->setMaxResults($count)
             ->setParameter('now', date('Y-m-d H:i:s'));
         self::onlyInstallable($qb);
+        self::withoutSuppressedPackages($qb);
 
         $res = $qb->getQuery()->getResult();
         $this->redisCache->setex('new_releases', 600, json_encode($res, \JSON_THROW_ON_ERROR));

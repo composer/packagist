@@ -64,6 +64,7 @@ use Composer\Pcre\Preg;
 use Composer\Semver\Constraint\Constraint;
 use Composer\Semver\Constraint\MatchNoneConstraint;
 use Composer\Semver\Constraint\MultiConstraint;
+use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\Exception\DriverException;
 use Doctrine\ORM\NoResultException;
 use Pagerfanta\Adapter\FixedAdapter;
@@ -381,8 +382,9 @@ class PackageController extends Controller
             $existingPackages = $this->getEM()
                 ->getConnection()
                 ->fetchAllAssociative(
-                    'SELECT name FROM package WHERE name LIKE :query',
-                    ['query' => '%/'.$package->getPackageName()]
+                    'SELECT name FROM package WHERE name LIKE :query AND (frozen IS NULL OR frozen NOT IN (:suppressed))',
+                    ['query' => '%/'.$package->getPackageName(), 'suppressed' => PackageFreezeReason::suppressingValues()],
+                    ['suppressed' => ArrayParameterType::STRING],
                 );
 
             $similar = [];

@@ -13,8 +13,10 @@
 namespace App\Tests\Controller;
 
 use App\Audit\VersionDeletionReason;
+use App\Entity\PackageFreezeReason;
 use App\Tests\IntegrationTestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 
@@ -63,5 +65,30 @@ class FeedControllerTest extends IntegrationTestCase
         $content = (string) $this->client->getResponse()->getContent();
         self::assertStringContainsString('acme/feed (1.0.0)', $content);
         self::assertStringNotContainsString('acme/feed (2.0.0)', $content);
+    }
+
+    #[TestWith(['/feeds/releases.rss'])]
+    #[TestWith(['/feeds/extension-releases.rss'])]
+    #[TestWith(['/feeds/vendor.acme.rss'])]
+    #[TestWith(['/feeds/package.acme/malware.rss', false])]
+    public function testReleaseFeedsLeaveOutSuppressedPackages(string $url, bool $listsActive = true): void
+    {
+        $active = self::createPackage('acme/active', 'https://example.com/acme/active');
+        $malware = self::createPackage('acme/malware', 'https://example.com/acme/malware');
+        $malware->freeze(PackageFreezeReason::Malware);
+        $versions = [];
+        foreach ([$active, $malware] as $package) {
+            $version = self::createVersion($package, '1.0.0', releasedAt: new \DateTimeImmutable('-1 hour'));
+            $version->setType('php-ext');
+            $versions[] = $version;
+        }
+        $this->store($active, $malware, ...$versions);
+
+        $this->client->request('GET', $url);
+
+        self::assertResponseIsSuccessful();
+        $content = (string) $this->client->getResponse()->getContent();
+        self::assertSame($listsActive, str_contains($content, 'acme/active (1.0.0)'));
+        self::assertStringNotContainsString('acme/malware (1.0.0)', $content);
     }
 }
