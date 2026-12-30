@@ -325,6 +325,36 @@ class UpdaterWorkerTest extends IntegrationTestCase
         self::assertLessThanOrEqual(new \DateTimeImmutable(), $package->getCrawledAt());
     }
 
+    #[TestWith([new RepositoryApiCheck(RepositoryApiState::Missing, 404)])]
+    #[TestWith([null])]
+    public function testFrozenPackageIsNeitherDeletedNorFrozenAsGone(?RepositoryApiCheck $apiCheck): void
+    {
+        $package = $this->storePackage(new \DateTimeImmutable('-29 days'));
+        $package->freeze(PackageFreezeReason::Malware);
+        $this->getEM()->flush();
+
+        $result = $this->runWorker($package, new \RuntimeException(self::REPOSITORY_NOT_FOUND), $apiCheck);
+
+        self::assertSame(Job::STATUS_COMPLETED, $result['status']);
+        self::assertStringContainsString('the package is frozen', $result['message'] ?? '');
+        self::assertSame(PackageFreezeReason::Malware, $this->reload($package)->getFreezeReason());
+    }
+
+    #[TestWith([new RepositoryApiCheck(RepositoryApiState::Missing, 404)])]
+    #[TestWith([null])]
+    public function testPackageFrozenDuringTheUpdateKeepsItsFreezeReason(?RepositoryApiCheck $apiCheck): void
+    {
+        $package = $this->storePackage(new \DateTimeImmutable('-29 days'));
+        // behind the back of the entity manager, like another process would
+        self::getService(Connection::class)->executeStatement('UPDATE package SET frozen = :reason WHERE id = :id', ['reason' => PackageFreezeReason::Malware->value, 'id' => $package->getId()]);
+        self::assertFalse($package->isFrozen());
+
+        $result = $this->runWorker($package, new \RuntimeException(self::REPOSITORY_NOT_FOUND), $apiCheck);
+
+        self::assertSame(Job::STATUS_COMPLETED, $result['status']);
+        self::assertSame(PackageFreezeReason::Malware, $this->reload($package)->getFreezeReason());
+    }
+
     public function testPackageWithFewDownloadsIsDeletedOnceTheApiKeptSayingMissing(): void
     {
         $package = $this->storePackage(new \DateTimeImmutable('-29 days'));

@@ -121,6 +121,11 @@ class UpdaterWorker
         $packageName = $package->getName();
         $packageVendor = $package->getVendor();
 
+        // the Updater skips these too, but only once it reached the repository, and a failure to do so may delete the package
+        if ($package->isFrozen()) {
+            return $this->frozenPackageResult($package);
+        }
+
         $lockAcquired = $this->locker->lockPackageUpdate($id);
         if (!$lockAcquired) {
             return ['status' => Job::STATUS_RESCHEDULE, 'after' => new \DateTimeImmutable('+5 seconds'), 'vendor' => $packageVendor, 'message' => 'Could not acquire lock'];
@@ -271,6 +276,12 @@ class UpdaterWorker
 
                 $now = new \DateTimeImmutable();
                 $apiCheck = $this->repositoryApiChecker->check($package->getRepository(), $httpDownloader);
+
+                // it may have been frozen since the update started, which must not be overwritten below
+                if (null !== $this->getEM()->getConnection()->fetchOne('SELECT frozen FROM package WHERE id = :id', ['id' => $id])) {
+                    return $this->frozenPackageResult($package);
+                }
+
                 if ($apiCheck?->state === RepositoryApiState::Exists) {
                     $package->unreachableSince = null;
 
@@ -442,6 +453,19 @@ class UpdaterWorker
         $sanitizer = new HtmlSanitizer($config);
 
         return $sanitizer->sanitize($str);
+    }
+
+    /**
+     * @return PackageCompletedResult
+     */
+    private function frozenPackageResult(Package $package): array
+    {
+        return [
+            'status' => Job::STATUS_COMPLETED,
+            'message' => 'Update of '.$package->getName().' skipped, the package is frozen.',
+            'details' => '',
+            'vendor' => $package->getVendor(),
+        ];
     }
 
     /**
