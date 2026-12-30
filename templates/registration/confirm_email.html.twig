@@ -1,0 +1,25 @@
+{% extends 'user/layout.html.twig' %}
+
+{% block title %}Confirm your email address - {{ parent() }}{% endblock %}
+
+{% block user_content %}
+    <div class="col-lg-12">
+        <h2 class="title">Confirm your email address</h2>
+    </div>
+
+    <div class="col-lg-6">
+        {{ form_start(form) }}
+            <p>
+                Enter the password of the account <strong>{{ account.username }}</strong> to confirm that
+                <strong>{{ account.email }}</strong> is your email address.
+            </p>
+            {{ form_row(form.password) }}
+            <button type="submit" class="btn btn-primary">Confirm</button>
+            <a href="{{ path('request_pwd_reset') }}">Forgot password?</a>
+        {{ form_end(form) }}
+
+        <p class="text-muted mt-3">
+            <small>If you did not create this account, you can close this page. The address will not be confirmed.</small>
+        </p>
+    </div>
+{% endblock %}

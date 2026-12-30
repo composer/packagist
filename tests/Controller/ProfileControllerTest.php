@@ -20,6 +20,7 @@ use App\Security\EmailChangeRateLimiter;
 use App\Tests\IntegrationTestCase;
 use App\User\DateDisplay;
 use Symfony\Component\Mime\Email;
+use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
 
 class ProfileControllerTest extends IntegrationTestCase
 {
@@ -345,6 +346,7 @@ class ProfileControllerTest extends IntegrationTestCase
     {
         $admin = self::createUser('admin', 'admin@example.org', roles: ['ROLE_ADMIN']);
         $user = self::createUser('johndoe', 'typo@example.org', enabled: false);
+        $user->setPassword(self::getContainer()->get(UserPasswordHasherInterface::class)->hashPassword($user, 'testtest'));
         $this->store($admin, $user);
 
         $this->loginWithAdvancedAccountProtection($admin);
@@ -352,7 +354,11 @@ class ProfileControllerTest extends IntegrationTestCase
         $link = $this->confirmationLink('john@example.org', '/register/verify');
 
         $this->client->getCookieJar()->clear();
-        $this->client->request('GET', $link);
+        $crawler = $this->client->request('GET', $link);
+        self::assertResponseIsSuccessful();
+        self::assertFalse($this->reloadUser($user)->isEnabled(), 'opening the link must not be enough without the password');
+
+        $this->client->submit($crawler->filter('form[name="confirm_email_form"]')->form(), ['confirm_email_form[password]' => 'testtest']);
         self::assertResponseRedirects('/');
 
         $reloaded = $this->reloadUser($user);

@@ -15,6 +15,7 @@ namespace App\Controller;
 use App\Entity\AuditRecord;
 use App\Entity\User;
 use App\Entity\UserRepository;
+use App\Form\ConfirmEmailFormType;
 use App\Form\RegistrationFormType;
 use App\Form\UpdateEmailFormType;
 use App\Security\BruteForceLoginFormAuthenticator;
@@ -32,9 +33,12 @@ use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Core\Exception\AuthenticationException;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 use Symfony\Component\Security\Http\Authentication\UserAuthenticatorInterface;
+use Symfony\Component\Security\Http\SecurityRequestAttributes;
 
 class RegistrationController extends Controller
 {
+    private const string SESSION_REGISTERED_USER_ID = 'registration.user_id';
+
     public function __construct(private EmailVerifier $emailVerifier, private string $internalSecret, private ClockInterface $clock)
     {
     }
@@ -62,6 +66,8 @@ class RegistrationController extends Controller
 
             $this->getEM()->persist($user);
             $this->getEM()->flush();
+
+            $request->getSession()->set(self::SESSION_REGISTERED_USER_ID, $user->getId());
 
             // generate a signed url and email it to the user
             $this->emailVerifier->sendEmailConfirmation(
@@ -162,7 +168,7 @@ class RegistrationController extends Controller
     /**
      * @param BruteForceLoginFormAuthenticator<User> $authenticator
      */
-    #[Route(path: '/register/verify', name: 'register_confirm_email')]
+    #[Route(path: '/register/verify', name: 'register_confirm_email', methods: ['GET', 'POST'])]
     #[IsGranted('PUBLIC_ACCESS')]
     public function confirmEmail(Request $request, UserRepository $userRepository, UserChecker $userChecker, UserAuthenticatorInterface $userAuthenticator, BruteForceLoginFormAuthenticator $authenticator): Response
     {
@@ -180,6 +186,23 @@ class RegistrationController extends Controller
 
         $wasEnabled = $user->isEnabled();
         try {
+            $this->emailVerifier->validateLink($request, $user);
+
+            // Mail scanners open links too, so the link alone does not prove that the account holder owns the address
+            if (!($wasEnabled && $user->isEmailVerified()) && !$this->isAccountHolder($request, $user)) {
+                // failed password attempts are counted against this username, see RecaptchaHelper::buildContext()
+                $request->getSession()->set(SecurityRequestAttributes::LAST_USERNAME, $user->getUsername());
+
+                $form = $this->createForm(ConfirmEmailFormType::class, null, ['user' => $user]);
+                $form->handleRequest($request);
+                if (!$form->isSubmitted() || !$form->isValid()) {
+                    return $this->render('registration/confirm_email.html.twig', [
+                        'form' => $form,
+                        'account' => $user,
+                    ]);
+                }
+            }
+
             $verified = $this->emailVerifier->handleEmailConfirmation($request, $user);
         } catch (SignedUriException $exception) {
             $this->addFlash('verify_email_error', \sprintf(
@@ -189,6 +212,8 @@ class RegistrationController extends Controller
 
             return $this->redirectToRoute('register');
         }
+
+        $request->getSession()->remove(self::SESSION_REGISTERED_USER_ID);
 
         // the link must only log in once, it stays valid for an hour and may be opened by others (mail scanners, forwards)
         // only the call that enabled the account logs in: an enabled account whose address was not confirmed yet
@@ -214,6 +239,14 @@ class RegistrationController extends Controller
         }
 
         return $this->redirectToRoute('home');
+    }
+
+    private function isAccountHolder(Request $request, User $user): bool
+    {
+        $currentUser = $this->getUser();
+
+        return $request->getSession()->get(self::SESSION_REGISTERED_USER_ID) === $user->getId()
+            || ($currentUser instanceof User && $currentUser->getId() === $user->getId());
     }
 
     private function generateRegistrationToken(User $user): string
