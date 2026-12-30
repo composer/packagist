@@ -566,6 +566,42 @@ class PackageRepositoryTest extends IntegrationTestCase
         self::assertNotContains($unrelated->getName(), $names);
     }
 
+    public function testFindProvidersLeavesOutSuppressedPackages(): void
+    {
+        $this->packageProviding('acme/active', 'ext-example');
+        $frozen = [
+            'acme/temporary' => PackageFreezeReason::Temporary,
+            'acme/spam' => PackageFreezeReason::Spam,
+            'acme/malware' => PackageFreezeReason::Malware,
+        ];
+        foreach ($frozen as $name => $reason) {
+            $package = $this->packageProviding($name, 'ext-example');
+            $package->freeze($reason);
+
+            $extension = self::createPackage($name.'-ext', 'https://github.com/'.$name.'-ext');
+            $extension->setType('php-ext');
+            $extension->freeze($reason);
+            $version = self::createVersion($extension, 'dev-main', development: true);
+            $version->setPhpExt(['extension-name' => 'example']);
+            $this->store($package, $extension, $version);
+        }
+
+        $names = array_map(static fn (Package $p): string => $p->getName(), $this->packageRepository->findProviders('ext-example'));
+
+        self::assertEqualsCanonicalizing(['acme/active', 'acme/temporary', 'acme/temporary-ext'], $names);
+    }
+
+    public function testFindProvidersListsAnExtensionProvidingItsOwnNameOnce(): void
+    {
+        $package = $this->packageProviding('acme/example', 'ext-example');
+        $package->setType('php-ext');
+        $this->store($package);
+
+        $names = array_map(static fn (Package $p): string => $p->getName(), $this->packageRepository->findProviders('ext-example'));
+
+        self::assertSame(['acme/example'], $names);
+    }
+
     public function testProvidedPackageNameIsIndexed(): void
     {
         // Without this index, findProviders() scanned all ~78k rows on every /providers/{name} request
