@@ -2193,6 +2193,9 @@ class PackageController extends Controller
             $this->addFlash('error', 'Advisories can only be fetched for packages hosted on GitHub. If this one is, update it first so Packagist learns its GitHub repository.');
         } else {
             $this->scheduler->scheduleRepositorySecurityAdvisories($package);
+            if (null !== $package->advisoryMonorepoId) {
+                $this->scheduler->scheduleRepositorySecurityAdvisories($package, $package->advisoryMonorepoId);
+            }
             $this->addFlash('success', 'The advisories published in the GitHub repository will be fetched shortly.');
         }
 

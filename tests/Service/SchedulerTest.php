@@ -101,10 +101,13 @@ class SchedulerTest extends IntegrationTestCase
         $split = self::createPackage('acme/forms', 'https://github.com/acme/monorepo', 'github.com/42');
         $main = self::createPackage('acme/acme', 'https://github.com/acme/monorepo', 'github.com/42');
         $other = self::createPackage('acme/other', 'https://github.com/acme/other', 'github.com/43');
+        $other->setAdvisoryMonorepo('acme/monorepo', 42);
         $unknown = self::createPackage('acme/unknown', 'https://github.com/acme/unknown');
         $this->store($split, $main, $other, $unknown);
 
-        $pending = $this->scheduler->scheduleRepositorySecurityAdvisories($split);
+        $pending = $this->scheduler->scheduleRepositorySecurityAdvisories($other, 42);
+        self::assertSame(42, $pending->getPayload()['repositoryId']);
+        self::assertSame($pending->getId(), $this->scheduler->scheduleRepositorySecurityAdvisories($split)->getId());
         self::assertSame($pending->getId(), $this->scheduler->scheduleRepositorySecurityAdvisories($main)->getId());
         self::assertNotSame($pending->getId(), $this->scheduler->scheduleRepositorySecurityAdvisories($other)->getId());
 

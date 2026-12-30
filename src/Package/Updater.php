@@ -342,6 +342,7 @@ class Updater
                 }
             }
             $defaultBranchReference = null;
+            $defaultBranchSupportSource = null;
 
             $processedVersions = [];
             $idsToMarkUpdated = [];
@@ -421,6 +422,7 @@ class Updater
                 // pick the default branch when present, otherwise the first non-soft-deleted version
                 if ($version->isDefaultBranch() && !$versionSoftDeleted) {
                     $dependentSuggesterSource = $versionId;
+                    $defaultBranchSupportSource = $this->filterSupportUrls($version->getSupport())['source'] ?? null;
                 } elseif (null === $dependentSuggesterSource && !$versionSoftDeleted) {
                     $dependentSuggesterSource = $versionId;
                 }
@@ -584,7 +586,7 @@ class Updater
         $package->setGitHubForks(null);
         $package->setGitHubOpenIssues(null);
         if (null !== ($match = $package->getGitHubComponents())) {
-            $this->updateGitHubInfo($httpDownloader, $io, $package, $match[1], $match[2], $driver, $refreshReadme);
+            $this->updateGitHubInfo($httpDownloader, $io, $package, $match[1], $match[2], $driver, $refreshReadme, $defaultBranchSupportSource);
         } elseif (null !== ($match = $package->getGitLabComponents())) {
             $this->updateGitLabInfo($httpDownloader, $io, $package, $match[1], $match[2], $driver, $refreshReadme);
         } elseif ($refreshReadme) {
@@ -1278,7 +1280,7 @@ class Updater
         $this->mailer->send($message);
     }
 
-    private function updateGitHubInfo(HttpDownloader $httpDownloader, IOInterface $io, Package $package, string $owner, string $repo, VcsDriverInterface $driver, bool $refreshReadme): void
+    private function updateGitHubInfo(HttpDownloader $httpDownloader, IOInterface $io, Package $package, string $owner, string $repo, VcsDriverInterface $driver, bool $refreshReadme, ?string $supportSource): void
     {
         if (!$driver instanceof GitHubDriver) {
             return;
@@ -1304,7 +1306,22 @@ class Updater
             $package->setGitHubOpenIssues((int) $repoData['open_issues_count']);
         }
 
-        $this->checkRepositoryAdvisories($io, $package);
+        $repositoryId = GitHubRepositorySecurityAdvisoriesSource::getRepositoryId($package->getRemoteId());
+        if (null === $repositoryId) {
+            $io->writeError('Skipped the check for repository security advisories, the GitHub repository id is not known yet');
+        } else {
+            $previousMonorepoId = $package->advisoryMonorepoId;
+            $this->repositoryAdvisoriesSource->updateAdvisoryMonorepo($package, $supportSource);
+            if ($previousMonorepoId !== $package->advisoryMonorepoId) {
+                // A fetch already queued by another split must see this change before we reuse it.
+                $this->getEM()->flush();
+            }
+
+            $this->checkRepositoryAdvisories($io, $package, $repositoryId, $package->getRepositoryAdvisoriesChangeKey());
+            if (null !== $package->advisoryMonorepoId) {
+                $this->checkRepositoryAdvisories($io, $package, $package->advisoryMonorepoId, $package->monorepoAdvisoriesChangeKey);
+            }
+        }
 
         if (!$refreshReadme) {
             return;
@@ -1330,15 +1347,8 @@ class Updater
      * Advisories published in the repository can take days to reach the GitHub Advisory Database, so
      * every update checks with one request whether they changed, and schedules a full fetch if so.
      */
-    private function checkRepositoryAdvisories(IOInterface $io, Package $package): void
+    private function checkRepositoryAdvisories(IOInterface $io, Package $package, int $repositoryId, ?string $storedKey): void
     {
-        $repositoryId = GitHubRepositorySecurityAdvisoriesSource::getRepositoryId($package->getRemoteId());
-        if (null === $repositoryId) {
-            $io->writeError('Skipped the check for repository security advisories, the GitHub repository id is not known yet');
-
-            return;
-        }
-
         $changeKey = $this->repositoryAdvisoriesSource->fetchChangeKey($repositoryId);
         if (null === $changeKey) {
             $io->writeError('<warning>Could not check the repository security advisories for changes, will retry on the next update</warning>');
@@ -1346,21 +1356,25 @@ class Updater
             return;
         }
 
-        if ($changeKey === $package->getRepositoryAdvisoriesChangeKey()) {
+        if ($changeKey === $storedKey) {
             $io->writeError('Repository security advisories unchanged since the last fetch'.('' === $changeKey ? ' (none published)' : ''));
 
             return;
         }
 
         // nothing to fetch for a repository that never had an advisory
-        if ('' === $changeKey && null === $package->getRepositoryAdvisoriesChangeKey()) {
-            $package->setRepositoryAdvisoriesChangeKey('');
+        if ('' === $changeKey && null === $storedKey) {
+            if ($repositoryId === $package->advisoryMonorepoId) {
+                $package->monorepoAdvisoriesChangeKey = '';
+            } else {
+                $package->setRepositoryAdvisoriesChangeKey('');
+            }
             $io->writeError('Repository has no published security advisories');
 
             return;
         }
 
-        $job = $this->scheduler->scheduleRepositorySecurityAdvisories($package);
+        $job = $this->scheduler->scheduleRepositorySecurityAdvisories($package, $repositoryId);
         $io->writeError('Repository security advisories changed, scheduled a fetch (job '.$job->getId().')');
     }
 

@@ -560,13 +560,16 @@ class ApiController extends Controller
             return new JsonResponse(['status' => 'error', 'message' => 'Missing or invalid payload'], Response::HTTP_NOT_ACCEPTABLE);
         }
 
-        $packages = $this->getEM()->getRepository(Package::class)->findBy(['remoteId' => 'github.com/'.$payload['repository']['id'], 'frozen' => null]);
-        if (!$packages) {
+        $repositoryId = $payload['repository']['id'];
+        $packages = $this->getEM()->getRepository(Package::class);
+        $package = $packages->findOneBy(['remoteId' => 'github.com/'.$repositoryId, 'frozen' => null])
+            ?? $packages->findOneBy(['advisoryMonorepoId' => $repositoryId, 'frozen' => null]);
+        if (null === $package) {
             return new JsonResponse(['status' => 'error', 'message' => 'Could not find a package that matches this request'], Response::HTTP_NOT_FOUND);
         }
 
         // the fetch covers every package of the repository
-        $job = $this->scheduler->scheduleRepositorySecurityAdvisories($packages[0]);
+        $job = $this->scheduler->scheduleRepositorySecurityAdvisories($package, $repositoryId);
         $statsd->increment('update_pkg_api.repository_advisory');
 
         return new JsonResponse(['status' => 'success', 'jobs' => [$job->getId()]], Response::HTTP_ACCEPTED);

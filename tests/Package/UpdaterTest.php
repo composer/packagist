@@ -15,6 +15,7 @@ namespace App\Tests\Package;
 use App\Audit\VersionDeletionReason;
 use App\Entity\AuditRecord;
 use App\Entity\Dependent;
+use App\Entity\Job;
 use App\Entity\Package;
 use App\Entity\PackageFreezeReason;
 use App\Entity\PackageReadme;
@@ -575,6 +576,56 @@ class UpdaterTest extends IntegrationTestCase
         // the worker stores the key once the fetch succeeded
         $this->getEM()->clear();
         self::assertSame($expectedKey, $this->getEM()->find(Package::class, $package->getId())->getRepositoryAdvisoriesChangeKey());
+    }
+
+    public function testSplitChecksItsOwnRepositoryAndTheDefaultBranchMonorepoIndependently(): void
+    {
+        $package = self::createPackage('acme/forms', 'https://github.com/acme/forms', 'github.com/1');
+        $this->store($package);
+        $main = $this->buildCompletePackage('acme/forms', 'dev-main', 'dev-main', 'aaaa');
+        $main->setIsDefaultBranch(true);
+        $main->setSupport(['source' => 'https://github.com/Acme/Framework.git/']);
+        $other = $this->buildCompletePackage('acme/forms', 'dev-other', 'dev-other', 'bbbb');
+        $other->setSupport(['source' => 'https://github.com/acme/unrelated']);
+        $driver = $this->createStub(GitHubDriver::class);
+        $driver->method('getRootIdentifier')->willReturn('main');
+        $driver->method('getRepoData')->willReturn(['id' => 1]);
+        $driver->method('getSource')->willReturn(['type' => 'git', 'url' => 'https://example.com/acme/forms', 'reference' => 'aaaa']);
+        $this->repositoryMock = $this->createStub(VcsRepository::class);
+        $this->repositoryMock->method('getDriver')->willReturn($driver);
+        $this->repositoryMock->method('getPackages')->willReturn([$main, $other]);
+
+        $listing = [['ghsa_id' => 'GHSA-new', 'state' => 'published', 'updated_at' => '2026-12-01T00:00:00Z']];
+        $client = new MockHttpClient(static fn (string $method, string $url) => new MockResponse(json_encode(match ($url) {
+            'https://api.github.com/repos/acme/framework' => ['id' => 42],
+            GitHubRepositorySecurityAdvisoriesSource::getListUrl(1, true) => [],
+            GitHubRepositorySecurityAdvisoriesSource::getListUrl(42, true) => $listing,
+        }, \JSON_THROW_ON_ERROR)));
+        $source = new GitHubRepositorySecurityAdvisoriesSource($client, new NullLogger(), $this->createStub(ProviderManager::class), $this->createStub(FallbackGitHubAuthProvider::class));
+        $scheduler = $this->createMock(Scheduler::class);
+        $scheduler->expects($this->once())->method('scheduleRepositorySecurityAdvisories')->with($package, 42)->willReturnCallback(static function (Package $package, int $repositoryId) {
+            // A queued job can start as soon as the scheduler decides to reuse it.
+            self::assertSame([[], ['acme/forms']], self::getEM()->getRepository(Package::class)->getAdvisoryVendorsAndSplits($repositoryId));
+
+            return new Job('pending', 'security:repository-advisory', ['id' => $package->getId(), 'repositoryId' => $repositoryId]);
+        });
+        $this->rebuildUpdater($this->createStub(PackageManager::class), scheduler: $scheduler, repositoryAdvisoriesSource: $source);
+
+        $this->updater->update($this->ioMock, $this->config, $this->httpDownloader, $package, $this->repositoryMock);
+        self::assertSame(42, $package->advisoryMonorepoId);
+        self::assertSame('', $package->getRepositoryAdvisoriesChangeKey());
+        self::assertNull($package->monorepoAdvisoriesChangeKey);
+
+        $package->monorepoAdvisoriesChangeKey = GitHubRepositorySecurityAdvisoriesSource::getChangeKey($listing);
+        $this->updater->update($this->ioMock, $this->config, $this->httpDownloader, $package, $this->repositoryMock);
+        self::assertSame(5, $client->getRequestsCount(), 'An unchanged name stays pinned to its GitHub id');
+
+        $main->setSourceReference('cccc');
+        $main->setSupport([]);
+        $this->updater->update($this->ioMock, $this->config, $this->httpDownloader, $package, $this->repositoryMock);
+        self::assertNull($package->advisoryMonorepoId);
+        self::assertNull($package->monorepoAdvisoriesChangeKey);
+        self::assertSame(6, $client->getRequestsCount());
     }
 
     public function testGitLabStatsTheHostStopsReportingAreCleared(): void
