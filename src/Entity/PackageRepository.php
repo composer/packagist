@@ -589,11 +589,13 @@ class PackageRepository extends ServiceEntityRepository
 
     public function isVendorTaken(string $vendor, ?User $user = null): bool
     {
+        // The maintainers show whether $user already maintains a package of this vendor. Packages
+        // without maintainers are included too, because they also keep the vendor name taken.
         $query = $this->getEntityManager()
             ->createQuery(
                 "SELECT p.name, m.id user_id
                 FROM App\Entity\Package p
-                JOIN p.maintainers m
+                LEFT JOIN p.maintainers m
                 WHERE p.vendor = :vendor"
             )
             ->setParameters(['vendor' => $vendor]);

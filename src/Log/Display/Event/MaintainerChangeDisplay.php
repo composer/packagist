@@ -28,6 +28,8 @@ readonly class MaintainerChangeDisplay extends AbstractLogDisplay
         public ActorDisplay $maintainer,
         ActorDisplay $actor,
         ?string $ip = null,
+        /** Who sent the invitation. Null for removals and for maintainers added without an invitation. */
+        public ?ActorDisplay $invitedBy = null,
     ) {
         parent::__construct($datetime, $actor, $ip);
     }

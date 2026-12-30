@@ -13,6 +13,7 @@
 namespace App\Controller;
 
 use App\Audit\VersionDeletionReason;
+use App\Entity\MaintainerInvitation;
 use App\Entity\Package;
 use App\Entity\PackageFreezeReason;
 use App\Entity\SecurityAdvisory;
@@ -35,6 +36,7 @@ use App\Util\UserAgentParser;
 use Composer\Package\Version\VersionParser;
 use Composer\Pcre\Preg;
 use DataDog\DogStatsd as StatsDClient;
+use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Psr\Log\LoggerInterface;
 use Symfony\Bridge\Doctrine\Attribute\MapEntity;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
@@ -309,13 +311,16 @@ class ApiController extends Controller
         }
 
         try {
-            if ($packageManager->addMaintainer($package, $maintainer, $user)) {
+            if ($invitation = $packageManager->inviteMaintainer($package, $maintainer, $user)) {
                 $this->getEM()->flush();
+                $packageManager->sendMaintainerInvitationEmail($invitation);
             }
         } catch (MaintainerAdditionRateLimitedException $e) {
             return new JsonResponse(['status' => 'error', 'message' => $e->getMessage()], Response::HTTP_TOO_MANY_REQUESTS);
         } catch (MaintainerChangeException $e) {
             return new JsonResponse(['status' => 'error', 'message' => $e->getMessage()], Response::HTTP_CONFLICT);
+        } catch (UniqueConstraintViolationException) {
+            // Another request invited this user at the same time. The user is invited, so this is a success.
         }
 
         return new JsonResponse(['status' => 'success'], Response::HTTP_OK);
@@ -335,6 +340,13 @@ class ApiController extends Controller
         try {
             if ($packageManager->removeMaintainer($package, $maintainer, $user)) {
                 $this->getEM()->flush();
+            } else {
+                // The user is not a maintainer, but can have an open invitation to cancel.
+                $invitation = $this->getEM()->getRepository(MaintainerInvitation::class)->findOneByPackageAndUser($package, $maintainer);
+                if ($invitation !== null && !$invitation->isExpired()) {
+                    $packageManager->cancelMaintainerInvitation($invitation, $user);
+                    $this->getEM()->flush();
+                }
             }
         } catch (MaintainerChangeException $e) {
             return new JsonResponse(['status' => 'error', 'message' => $e->getMessage()], Response::HTTP_CONFLICT);

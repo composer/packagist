@@ -238,6 +238,9 @@ log:
         maintainer_added: Maintainer added
         maintainer_removed: Maintainer removed
         package_transferred: Package transferred
+        maintainer_invited: Maintainer invited
+        maintainer_invitation_declined: Maintainer invitation declined
+        maintainer_invitation_cancelled: Maintainer invitation cancelled
         package_created: Package created
         canonical_url_changed: Canonical URL changed
         remote_id_changed: Repository id changed

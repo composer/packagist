@@ -3,3 +3,4 @@
 <strong>{{ log.packageLink(display.packageName) }}</strong><br>
 Maintainer: {{ log.user(display.maintainer) }}<br>
 By: {{ log.user(display.actor) }}
+{% if display.invitedBy %}<br>Invited by: {{ log.user(display.invitedBy) }}{% endif %}

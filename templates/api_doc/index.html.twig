@@ -570,8 +570,9 @@ PUT https://{{ packagist_host }}/api/packages/[package name] {"repository":"[url
 <section class="col-md-12">
     <h3 id="add-maintainer">{{ _self.section_link('add-maintainer') }}Add a maintainer to a package <span class="badge bg-warning">Authentication Required</span></h3>
 
-    <p>This endpoint adds a user as a maintainer of a package you maintain. The new maintainer is notified by email. Adding a user who already maintains the package changes nothing. Only the <code>PUT</code> method is allowed. No request body is needed.</p>
-    <p>A package can have at most 10 maintainers; going over that returns a <code>409</code> error. Additions are rate limited, and a <code>429</code> error means you should try again later.</p>
+    <p>This endpoint invites a user to maintain a package you maintain. The user gets the invitation by email and becomes a maintainer only after accepting it on Packagist.org. The invitation expires after 30 days. Only the <code>PUT</code> method is allowed. No request body is needed.</p>
+    <p>Inviting a user who already has an open invitation sends no new email. Inviting a user who already maintains the package changes nothing. In both cases the response is the same as for a new invitation.</p>
+    <p>A package can have at most 10 maintainers, and open invitations count towards this limit; going over that returns a <code>409</code> error. Invitations are rate limited, and a <code>429</code> error means you should try again later.</p>
     <p>This endpoint is considered UNSAFE and requires your main <a href="{{ path('my_profile') }}">API token</a> to be used.</p>
 
     <pre>
@@ -590,7 +591,7 @@ PUT https://{{ packagist_host }}/api/packages/[package name]/maintainers/[userna
 <section class="col-md-12">
     <h3 id="remove-maintainer">{{ _self.section_link('remove-maintainer') }}Remove a maintainer from a package <span class="badge bg-warning">Authentication Required</span></h3>
 
-    <p>This endpoint removes a user from the maintainers of a package you maintain. The removed maintainer is notified by email, unless they removed themselves. A package must keep at least one maintainer, so removing the last one returns a <code>409</code> error. Removing a user who does not maintain the package changes nothing. Only the <code>DELETE</code> method is allowed.</p>
+    <p>This endpoint removes a user from the maintainers of a package you maintain. The removed maintainer is notified by email, unless they removed themselves. A package must keep at least one maintainer, so removing the last one returns a <code>409</code> error. For a user with an open invitation, the invitation is cancelled. Removing any other user who does not maintain the package changes nothing. Only the <code>DELETE</code> method is allowed.</p>
     <p>This endpoint is considered UNSAFE and requires your main <a href="{{ path('my_profile') }}">API token</a> to be used.</p>
 
     <pre>

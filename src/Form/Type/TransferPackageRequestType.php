@@ -14,6 +14,7 @@ namespace App\Form\Type;
 
 use App\Form\Model\TransferPackageRequest;
 use Symfony\Component\Form\AbstractType;
+use Symfony\Component\Form\Extension\Core\Type\CheckboxType;
 use Symfony\Component\Form\Extension\Core\Type\CollectionType;
 use Symfony\Component\Form\FormBuilderInterface;
 use Symfony\Component\OptionsResolver\OptionsResolver;
@@ -40,13 +41,23 @@ class TransferPackageRequestType extends AbstractType
                 'class' => 'maintainers-collection',
             ],
         ]);
+
+        if ($options['allow_immediate_removal']) {
+            $builder->add('removeCurrentMaintainersNow', CheckboxType::class, [
+                'required' => false,
+                'label' => 'Remove current maintainers now',
+                'help' => 'Admin only. Without this, current maintainers who are not in the list are removed when the first invited user accepts. With this, they are removed now, and the package can have no maintainer until then.',
+            ]);
+        }
     }
 
     public function configureOptions(OptionsResolver $resolver): void
     {
         $resolver->setDefaults([
             'data_class' => TransferPackageRequest::class,
+            'allow_immediate_removal' => false,
         ]);
+        $resolver->setAllowedTypes('allow_immediate_removal', 'bool');
     }
 
     public function getBlockPrefix(): string

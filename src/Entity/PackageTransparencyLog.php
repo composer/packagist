@@ -138,6 +138,8 @@ class PackageTransparencyLog
         }
 
         $add(TransparencyLogSearchType::Actor, $this->attributes['actor'] ?? null);
+        // Makes the entry findable by the user who sent the invitation, not only by the one who accepted.
+        $add(TransparencyLogSearchType::Actor, $this->attributes['invited_by'] ?? null);
 
         $seenUserIds = [];
         $result = [];

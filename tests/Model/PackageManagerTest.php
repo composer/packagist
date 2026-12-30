@@ -13,10 +13,12 @@
 namespace App\Tests\Model;
 
 use App\Entity\AuditRecord;
+use App\Entity\MaintainerInvitation;
 use App\Entity\Package;
 use App\Entity\PackageFreezeReason;
 use App\Entity\SecurityAdvisory;
 use App\Entity\User;
+use App\Entity\UserFreezeReason;
 use App\Log\AuditLogEventType;
 use App\Model\MaintainerChangeException;
 use App\Model\PackageManager;
@@ -30,7 +32,6 @@ use App\Tests\IntegrationTestCase;
 use Doctrine\DBAL\Connection;
 use PHPUnit\Framework\Attributes\TestWith;
 use Predis\Client;
-use Symfony\Component\Mime\RawMessage;
 
 class PackageManagerTest extends IntegrationTestCase
 {
@@ -60,32 +61,6 @@ class PackageManagerTest extends IntegrationTestCase
         self::assertGreaterThan(new \DateTimeImmutable('+6 days'), $parked->getCrawledAt(), 'an unreachable host parked for a week must not be pulled back to now');
     }
 
-    #[TestWith([false, 0])]
-    #[TestWith([true, 2])]
-    public function testTransferPackageReplacesAllMaintainers(bool $notifyMaintainers, int $expectedEmailCount): void
-    {
-        $alice = self::createUser('alice', 'alice@example.org');
-        $bob = self::createUser('bob', 'bob@example.org');
-        $john = self::createUser('john', 'john@example.org');
-        $this->store($alice, $bob, $john);
-
-        $package = self::createPackage('vendor/package', 'https://github.com/vendor/package', maintainers: [$john, $alice]);
-        $this->store($package);
-
-        $result = $this->packageManager->transferPackage(null, $package, [$bob, $alice], $notifyMaintainers);
-
-        $em = self::getEM();
-        $em->flush();
-        $em->clear();
-
-        $this->assertTrue($result);
-
-        $callable = static fn (User $user): string => $user->getUsernameCanonical();
-        $this->assertEqualsCanonicalizing(['alice', 'bob'], array_map($callable, $package->getMaintainers()->toArray()));
-        $this->assertAuditLogWasCreated($package, ['john', 'alice'], ['bob', 'alice']);
-        $this->assertEmailCount($expectedEmailCount);
-    }
-
     public function testAddMaintainerRefusesInactiveAccountsAndTheMaintainerLimit(): void
     {
         $maintainers = [];
@@ -99,16 +74,452 @@ class PackageManagerTest extends IntegrationTestCase
         $this->store($disabled, $first, $second, $package, ...$maintainers);
 
         try {
-            $this->packageManager->addMaintainer($package, $disabled, null);
-            self::fail('Adding a disabled account must be refused');
+            $this->packageManager->inviteMaintainer($package, $disabled, $maintainers[0]);
+            self::fail('Inviting a disabled account must be refused');
         } catch (MaintainerChangeException) {
         }
 
-        self::assertTrue($this->packageManager->addMaintainer($package, $first, null));
+        self::assertNotNull($this->packageManager->inviteMaintainer($package, $first, $maintainers[0]));
+        self::getEM()->flush();
+
+        // the open invitation for $first takes the last free place
+        $this->expectException(MaintainerChangeException::class);
+        $this->expectExceptionMessage('A package can have at most 10 maintainers');
+        $this->packageManager->inviteMaintainer($package, $second, $maintainers[0]);
+    }
+
+    public function testInviteMaintainerDoesNotAddTheMaintainer(): void
+    {
+        $alice = self::createUser('alice', 'alice@example.org');
+        $bob = self::createUser('bob', 'bob@example.org');
+        $package = self::createPackage('vendor/package', 'https://github.com/vendor/package', maintainers: [$alice]);
+        $this->store($alice, $bob, $package);
+
+        $invitation = $this->packageManager->inviteMaintainer($package, $bob, $alice);
+        self::assertNotNull($invitation);
+        $this->assertEmailCount(0, message: 'the caller mails the invitation after the flush');
+        self::getEM()->flush();
+        $this->packageManager->sendMaintainerInvitationEmail($invitation);
+        self::assertNull($this->packageManager->inviteMaintainer($package, $bob, $alice), 'an open invitation is not sent again');
+        self::assertNull($this->packageManager->inviteMaintainer($package, $alice, $alice), 'a maintainer is not invited');
+
+        self::assertFalse($package->isMaintainer($bob));
+        $this->assertEmailCount(1);
+        $email = $this->getMailerMessage();
+        $this->assertNotNull($email);
+        $this->assertEmailHeaderSame($email, 'To', 'bob@example.org');
+        $this->assertEmailTextBodyContains($email, '/packages/vendor/package/maintainer-invitation');
+        $this->assertEmailTextBodyNotContains($email, 'alice');
+        self::assertSame('1', self::redisCache()->get('maintainer-add:user:'.$bob->getId()));
+    }
+
+    public function testInviteMaintainerRenewsAnExpiredInvitation(): void
+    {
+        $alice = self::createUser('alice', 'alice@example.org');
+        $bob = self::createUser('bob', 'bob@example.org');
+        $package = self::createPackage('vendor/package', 'https://github.com/vendor/package', maintainers: [$alice]);
+        $this->store($alice, $bob, $package);
+        $invitation = $this->storeExpiredInvitation($package, $bob, $alice);
+
+        self::assertSame($invitation, $this->packageManager->inviteMaintainer($package, $bob, $alice));
+        self::getEM()->flush();
+
+        self::assertFalse($invitation->isExpired());
+        self::assertCount(1, self::getEM()->getRepository(MaintainerInvitation::class)->findByPackage($package));
+    }
+
+    public function testInviteMaintainerRenewsAnInvitationWhoseInviterIsFrozen(): void
+    {
+        $alice = self::createUser('alice', 'alice@example.org');
+        $carol = self::createUser('carol', 'carol@example.org');
+        $bob = self::createUser('bob', 'bob@example.org');
+        $package = self::createPackage('vendor/package', 'https://github.com/vendor/package', maintainers: [$alice, $carol]);
+        $this->store($alice, $carol, $bob, $package);
+
+        $invitation = $this->packageManager->inviteMaintainer($package, $bob, $carol);
+        self::assertNotNull($invitation);
+        self::getEM()->flush();
+        $carol->freeze(UserFreezeReason::Spam);
+        self::getEM()->flush();
+
+        self::assertFalse($invitation->isAcceptable());
+        self::assertSame([], self::getEM()->getRepository(MaintainerInvitation::class)->findActiveByPackage($package), 'the invitation is not listed as open');
+        self::assertSame([], self::getEM()->getRepository(MaintainerInvitation::class)->findActiveByUser($bob));
+
+        self::assertSame($invitation, $this->packageManager->inviteMaintainer($package, $bob, $alice), 'alice can invite bob again');
+        self::getEM()->flush();
+        self::assertTrue($invitation->isAcceptable());
+        self::assertSame($alice, $invitation->invitedBy);
+    }
+
+    public function testAcceptMaintainerInvitationAddsTheMaintainer(): void
+    {
+        $alice = self::createUser('alice', 'alice@example.org');
+        $bob = self::createUser('bob', 'bob@example.org');
+        $package = self::createPackage('vendor/package', 'https://github.com/vendor/package', maintainers: [$alice]);
+        $this->store($alice, $bob, $package);
+        $this->packageManager->inviteMaintainer($package, $bob, $alice);
+        self::getEM()->flush();
+
+        $invitation = self::getEM()->getRepository(MaintainerInvitation::class)->findOneByPackageAndUser($package, $bob);
+        self::assertNotNull($invitation);
+        $this->packageManager->acceptMaintainerInvitation($invitation);
+        self::getEM()->flush();
+
+        self::assertTrue($package->isMaintainer($bob));
+        self::assertNull(self::getEM()->getRepository(MaintainerInvitation::class)->findOneByPackageAndUser($package, $bob));
+        $record = self::getEM()->getRepository(AuditRecord::class)->findOneBy([
+            'type' => AuditLogEventType::MaintainerAdded->value,
+            'packageId' => $package->getId(),
+        ]);
+        self::assertNotNull($record);
+        self::assertSame($bob->getId(), $record->actorId, 'the accepting user is the actor');
+        self::assertSame($bob->getId(), $record->userId);
+        self::assertSame(['id' => $alice->getId(), 'username' => 'alice'], $record->attributes['invited_by']);
+    }
+
+    public function testAcceptMaintainerInvitationRefusesExpiredInvitationsAndFullPackages(): void
+    {
+        $alice = self::createUser('alice', 'alice@example.org');
+        $bob = self::createUser('bob', 'bob@example.org');
+        $carol = self::createUser('carol', 'carol@example.org');
+        $others = [];
+        for ($i = 1; $i < Package::MAX_MAINTAINERS; ++$i) {
+            $others[] = self::createUser('other'.$i, 'other'.$i.'@example.org');
+        }
+        $package = self::createPackage('vendor/package', 'https://github.com/vendor/package', maintainers: [$alice]);
+        $this->store($alice, $bob, $carol, $package, ...$others);
+
+        $expired = $this->storeExpiredInvitation($package, $bob, $alice);
+        try {
+            $this->packageManager->acceptMaintainerInvitation($expired);
+            self::fail('An expired invitation must be refused');
+        } catch (MaintainerChangeException $e) {
+            self::assertStringContainsString('This invitation has expired', $e->getMessage());
+        }
+
+        $invitation = new MaintainerInvitation($package, $carol, $alice);
+        $this->store($invitation);
+        // an admin fills the package while the invitation is open
+        foreach ($others as $other) {
+            $package->addMaintainer($other);
+        }
 
         $this->expectException(MaintainerChangeException::class);
         $this->expectExceptionMessage('A package can have at most 10 maintainers');
-        $this->packageManager->addMaintainer($package, $second, null);
+        $this->packageManager->acceptMaintainerInvitation($invitation);
+    }
+
+    public function testDeclineAndCancelRemoveTheInvitation(): void
+    {
+        $alice = self::createUser('alice', 'alice@example.org');
+        $bob = self::createUser('bob', 'bob@example.org');
+        $carol = self::createUser('carol', 'carol@example.org');
+        $package = self::createPackage('vendor/package', 'https://github.com/vendor/package', maintainers: [$alice]);
+        $declined = new MaintainerInvitation($package, $bob, $alice);
+        $cancelled = new MaintainerInvitation($package, $carol, $alice);
+        $this->store($alice, $bob, $carol, $package, $declined, $cancelled);
+
+        $this->packageManager->declineMaintainerInvitation($declined);
+        $this->packageManager->cancelMaintainerInvitation($cancelled, $alice);
+        self::getEM()->flush();
+
+        self::assertSame([], self::getEM()->getRepository(MaintainerInvitation::class)->findByPackage($package));
+        self::assertSame([$alice], $package->getMaintainers()->toArray());
+        $repo = self::getEM()->getRepository(AuditRecord::class);
+        self::assertNotNull($repo->findOneBy(['type' => AuditLogEventType::MaintainerInvitationDeclined->value, 'packageId' => $package->getId(), 'actorId' => $bob->getId()]));
+        self::assertNotNull($repo->findOneBy(['type' => AuditLogEventType::MaintainerInvitationCancelled->value, 'packageId' => $package->getId(), 'actorId' => $alice->getId()]));
+    }
+
+    public function testRemoveMaintainerCancelsTheInvitationsTheySent(): void
+    {
+        $alice = self::createUser('alice', 'alice@example.org');
+        $mallory = self::createUser('mallory', 'mallory@example.org');
+        $bob = self::createUser('bob', 'bob@example.org');
+        $carol = self::createUser('carol', 'carol@example.org');
+        $package = self::createPackage('vendor/package', 'https://github.com/vendor/package', maintainers: [$alice, $mallory]);
+        $this->store($alice, $mallory, $bob, $carol, $package, new MaintainerInvitation($package, $bob, $mallory), new MaintainerInvitation($package, $carol, $alice));
+
+        $this->packageManager->removeMaintainer($package, $mallory, $alice);
+        self::getEM()->flush();
+
+        $remaining = self::getEM()->getRepository(MaintainerInvitation::class)->findByPackage($package);
+        self::assertSame(['carol'], array_map(static fn (MaintainerInvitation $invitation) => $invitation->user->getUsername(), $remaining));
+    }
+
+    public function testRemoveMaintainerDoesNotCancelExpiredInvitations(): void
+    {
+        $alice = self::createUser('alice', 'alice@example.org');
+        $mallory = self::createUser('mallory', 'mallory@example.org');
+        $bob = self::createUser('bob', 'bob@example.org');
+        $package = self::createPackage('vendor/package', 'https://github.com/vendor/package', maintainers: [$alice, $mallory]);
+        $this->store($alice, $mallory, $bob, $package);
+        $this->storeExpiredInvitation($package, $bob, $mallory);
+
+        $this->packageManager->removeMaintainer($package, $mallory, $alice);
+        self::getEM()->flush();
+
+        self::assertNull(self::getEM()->getRepository(AuditRecord::class)->findOneBy(['type' => AuditLogEventType::MaintainerInvitationCancelled->value, 'packageId' => $package->getId()]));
+    }
+
+    public function testTransferPackageByInvitationInvitesNewUsersAndRemovesDroppedMaintainers(): void
+    {
+        $alice = self::createUser('alice', 'alice@example.org');
+        $john = self::createUser('john', 'john@example.org');
+        $bob = self::createUser('bob', 'bob@example.org');
+        $carol = self::createUser('carol', 'carol@example.org');
+        $dave = self::createUser('dave', 'dave@example.org');
+        $package = self::createPackage('vendor/package', 'https://github.com/vendor/package', maintainers: [$alice, $john]);
+        // carol is already invited by alice and stays in the list, dave is invited and is dropped from it
+        $this->store($alice, $john, $bob, $carol, $dave, $package, new MaintainerInvitation($package, $carol, $alice), new MaintainerInvitation($package, $dave, $john));
+
+        $result = $this->packageManager->transferPackageByInvitation($alice, $package, [$alice, $bob, $carol]);
+        self::getEM()->flush();
+
+        self::assertSame([$john], $result['removed']);
+        self::assertSame([$bob], $result['invited']);
+        self::assertSame([$dave], $result['cancelled']);
+        self::assertSame([$alice], array_values($package->getMaintainers()->toArray()));
+        $invited = array_map(static fn (MaintainerInvitation $invitation) => $invitation->user->getUsername(), self::getEM()->getRepository(MaintainerInvitation::class)->findByPackage($package));
+        self::assertEqualsCanonicalizing(['bob', 'carol'], $invited);
+
+        // john gets the removal notice now. The caller mails bob after the flush, carol is not mailed again.
+        $this->assertEmailCount(1);
+        self::assertSame(['bob'], array_map(static fn (MaintainerInvitation $invitation) => $invitation->user->getUsername(), $result['invitations']));
+        foreach ($result['invitations'] as $invitation) {
+            $this->packageManager->sendMaintainerInvitationEmail($invitation);
+        }
+        $recipients = array_map(static fn ($email) => $email->getHeaders()->get('To')?->getBodyAsString(), $this->getMailerMessages());
+        self::assertEqualsCanonicalizing(['bob@example.org', 'john@example.org'], $recipients);
+        $this->assertAuditLogWasCreated($package, ['alice', 'john'], ['alice'], $alice);
+    }
+
+    public function testTransferPackageByInvitationSendsAgainTheInvitationsOfRemovedMaintainers(): void
+    {
+        $alice = self::createUser('alice', 'alice@example.org');
+        $john = self::createUser('john', 'john@example.org');
+        $carol = self::createUser('carol', 'carol@example.org');
+        $package = self::createPackage('vendor/package', 'https://github.com/vendor/package', maintainers: [$alice, $john]);
+        $invitation = new MaintainerInvitation($package, $carol, $john);
+        $this->store($alice, $john, $carol, $package, $invitation);
+
+        $result = $this->packageManager->transferPackageByInvitation($alice, $package, [$alice, $carol]);
+        self::getEM()->flush();
+
+        self::assertSame([$john], $result['removed']);
+        self::assertSame([$carol], $result['invited'], 'john is removed, so alice invites carol again');
+        self::assertSame([$invitation], $result['invitations'], 'the row is reused');
+        self::assertSame($alice, $invitation->invitedBy);
+
+        $this->packageManager->acceptMaintainerInvitation($invitation);
+        self::getEM()->flush();
+        $record = self::getEM()->getRepository(AuditRecord::class)->findOneBy(['type' => AuditLogEventType::MaintainerAdded->value, 'packageId' => $package->getId()]);
+        self::assertNotNull($record);
+        self::assertSame(['id' => $alice->getId(), 'username' => 'alice'], $record->attributes['invited_by'], 'the removed john is not credited');
+    }
+
+    public function testTransferPackageByInvitationToOnlyNewUsersRemovesOnTheFirstAcceptance(): void
+    {
+        $alice = self::createUser('alice', 'alice@example.org');
+        $john = self::createUser('john', 'john@example.org');
+        $bob = self::createUser('bob', 'bob@example.org');
+        $carol = self::createUser('carol', 'carol@example.org');
+        $package = self::createPackage('vendor/package', 'https://github.com/vendor/package', maintainers: [$alice, $john]);
+        $this->store($alice, $john, $bob, $carol, $package);
+
+        $result = $this->packageManager->transferPackageByInvitation($alice, $package, [$bob, $carol]);
+        self::getEM()->flush();
+
+        self::assertSame([], $result['removed']);
+        self::assertSame([$bob, $carol], $result['invited']);
+        self::assertSame([$alice, $john], $result['removalPending']);
+        self::assertSame([$alice, $john], array_values($package->getMaintainers()->toArray()), 'nobody is removed before an acceptance');
+        self::assertNull(self::getEM()->getRepository(AuditRecord::class)->findOneBy(['type' => AuditLogEventType::PackageTransferred->value, 'packageId' => $package->getId()]));
+        self::assertCount(2, $result['invitations']);
+        $this->assertEmailCount(0, message: 'the caller mails the invitations after the flush');
+
+        $repo = self::getEM()->getRepository(MaintainerInvitation::class);
+        $this->packageManager->acceptMaintainerInvitation($repo->findOneByPackageAndUser($package, $bob) ?? self::fail());
+        self::getEM()->flush();
+
+        self::assertSame([$bob], array_values($package->getMaintainers()->toArray()));
+        // john gets the removal notice, alice started the transfer and is not mailed
+        $this->assertEmailCount(1);
+        $removal = $this->getMailerMessage(0);
+        self::assertNotNull($removal);
+        $this->assertEmailHeaderSame($removal, 'To', 'john@example.org');
+        $this->assertAuditLogWasCreated($package, ['alice', 'john'], ['bob'], $bob);
+
+        // carol's invitation stays open but no longer removes anyone
+        $carolsInvitation = $repo->findOneByPackageAndUser($package, $carol);
+        self::assertNotNull($carolsInvitation);
+        self::assertFalse($carolsInvitation->completesTransfer());
+        $this->packageManager->acceptMaintainerInvitation($carolsInvitation);
+        self::getEM()->flush();
+        self::assertEqualsCanonicalizing(['bob', 'carol'], array_values(array_map(static fn (User $user) => $user->getUsername(), $package->getMaintainers()->toArray())));
+    }
+
+    public function testTransferPackageByInvitationIgnoresDuplicateUsers(): void
+    {
+        $alice = self::createUser('alice', 'alice@example.org');
+        $bob = self::createUser('bob', 'bob@example.org');
+        $package = self::createPackage('vendor/package', 'https://github.com/vendor/package', maintainers: [$alice]);
+        $this->store($alice, $bob, $package);
+
+        $result = $this->packageManager->transferPackageByInvitation($alice, $package, [$alice, $bob, $bob]);
+        self::getEM()->flush();
+
+        self::assertSame([$bob], $result['invited']);
+        self::assertCount(1, $result['invitations']);
+        self::assertCount(1, self::getEM()->getRepository(MaintainerInvitation::class)->findByPackage($package));
+    }
+
+    public function testAcceptMaintainerInvitationFailsWhenTheInviterIsFrozen(): void
+    {
+        $alice = self::createUser('alice', 'alice@example.org');
+        $bob = self::createUser('bob', 'bob@example.org');
+        $package = self::createPackage('vendor/package', 'https://github.com/vendor/package', maintainers: [$alice]);
+        $this->store($alice, $bob, $package);
+
+        $this->packageManager->inviteMaintainer($package, $bob, $alice);
+        self::getEM()->flush();
+        $alice->freeze(UserFreezeReason::Temporary);
+
+        $invitation = self::getEM()->getRepository(MaintainerInvitation::class)->findOneByPackageAndUser($package, $bob) ?? self::fail();
+        try {
+            $this->packageManager->acceptMaintainerInvitation($invitation);
+            self::fail('Expected a MaintainerChangeException');
+        } catch (MaintainerChangeException $e) {
+            self::assertStringContainsString('This invitation is no longer valid', $e->getMessage());
+        }
+        self::assertFalse($package->isMaintainer($bob));
+    }
+
+    public function testAcceptingATransferCancelsInvitationsSentByRemovedMaintainers(): void
+    {
+        $alice = self::createUser('alice', 'alice@example.org');
+        $john = self::createUser('john', 'john@example.org');
+        $bob = self::createUser('bob', 'bob@example.org');
+        $mallory = self::createUser('mallory', 'mallory@example.org');
+        $package = self::createPackage('vendor/package', 'https://github.com/vendor/package', maintainers: [$alice, $john]);
+        $this->store($alice, $john, $bob, $mallory, $package);
+
+        $this->packageManager->transferPackageByInvitation($alice, $package, [$bob]);
+        self::getEM()->flush();
+        // john invites mallory while the transfer that removes john is pending
+        $this->packageManager->inviteMaintainer($package, $mallory, $john);
+        self::getEM()->flush();
+
+        $repo = self::getEM()->getRepository(MaintainerInvitation::class);
+        $this->packageManager->acceptMaintainerInvitation($repo->findOneByPackageAndUser($package, $bob) ?? self::fail());
+        self::getEM()->flush();
+
+        self::assertSame([$bob], array_values($package->getMaintainers()->toArray()));
+        self::assertNull($repo->findOneByPackageAndUser($package, $mallory));
+    }
+
+    public function testTransferPackageByInvitationKeepingAMaintainerRemovesNow(): void
+    {
+        $alice = self::createUser('alice', 'alice@example.org');
+        $john = self::createUser('john', 'john@example.org');
+        $bob = self::createUser('bob', 'bob@example.org');
+        $package = self::createPackage('vendor/package', 'https://github.com/vendor/package', maintainers: [$alice, $john]);
+        $this->store($alice, $john, $bob, $package);
+
+        $result = $this->packageManager->transferPackageByInvitation($alice, $package, [$john, $bob]);
+        self::getEM()->flush();
+
+        self::assertSame([$alice], $result['removed']);
+        self::assertSame([], $result['removalPending']);
+        self::assertSame([$john], array_values($package->getMaintainers()->toArray()));
+        $invitation = self::getEM()->getRepository(MaintainerInvitation::class)->findOneByPackageAndUser($package, $bob);
+        self::assertNotNull($invitation);
+        self::assertFalse($invitation->completesTransfer());
+    }
+
+    public function testANewTransferReplacesAPendingTransfer(): void
+    {
+        $alice = self::createUser('alice', 'alice@example.org');
+        $bob = self::createUser('bob', 'bob@example.org');
+        $carol = self::createUser('carol', 'carol@example.org');
+        $package = self::createPackage('vendor/package', 'https://github.com/vendor/package', maintainers: [$alice]);
+        $this->store($alice, $bob, $carol, $package);
+
+        $this->packageManager->transferPackageByInvitation($alice, $package, [$bob]);
+        self::getEM()->flush();
+        // alice changes her mind: she stays and only invites bob and carol
+        $this->packageManager->transferPackageByInvitation($alice, $package, [$alice, $bob, $carol]);
+        self::getEM()->flush();
+
+        $repo = self::getEM()->getRepository(MaintainerInvitation::class);
+        $bobsInvitation = $repo->findOneByPackageAndUser($package, $bob);
+        self::assertNotNull($bobsInvitation);
+        self::assertFalse($bobsInvitation->completesTransfer());
+
+        $this->packageManager->acceptMaintainerInvitation($bobsInvitation);
+        self::getEM()->flush();
+        self::assertEqualsCanonicalizing(['alice', 'bob'], array_map(static fn (User $user) => $user->getUsername(), $package->getMaintainers()->toArray()));
+    }
+
+    public function testAPendingTransferFromAFullPackageCanBeAccepted(): void
+    {
+        $maintainers = [];
+        for ($i = 0; $i < Package::MAX_MAINTAINERS; ++$i) {
+            $maintainers[] = self::createUser('maintainer'.$i, 'maintainer'.$i.'@example.org');
+        }
+        $bob = self::createUser('bob', 'bob@example.org');
+        $package = self::createPackage('vendor/package', 'https://github.com/vendor/package', maintainers: $maintainers);
+        $this->store($bob, $package, ...$maintainers);
+
+        $this->packageManager->transferPackageByInvitation($maintainers[0], $package, [$bob]);
+        self::getEM()->flush();
+        $this->packageManager->acceptMaintainerInvitation(self::getEM()->getRepository(MaintainerInvitation::class)->findOneByPackageAndUser($package, $bob) ?? self::fail());
+        self::getEM()->flush();
+
+        self::assertSame([$bob], array_values($package->getMaintainers()->toArray()));
+    }
+
+    public function testTransferPackageByInvitationAppliesTheAddMaintainerGuards(): void
+    {
+        $alice = self::createUser('alice', 'alice@example.org');
+        $john = self::createUser('john', 'john@example.org');
+        $disabled = self::createUser('disabled', 'disabled@example.org', enabled: false);
+        $limited = self::createUser('limited', 'limited@example.org');
+        $others = [];
+        for ($i = 0; $i < Package::MAX_MAINTAINERS; ++$i) {
+            $others[] = self::createUser('other'.$i, 'other'.$i.'@example.org');
+        }
+        $package = self::createPackage('vendor/package', 'https://github.com/vendor/package', maintainers: [$alice, $john]);
+        $this->store($alice, $john, $disabled, $limited, $package, ...$others);
+        self::redisCache()->set('maintainer-add:user:'.$limited->getId(), 20);
+
+        foreach ([
+            'Inactive accounts can not be added as maintainers' => [$alice, $disabled],
+            'Too many maintainer additions, try again later' => [$alice, $limited],
+            'A package can have at most 10 maintainers' => [$alice, ...$others],
+        ] as $message => $newMaintainers) {
+            try {
+                $this->packageManager->transferPackageByInvitation($alice, $package, $newMaintainers);
+                self::fail('Expected the transfer to be refused: '.$message);
+            } catch (MaintainerChangeException $e) {
+                self::assertSame($message, $e->getMessage());
+            }
+            self::assertSame([$alice, $john], array_values($package->getMaintainers()->toArray()));
+        }
+        $this->assertEmailCount(0);
+    }
+
+    private function storeExpiredInvitation(Package $package, User $invitee, User $inviter): MaintainerInvitation
+    {
+        $invitation = new MaintainerInvitation($package, $invitee, $inviter);
+        $this->store($invitation);
+        self::getEM()->getConnection()->executeStatement(
+            'UPDATE maintainer_invitation SET expiresAt = :expiresAt WHERE id = :id',
+            ['expiresAt' => new \DateTimeImmutable('-1 day')->format('Y-m-d H:i:s'), 'id' => $invitation->id],
+        );
+        self::getEM()->refresh($invitation);
+
+        return $invitation;
     }
 
     public function testRemoveMaintainerKeepsTheLastMaintainer(): void
@@ -157,105 +568,141 @@ class PackageManagerTest extends IntegrationTestCase
         $this->assertEmailCount(0);
     }
 
-    public function testTransferPackageNotifiesRemovedMaintainersExceptTheActor(): void
+    public function testRemoveMaintainerLetsAdminsRemoveTheLastMaintainer(): void
     {
         $alice = self::createUser('alice', 'alice@example.org');
-        $bob = self::createUser('bob', 'bob@example.org');
-        $john = self::createUser('john', 'john@example.org');
-        $package = self::createPackage('vendor/package', 'https://github.com/vendor/package', maintainers: [$alice, $john]);
-        $this->store($alice, $bob, $john, $package);
+        $admin = self::createUser('admin', 'admin@example.org');
+        $package = self::createPackage('vendor/package', 'https://github.com/vendor/package', maintainers: [$alice]);
+        $this->store($alice, $admin, $package);
 
-        self::assertTrue($this->packageManager->transferPackage($alice, $package, [$bob], true));
+        self::assertTrue($this->packageManager->removeMaintainer($package, $alice, $admin, allowLastMaintainer: true));
+        self::getEM()->flush();
 
-        $this->assertEmailCount(2);
-        $recipients = array_map(static fn (RawMessage $email) => $email->getHeaders()->get('To')?->getBodyAsString(), $this->getMailerMessages());
-        $this->assertEqualsCanonicalizing(['bob@example.org', 'john@example.org'], $recipients);
-        $removal = $this->getMailerMessage(1);
-        $this->assertNotNull($removal);
-        $this->assertEmailHeaderSame($removal, 'To', 'john@example.org');
-        $this->assertEmailHeaderSame($removal, 'Subject', 'You have been removed from vendor/package as a maintainer');
+        self::assertTrue($package->getMaintainers()->isEmpty());
+        self::assertNotNull(self::getEM()->getRepository(AuditRecord::class)->findOneBy(['type' => AuditLogEventType::MaintainerRemoved->value, 'packageId' => $package->getId()]));
     }
 
-    public function testTransferPackageAppliesTheAddMaintainerGuards(): void
+    public function testTransferPackageByInvitationRemoveNowLeavesThePackageWithoutMaintainers(): void
     {
         $alice = self::createUser('alice', 'alice@example.org');
-        $disabled = self::createUser('disabled', 'disabled@example.org', enabled: false);
-        $limited = self::createUser('limited', 'limited@example.org');
-        $others = [];
-        for ($i = 0; $i < Package::MAX_MAINTAINERS; ++$i) {
-            $others[] = self::createUser('other'.$i, 'other'.$i.'@example.org');
-        }
+        $admin = self::createUser('admin', 'admin@example.org');
+        $bob = self::createUser('bob', 'bob@example.org');
         $package = self::createPackage('vendor/package', 'https://github.com/vendor/package', maintainers: [$alice]);
-        $this->store($alice, $disabled, $limited, $package, ...$others);
+        $this->store($alice, $admin, $bob, $package);
+
+        $result = $this->packageManager->transferPackageByInvitation($admin, $package, [$bob], removeCurrentMaintainersNow: true);
+        self::getEM()->flush();
+
+        self::assertSame([$alice], $result['removed']);
+        self::assertSame([$bob], $result['invited']);
+        self::assertSame([], $result['removalPending']);
+        self::assertTrue($package->getMaintainers()->isEmpty());
+        $this->assertAuditLogWasCreated($package, ['alice'], [], $admin);
+
+        $invitation = self::getEM()->getRepository(MaintainerInvitation::class)->findOneByPackageAndUser($package, $bob);
+        self::assertNotNull($invitation);
+        self::assertFalse($invitation->completesTransfer());
+
+        $this->packageManager->acceptMaintainerInvitation($invitation);
+        self::getEM()->flush();
+        self::assertSame([$bob], array_values($package->getMaintainers()->toArray()));
+    }
+
+    public function testTransferPackageByInvitationFromTheCommandWorksWithoutAUser(): void
+    {
+        $alice = self::createUser('alice', 'alice@example.org');
+        $limited = self::createUser('limited', 'limited@example.org');
+        $package = self::createPackage('vendor/package', 'https://github.com/vendor/package', maintainers: [$alice]);
+        $this->store($alice, $limited, $package);
         self::redisCache()->set('maintainer-add:user:'.$limited->getId(), 20);
 
-        foreach ([
-            'Inactive accounts can not be added as maintainers' => [$alice, $disabled],
-            'Too many maintainer additions, try again later' => [$alice, $limited],
-            'A package can have at most 10 maintainers' => [$alice, ...$others],
-        ] as $message => $newMaintainers) {
-            try {
-                $this->packageManager->transferPackage($alice, $package, $newMaintainers, true);
-                self::fail('Expected the transfer to be refused: '.$message);
-            } catch (MaintainerChangeException $e) {
-                self::assertSame($message, $e->getMessage());
-            }
-            self::assertSame([$alice], $package->getMaintainers()->toArray());
-        }
-        $this->assertEmailCount(0);
+        // The command is not rate limited and sends its own email.
+        $result = $this->packageManager->transferPackageByInvitation(null, $package, [$limited], byPackagistAdmin: true);
+        self::getEM()->flush();
 
-        // without notifications nothing is mailed, so the rate limit does not apply
-        self::assertTrue($this->packageManager->transferPackage(null, $package, [$alice, $limited], false));
+        self::assertSame([$limited], $result['invited']);
+        self::assertSame([$alice], $result['removalPending']);
+        $this->assertEmailCount(0);
+        self::assertSame('20', self::redisCache()->get('maintainer-add:user:'.$limited->getId()));
+
+        $invitation = self::getEM()->getRepository(MaintainerInvitation::class)->findOneByPackageAndUser($package, $limited);
+        self::assertNotNull($invitation);
+        self::assertTrue($invitation->invitedByPackagistAdmin);
+
+        $this->packageManager->acceptMaintainerInvitation($invitation);
+        self::getEM()->flush();
+
+        self::assertSame([$limited], array_values($package->getMaintainers()->toArray()));
+        $record = self::getEM()->getRepository(AuditRecord::class)->findOneBy(['type' => AuditLogEventType::PackageTransferred->value, 'packageId' => $package->getId()]);
+        self::assertNotNull($record);
+        self::assertSame(['id' => $limited->getId(), 'username' => 'limited'], $record->attributes['actor']);
+        self::assertSame('packagist-admin', $record->attributes['invited_by']);
     }
 
-    public function testTransferPackageCountsTowardsTheRateLimit(): void
+    public function testTransferPackageByInvitationWithoutAUserNeedsTheAdminFlag(): void
     {
         $alice = self::createUser('alice', 'alice@example.org');
         $bob = self::createUser('bob', 'bob@example.org');
         $package = self::createPackage('vendor/package', 'https://github.com/vendor/package', maintainers: [$alice]);
         $this->store($alice, $bob, $package);
 
-        self::assertTrue($this->packageManager->transferPackage($alice, $package, [$alice, $bob], true));
-
-        self::assertSame('1', self::redisCache()->get('maintainer-add:user:'.$bob->getId()));
-        self::assertNull(self::redisCache()->get('maintainer-add:user:'.$alice->getId()));
+        $this->expectException(\LogicException::class);
+        $this->packageManager->transferPackageByInvitation(null, $package, [$bob]);
     }
 
-    public function testTransferPackageWithSameMaintainersDoesNothing(): void
+    public function testAcceptMaintainerInvitationFailsWhenTheInviterIsDeleted(): void
     {
         $alice = self::createUser('alice', 'alice@example.org');
         $bob = self::createUser('bob', 'bob@example.org');
-        $this->store($alice, $bob);
-
-        $package = self::createPackage('vendor/package', 'https://github.com/vendor/package', maintainers: [$bob, $alice]);
-        $this->store($package);
-
-        $result = $this->packageManager->transferPackage(null, $package, [$alice, $bob], false);
+        $deleted = self::createUser('deleted', 'deleted@example.org');
+        $package = self::createPackage('vendor/package', 'https://github.com/vendor/package', maintainers: [$alice]);
+        $this->store($alice, $bob, $deleted, $package, new MaintainerInvitation($package, $bob, $deleted));
 
         $em = self::getEM();
+        $em->remove($deleted);
         $em->flush();
         $em->clear();
 
-        $this->assertFalse($result);
+        $invitation = $em->getRepository(MaintainerInvitation::class)->findOneBy(['user' => $bob->getId()]);
+        self::assertNotNull($invitation);
+        self::assertNull($invitation->invitedBy);
+        self::assertFalse($invitation->invitedByPackagistAdmin);
 
-        $record = $em->getRepository(AuditRecord::class)->findOneBy([
-            'type' => AuditLogEventType::PackageTransferred->value,
-            'packageId' => $package->getId(),
-        ]);
+        $this->expectException(MaintainerChangeException::class);
+        $this->expectExceptionMessage('This invitation is no longer valid');
+        $this->packageManager->acceptMaintainerInvitation($invitation);
+    }
 
-        $this->assertNull($record, 'No audit record should be created when maintainers are the same');
+    public function testSendMaintainerInvitationsEmailSendsOneEmailForManyPackages(): void
+    {
+        $alice = self::createUser('alice', 'alice@example.org');
+        $bob = self::createUser('bob', 'bob@example.org');
+        $first = self::createPackage('vendor/first', 'https://github.com/vendor/first', maintainers: [$alice]);
+        $second = self::createPackage('vendor/second', 'https://github.com/vendor/second', maintainers: [$alice]);
+        $invitations = [new MaintainerInvitation($second, $bob, null, invitedByPackagistAdmin: true), new MaintainerInvitation($first, $bob, null, invitedByPackagistAdmin: true)];
+        $this->store($alice, $bob, $first, $second, ...$invitations);
+
+        self::assertTrue($this->packageManager->sendMaintainerInvitationsEmail($bob, $invitations));
+
+        $this->assertEmailCount(1);
+        $email = $this->getMailerMessage(0);
+        self::assertNotNull($email);
+        $this->assertEmailHeaderSame($email, 'To', 'bob@example.org');
+        $this->assertEmailHeaderSame($email, 'Subject', 'You have been invited to maintain 2 packages');
+        $this->assertEmailTextBodyContains($email, "- vendor/first\n- vendor/second");
+        $this->assertEmailTextBodyContains($email, '/profile/');
     }
 
     /**
      * @param array<string> $oldMaintainers
      * @param array<string> $newMaintainers
      */
-    private function assertAuditLogWasCreated(Package $package, array $oldMaintainers, array $newMaintainers): void
+    private function assertAuditLogWasCreated(Package $package, array $oldMaintainers, array $newMaintainers, ?User $actor = null): void
     {
         $record = self::getEM()->getRepository(AuditRecord::class)->findOneBy([
             'type' => AuditLogEventType::PackageTransferred->value,
             'packageId' => $package->getId(),
-            'actorId' => null,
+            'actorId' => $actor?->getId(),
         ]);
 
         $this->assertNotNull($record, 'Audit record should be created for package transfer');

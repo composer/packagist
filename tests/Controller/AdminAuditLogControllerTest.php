@@ -13,6 +13,7 @@
 namespace App\Tests\Controller;
 
 use App\Entity\AuditRecord;
+use App\Entity\MaintainerInvitation;
 use App\Entity\User;
 use App\Log\AuditLogEventType;
 use App\Service\IpGeolocator;
@@ -234,6 +235,36 @@ class AdminAuditLogControllerTest extends IntegrationTestCase
         $crawler = $this->client->request('GET', '/admin/audit-log?'.http_build_query(['user' => 'nobody']));
         static::assertResponseIsSuccessful();
         static::assertCount(0, $crawler->filter('[data-test=log-type]'));
+    }
+
+    public function testAcceptedTransferIsShownAndFoundByTheInvitingUser(): void
+    {
+        $auditor = self::createUser('auditor', 'auditor@example.com', roles: ['ROLE_AUDITOR']);
+        $anna = self::createUser('anna', 'anna@example.org');
+        $ben = self::createUser('ben', 'ben@example.org');
+        $package = self::createPackage('acme/billing', 'https://github.com/acme/billing', maintainers: [$anna]);
+        $this->store($auditor, $anna, $ben, $package);
+        $invitation = new MaintainerInvitation($package, $ben, $anna);
+        $this->store(
+            AuditRecord::maintainerInvited($package, $ben, $anna),
+            AuditRecord::maintainerAdded($package, $ben, $ben, $invitation),
+            AuditRecord::packageTransferred($package, $ben, [$anna], [$ben], $invitation),
+        );
+
+        $this->client->loginUser($auditor);
+        $crawler = $this->client->request('GET', '/admin/audit-log?'.http_build_query(['actor' => 'anna']));
+        static::assertResponseIsSuccessful();
+
+        $details = [];
+        foreach ($crawler->filter('[data-test=log-type]') as $i => $type) {
+            $details[trim($type->textContent)] = $crawler->filter('td.audit-log-details')->eq($i)->text();
+        }
+        static::assertArrayHasKey('Maintainer invited', $details);
+        static::assertStringNotContainsString('Invited by:', $details['Maintainer invited']);
+        static::assertArrayHasKey('Maintainer added', $details);
+        static::assertStringContainsString('Invited by: anna', $details['Maintainer added']);
+        static::assertArrayHasKey('Package transferred', $details);
+        static::assertStringContainsString('Invited by: anna', $details['Package transferred']);
     }
 
     public static function filterProvider(): iterable

@@ -17,7 +17,7 @@ namespace App\Log;
  * audit log.
  *
  *  - `user`: the person the event is about, including the maintainers of a transfer.
- *  - `actor`: the person who did it.
+ *  - `actor`: the person who did it. For an accepted invitation, also the person who sent it.
  *
  * Values must be max 16 chars long.
  */

@@ -1,0 +1,11 @@
+{% set invitationToken = csrf_token('maintainer_invitation') %}
+<div class="btn-toolbar gap-2">
+    <form action="{{ path('maintainer_invitation_accept', { name: package.name }) }}" method="POST">
+        <input type="hidden" name="token" value="{{ invitationToken }}" />
+        <button class="btn btn-primary" type="submit">Accept invitation</button>
+    </form>
+    <form action="{{ path('maintainer_invitation_decline', { name: package.name }) }}" method="POST">
+        <input type="hidden" name="token" value="{{ invitationToken }}" />
+        <button class="btn btn-secondary" type="submit">Decline</button>
+    </form>
+</div>

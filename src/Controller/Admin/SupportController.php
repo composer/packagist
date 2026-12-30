@@ -13,6 +13,7 @@
 namespace App\Controller\Admin;
 
 use App\Controller\Controller;
+use App\Entity\MaintainerInvitation;
 use App\Entity\Package;
 use App\Entity\PackageFreezeReason;
 use App\Entity\SupportRequest;
@@ -336,27 +337,48 @@ class SupportController extends Controller
         // The same gate the package page's transfer form uses, asked of this admin and this package.
         $this->denyAccessUnlessGranted(PackageActions::TransferPackage->value, $package);
 
+        // Current maintainers can cancel the invitation until it is accepted. With
+        // removeCurrentMaintainersNow, the admin removes them first.
+        $removeCurrentMaintainersNow = $req->request->getBoolean('removeCurrentMaintainersNow');
+        $openInvitation = $this->getEM()->getRepository(MaintainerInvitation::class)->findOneByPackageAndUser($package, $request->user);
+        $transferAlreadyPending = $openInvitation !== null && $openInvitation->isAcceptable() && $openInvitation->completesTransfer();
         try {
-            $transferred = $packageManager->transferPackage($actor, $package, [$request->user], true);
+            $result = $packageManager->transferPackageByInvitation($actor, $package, [$request->user], $removeCurrentMaintainersNow);
         } catch (MaintainerChangeException $e) {
             $this->addFlash('error', $e->getMessage().'.');
 
             return $redirect;
         }
-        if (!$transferred) {
-            $this->addFlash('warning', $request->user->getUsername().' already maintains '.$name.' alone.');
+
+        $transferStarted = $result['removalPending'] && !$transferAlreadyPending;
+        $nothingChanged = !$result['invited'] && !$result['removed'] && !$result['cancelled'] && !$transferStarted;
+        if ($nothingChanged) {
+            $this->addFlash('warning', $package->isMaintainer($request->user)
+                ? $request->user->getUsername().' already maintains '.$name.' alone.'
+                : $request->user->getUsername().' has already been invited to maintain '.$name.'.');
 
             return $redirect;
         }
 
+        $username = $request->user->getUsername();
+        $note = match (true) {
+            $package->isMaintainer($request->user) => "Transferred {$name} to {$username}.",
+            $result['removalPending'] !== [] => "Invited {$username} to take over {$name}. The current maintainers are removed when {$username} accepts.",
+            $result['removed'] !== [] => "Removed the maintainers of {$name} and invited {$username} to maintain it.",
+            default => "Invited {$username} to maintain {$name}.",
+        };
+
         $em = $this->getEM();
         // On the thread rather than only in audit_log, so the next admin to open the task can see
         // which of the requested packages have already been handed over.
-        $em->persist(SupportRequestMessage::internalNote($request, 'Transferred '.$name.' to '.$request->user->getUsername().'.', $actor));
+        $em->persist(SupportRequestMessage::internalNote($request, $note, $actor));
         $request->touch(new \DateTimeImmutable());
         $em->flush();
+        foreach ($result['invitations'] as $invitation) {
+            $packageManager->sendMaintainerInvitationEmail($invitation);
+        }
 
-        $this->addFlash('success', $name.' transferred to '.$request->user->getUsername().'.');
+        $this->addFlash('success', $note);
 
         return $redirect;
     }
@@ -679,7 +701,7 @@ class SupportController extends Controller
      *
      * @param list<string> $names
      *
-     * @return list<array{name: string, package: Package|null, downloads: int, maintainedByRequester: bool, freezeReason: PackageFreezeReason|null}>
+     * @return list<array{name: string, package: Package|null, downloads: int, maintainedByRequester: bool, requesterInvited: bool, freezeReason: PackageFreezeReason|null}>
      */
     private function resolvePackages(array $names, User $requester, FavoriteManager $favMgr, DownloadManager $dlMgr): array
     {
@@ -703,6 +725,11 @@ class SupportController extends Controller
 
         $metadata = $this->getPackagesMetadata($favMgr, $dlMgr, $found);
 
+        $invitedPackageIds = array_map(
+            static fn (MaintainerInvitation $invitation) => $invitation->package->getId(),
+            $this->getEM()->getRepository(MaintainerInvitation::class)->findActiveByUser($requester),
+        );
+
         $resolved = [];
         foreach ($names as $name) {
             $package = $byName[$name] ?? null;
@@ -711,6 +738,7 @@ class SupportController extends Controller
                 'package' => $package,
                 'downloads' => $package !== null ? ($metadata['downloads'][$package->getId()] ?? 0) : 0,
                 'maintainedByRequester' => $package !== null && $package->isMaintainer($requester),
+                'requesterInvited' => $package !== null && \in_array($package->getId(), $invitedPackageIds, true),
                 'freezeReason' => $package?->getFreezeReason(),
             ];
         }

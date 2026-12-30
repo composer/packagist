@@ -4,6 +4,32 @@
 
 {% block user_content %}
 <section class="col-lg-9">
+    {%- if maintainerInvitations %}
+        <h3 class="font-normal profile-title">Maintainer Invitations</h3>
+        <p>You have been invited to maintain these packages. Accept the selected invitations here, or open a package to see its details or to decline the invitation.</p>
+        <form class="maintainer-invitations-form" action="{{ path('maintainer_invitations_accept') }}" method="POST">
+            <input type="hidden" name="token" value="{{ csrf_token('maintainer_invitation') }}" />
+            <ul class="maintainer-invitations list-unstyled">
+                {% for invitation in maintainerInvitations %}
+                    {# A transfer removes other people, so it is not selected by default. #}
+                    {% set removed = invitation.completesTransfer() ? invitation.package.maintainers|filter(m => m.id in invitation.maintainerIdsToRemove)|map(m => m.username) : [] %}
+                    <li class="form-check">
+                        <input class="form-check-input" type="checkbox" name="invitations[]" value="{{ invitation.id }}" id="maintainer-invitation-{{ invitation.id }}"{% if removed is empty %} checked{% endif %}>
+                        <label class="form-check-label" for="maintainer-invitation-{{ invitation.id }}">{{ invitation.package.name }}</label>
+                        <a href="{{ path('maintainer_invitation_show', { name: invitation.package.name }) }}" class="small">details</a>
+                        <small class="text-muted">expires on {{ invitation.expiresAt|date('Y-m-d', 'UTC') }}</small>
+                        {% if removed is not empty %}
+                            <br><small class="pending-transfer text-muted">Accepting removes the current maintainers: {{ removed|join(', ') }}</small>
+                        {% endif %}
+                    </li>
+                {% endfor %}
+            </ul>
+            <input class="btn btn-primary" type="submit" value="Accept selected invitations" />
+        </form>
+
+        <hr>
+    {%- endif %}
+
     {%- if app.user.apiToken %}
         <h3 class="font-normal profile-title">Your API Tokens</h3>
 

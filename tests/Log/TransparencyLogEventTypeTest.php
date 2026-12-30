@@ -76,6 +76,10 @@ class TransparencyLogEventTypeTest extends TestCase
             // a reset *request* comes from an unauthenticated visitor, so publishing it would leak
             // account existence; only the completed reset is projected
             AuditLogEventType::PasswordResetRequested,
+            // the public log shows a new maintainer only after they accept, so invitations are left out
+            AuditLogEventType::MaintainerInvited,
+            AuditLogEventType::MaintainerInvitationDeclined,
+            AuditLogEventType::MaintainerInvitationCancelled,
             // other out-of-scope domains
             AuditLogEventType::SecurityAdvisoryCreated,
             AuditLogEventType::FilterListEntryAdded,

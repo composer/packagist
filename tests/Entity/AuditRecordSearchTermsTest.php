@@ -14,6 +14,7 @@ namespace App\Tests\Entity;
 
 use App\Audit\UserRegistrationMethod;
 use App\Entity\AuditRecord;
+use App\Entity\MaintainerInvitation;
 use App\Entity\Package;
 use App\Entity\User;
 use App\Tests\Fixtures\Fixtures;
@@ -77,6 +78,26 @@ class AuditRecordSearchTermsTest extends TestCase
 
         $this->assertEqualsCanonicalizing(
             ['package:acme/widget', 'user:maintainer', 'actor:adminuser'],
+            self::flatten($record->getSearchTerms()),
+        );
+    }
+
+    public function testAcceptedInvitationIndexesTheInvitingUserAsActor(): void
+    {
+        $package = self::package('acme/widget', 1);
+        $ben = self::user('Ben', 2);
+
+        $record = AuditRecord::maintainerAdded($package, $ben, $ben, new MaintainerInvitation($package, $ben, self::user('Anna', 3)));
+        $this->assertEqualsCanonicalizing(
+            ['package:acme/widget', 'user:ben', 'actor:ben', 'actor:anna'],
+            self::flatten($record->getSearchTerms()),
+        );
+
+        // the 'packagist-admin' inviter is a string, so it is not indexed
+        $record = AuditRecord::maintainerAdded($package, $ben, $ben, new MaintainerInvitation($package, $ben, null, invitedByPackagistAdmin: true));
+        $this->assertSame('packagist-admin', $record->attributes['invited_by']);
+        $this->assertEqualsCanonicalizing(
+            ['package:acme/widget', 'user:ben', 'actor:ben'],
             self::flatten($record->getSearchTerms()),
         );
     }

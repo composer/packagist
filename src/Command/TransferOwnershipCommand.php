@@ -12,6 +12,7 @@
 
 namespace App\Command;
 
+use App\Entity\MaintainerInvitation;
 use App\Entity\Package;
 use App\Entity\User;
 use App\Model\PackageManager;
@@ -44,7 +45,16 @@ class TransferOwnershipCommand extends Command
                 new InputArgument('vendorOrPackage', InputArgument::REQUIRED, 'Vendor or package name'),
                 new InputArgument('maintainers', InputArgument::IS_ARRAY | InputArgument::REQUIRED, 'The usernames of the new maintainers'),
                 new InputOption('dry-run', null, InputOption::VALUE_NONE, 'Dry run'),
+                new InputOption('remove-current-maintainers-now', null, InputOption::VALUE_NONE, 'Remove the current maintainers now instead of when the first invited user accepts. A package can then have no maintainer until then'),
             ])
+            ->setHelp(<<<'EOT'
+                The new maintainers get an invitation for each package and become maintainers only
+                when they accept it. Each invited user gets one email for all packages.
+
+                Current maintainers who are not in the list are removed:
+                  - now, if at least one current maintainer stays, or with --remove-current-maintainers-now
+                  - otherwise when the first invited user accepts
+                EOT)
         ;
     }
 
@@ -74,7 +84,7 @@ class TransferOwnershipCommand extends Command
         $this->outputPackageTable($output, $packages, $maintainers);
 
         if (!$dryRun) {
-            $this->transferOwnership($packages, $maintainers);
+            $this->transferOwnership($output, $packages, $maintainers, (bool) $input->getOption('remove-current-maintainers-now'));
         }
 
         return Command::SUCCESS;
@@ -161,15 +171,36 @@ class TransferOwnershipCommand extends Command
     }
 
     /**
+     * Invites the new maintainers to each package. Each invited user gets one email for all
+     * packages of this run.
+     *
      * @param Package[] $packages
      * @param User[]    $maintainers
      */
-    private function transferOwnership(array $packages, array $maintainers): void
+    private function transferOwnership(OutputInterface $output, array $packages, array $maintainers, bool $removeCurrentMaintainersNow): void
     {
+        $invitedPackageIds = [];
         foreach ($packages as $package) {
-            $this->packageManager->transferPackage(null, $package, $maintainers, false);
+            $result = $this->packageManager->transferPackageByInvitation(null, $package, array_values($maintainers), $removeCurrentMaintainersNow, byPackagistAdmin: true);
+            foreach ($result['invited'] as $invitee) {
+                $invitedPackageIds[$invitee->getId()][] = $package->getId();
+            }
         }
 
         $this->doctrine->getManager()->flush();
+
+        foreach ($maintainers as $invitee) {
+            if (!isset($invitedPackageIds[$invitee->getId()])) {
+                continue;
+            }
+            $invitations = array_values(array_filter(
+                $this->getEM()->getRepository(MaintainerInvitation::class)->findActiveByUser($invitee),
+                static fn (MaintainerInvitation $invitation) => \in_array($invitation->package->getId(), $invitedPackageIds[$invitee->getId()], true),
+            ));
+            if ($invitations) {
+                $this->packageManager->sendMaintainerInvitationsEmail($invitee, $invitations);
+            }
+            $output->writeln(\sprintf('Invited %s to %d packages', $invitee->getUsername(), \count($invitations)));
+        }
     }
 }

@@ -50,6 +50,7 @@ class TransparencyLogDisplayFactory extends AbstractLogDisplayFactory
                 $attributes['name'],
                 $this->buildActor($attributes['user'] ?? null),
                 $this->buildActor($attributes['actor'] ?? null),
+                invitedBy: isset($attributes['invited_by']) ? $this->buildActor($attributes['invited_by']) : null,
             ),
             TransparencyLogEventType::PackageTransferred => new Event\PackageTransferredDisplay(
                 $entry->type,
@@ -58,6 +59,7 @@ class TransparencyLogDisplayFactory extends AbstractLogDisplayFactory
                 $attributes['previous_maintainers'] ?? [],
                 $attributes['current_maintainers'] ?? [],
                 $this->buildActor($attributes['actor'] ?? null),
+                invitedBy: isset($attributes['invited_by']) ? $this->buildActor($attributes['invited_by']) : null,
             ),
             TransparencyLogEventType::PackageCreated, TransparencyLogEventType::RemoteIdsRecorded, TransparencyLogEventType::PackageUnabandoned, TransparencyLogEventType::PackageUnfrozen => new Event\PackageWithRepositoryDisplay(
                 $entry->type,

@@ -17,6 +17,7 @@ use App\Entity\AuditRecord;
 use App\Entity\Dependent;
 use App\Entity\Download;
 use App\Entity\EmptyReferenceCache;
+use App\Entity\MaintainerInvitation;
 use App\Entity\Package;
 use App\Entity\PackageFreezeReason;
 use App\Entity\PhpStat;
@@ -490,35 +491,201 @@ class PackageManager
         return true;
     }
 
-    /**
-     * @throws MaintainerChangeException
-     */
-    public function addMaintainer(Package $package, User $maintainer, ?User $actor): bool
+    public function sendMaintainerInvitationEmail(MaintainerInvitation $invitation): bool
     {
-        if ($package->isMaintainer($maintainer)) {
-            return false;
+        $package = $invitation->package;
+        $body = $this->twig->render('email/maintainer_invited.txt.twig', [
+            'package_name' => $package->getName(),
+            'invitation_url' => $this->urlGenerator->generate('maintainer_invitation_show', ['name' => $package->getName()], UrlGeneratorInterface::ABSOLUTE_URL),
+            'expires_at' => $invitation->expiresAt,
+        ]);
+
+        return $this->sendEmailToInvitee($invitation->user, 'You have been invited to maintain '.$package->getName(), $body);
+    }
+
+    /**
+     * Sends one email to $invitee for invitations to many packages, for example from
+     * packagist:transfer-ownership. The email links to the profile page, which lists the invitations.
+     *
+     * @param non-empty-list<MaintainerInvitation> $invitations
+     */
+    public function sendMaintainerInvitationsEmail(User $invitee, array $invitations): bool
+    {
+        if (\count($invitations) === 1) {
+            return $this->sendMaintainerInvitationEmail($invitations[0]);
         }
 
-        $this->assertCanAddMaintainers($package->getMaintainers()->count() + 1, [$maintainer], true);
+        $packageNames = array_map(static fn (MaintainerInvitation $invitation) => $invitation->package->getName(), $invitations);
+        sort($packageNames);
+        $body = $this->twig->render('email/maintainer_invited_bulk.txt.twig', [
+            'package_names' => $packageNames,
+            'invitations_url' => $this->urlGenerator->generate('my_profile', [], UrlGeneratorInterface::ABSOLUTE_URL),
+            'expires_at' => min(array_map(static fn (MaintainerInvitation $invitation) => $invitation->expiresAt, $invitations)),
+        ]);
 
-        $package->addMaintainer($maintainer);
-        $this->doctrine->getManager()->persist(AuditRecord::maintainerAdded($package, $maintainer, $actor));
-        $this->notifyNewMaintainer($maintainer, $package);
-        $this->maintainerRateLimiter->recordAddition($maintainer);
+        return $this->sendEmailToInvitee($invitee, 'You have been invited to maintain '.\count($invitations).' packages', $body);
+    }
+
+    private function sendEmailToInvitee(User $invitee, string $subject, string $body): bool
+    {
+        $message = new Email()
+            ->subject($subject)
+            ->from(new Address($this->options['from'], $this->options['fromName']))
+            ->to((string) $invitee->getEmail())
+            ->text($body)
+        ;
+
+        $message->getHeaders()->addTextHeader('X-Auto-Response-Suppress', 'OOF, DR, RN, NRN, AutoReply');
+
+        try {
+            $this->mailer->send($message);
+        } catch (\Symfony\Component\Mailer\Exception\TransportExceptionInterface $e) {
+            $this->logger->error('['.$e::class.'] '.$e->getMessage());
+
+            return false;
+        }
 
         return true;
     }
 
     /**
+     * Invites a user to become a maintainer. Does not send the email. Flush first, then call
+     * sendMaintainerInvitationEmail(), so that no email is sent if saving fails.
+     *
+     * @return ?MaintainerInvitation null if the user already maintains the package or already has an invitation they can accept
+     *
      * @throws MaintainerChangeException
      */
-    public function removeMaintainer(Package $package, User $maintainer, ?User $actor): bool
+    public function inviteMaintainer(Package $package, User $invitee, User $actor): ?MaintainerInvitation
+    {
+        if ($package->isMaintainer($invitee)) {
+            return null;
+        }
+
+        $invitation = $this->getEM()->getRepository(MaintainerInvitation::class)->findOneByPackageAndUser($package, $invitee);
+        if ($invitation?->isAcceptable()) {
+            return null;
+        }
+
+        $this->assertCanAddMaintainers($this->countMaintainersAndOpenInvitations($package) + 1, [$invitee], true);
+
+        return $this->createInvitation($package, $invitee, $actor, false, $invitation);
+    }
+
+    /**
+     * Creates the invitation, or renews $oldInvitation, without checking the limits.
+     *
+     * Invitations from the packagist:transfer-ownership command ($byPackagistAdmin) do not count
+     * for the rate limit.
+     */
+    private function createInvitation(Package $package, User $invitee, ?User $actor, bool $byPackagistAdmin, ?MaintainerInvitation $oldInvitation): MaintainerInvitation
+    {
+        if ($oldInvitation !== null) {
+            $invitation = $oldInvitation;
+            $invitation->renew($actor, $byPackagistAdmin);
+        } else {
+            $invitation = new MaintainerInvitation($package, $invitee, $actor, $byPackagistAdmin);
+            $this->getEM()->persist($invitation);
+        }
+        $this->getEM()->persist(AuditRecord::maintainerInvited($package, $invitee, $actor));
+        if (!$byPackagistAdmin) {
+            $this->maintainerRateLimiter->recordAddition($invitee);
+        }
+
+        return $invitation;
+    }
+
+    /**
+     * Makes the invited user a maintainer. The audit records name the invited user as the actor,
+     * because that user accepts in this request. The invited_by attribute names the inviting user.
+     *
+     * @throws MaintainerChangeException
+     */
+    public function acceptMaintainerInvitation(MaintainerInvitation $invitation): void
+    {
+        $package = $invitation->package;
+        $invitee = $invitation->user;
+
+        if ($invitation->isExpired()) {
+            throw new MaintainerChangeException('This invitation has expired, ask a maintainer of '.$package->getName().' to invite you again');
+        }
+        if ($package->getFreezeReason()?->suppressesPackage()) {
+            throw new MaintainerChangeException('This package is frozen, so its maintainers can not change');
+        }
+        if (!$invitation->hasValidInviter()) {
+            throw new MaintainerChangeException('This invitation is no longer valid, ask a maintainer of '.$package->getName().' to invite you again');
+        }
+
+        $toRemove = array_values(array_filter(
+            $package->getMaintainers()->toArray(),
+            static fn (User $user) => \in_array($user->getId(), $invitation->maintainerIdsToRemove, true) && $user->getId() !== $invitee->getId(),
+        ));
+        $previousMaintainers = array_values($package->getMaintainers()->toArray());
+
+        if (!$package->isMaintainer($invitee)) {
+            $this->assertCanAddMaintainers($package->getMaintainers()->count() - \count($toRemove) + 1, [$invitee], false);
+            $package->addMaintainer($invitee);
+            $this->getEM()->persist(AuditRecord::maintainerAdded($package, $invitee, $invitee, $invitation));
+        }
+
+        if ($toRemove) {
+            foreach ($toRemove as $maintainer) {
+                $package->getMaintainers()->removeElement($maintainer);
+                // packagist:transfer-ownership does not email removed maintainers.
+                if (!$invitation->invitedByPackagistAdmin && $invitation->invitedBy?->getId() !== $maintainer->getId()) {
+                    $this->notifyRemovedMaintainer($maintainer, $package);
+                }
+            }
+            // Accepting a transfer creates two log entries: one for the new maintainer (above), and
+            // this one with the maintainers before and after.
+            $this->getEM()->persist(AuditRecord::packageTransferred($package, $invitee, $previousMaintainers, array_values($package->getMaintainers()->toArray()), $invitation));
+        }
+
+        // The first user to accept completes the transfer:
+        //  - Other users invited in the same transfer can still accept. They only join, no one else is removed.
+        //  - The removed maintainers may have invited other users too. Those invitations are cancelled.
+        if ($invitation->completesTransfer()) {
+            $removedIds = array_map(static fn (User $user) => $user->getId(), $toRemove);
+            foreach ($this->getEM()->getRepository(MaintainerInvitation::class)->findByPackage($package) as $other) {
+                if ($other === $invitation || $other->isExpired()) {
+                    continue;
+                }
+                if ($other->completesTransfer()) {
+                    $other->setMaintainersToRemove([]);
+                } elseif ($other->invitedBy !== null && \in_array($other->invitedBy->getId(), $removedIds, true)) {
+                    $this->cancelMaintainerInvitation($other, $invitee);
+                }
+            }
+        }
+
+        $this->getEM()->remove($invitation);
+    }
+
+    public function declineMaintainerInvitation(MaintainerInvitation $invitation): void
+    {
+        $this->getEM()->persist(AuditRecord::maintainerInvitationDeclined($invitation->package, $invitation->user));
+        $this->getEM()->remove($invitation);
+    }
+
+    public function cancelMaintainerInvitation(MaintainerInvitation $invitation, ?User $actor): void
+    {
+        $this->getEM()->persist(AuditRecord::maintainerInvitationCancelled($invitation->package, $invitation->user, $actor));
+        $this->getEM()->remove($invitation);
+    }
+
+    /**
+     * @param bool $allowLastMaintainer true lets an admin remove the last maintainer. The package
+     *                                  then has no maintainer until an invited user accepts.
+     *
+     * @throws MaintainerChangeException
+     */
+    public function removeMaintainer(Package $package, User $maintainer, ?User $actor, bool $allowLastMaintainer = false): bool
     {
         if (!$package->isMaintainer($maintainer)) {
             return false;
         }
 
-        if ($package->getMaintainers()->count() <= 1) {
+        if (!$allowLastMaintainer && $package->getMaintainers()->count() <= 1) {
             throw new MaintainerChangeException('A package must keep at least one maintainer');
         }
 
@@ -528,7 +695,126 @@ class PackageManager
             $this->notifyRemovedMaintainer($maintainer, $package);
         }
 
+        // Cancels the open invitations that the removed maintainer sent, so that they do not let
+        // anyone in later.
+        foreach ($this->getEM()->getRepository(MaintainerInvitation::class)->findByPackage($package) as $invitation) {
+            if (!$invitation->isExpired() && $invitation->invitedBy?->getId() === $maintainer->getId()) {
+                $this->cancelMaintainerInvitation($invitation, $actor);
+            }
+        }
+
         return true;
+    }
+
+    /**
+     * Transfers the package to the users in $newMaintainers:
+     *  - Current maintainers in the list stay.
+     *  - Other users in the list are invited, unless they already have an open invitation.
+     *  - Current maintainers who are not in the list are removed. If none of the current maintainers
+     *    stay, they are removed only when the first invited user accepts.
+     *  - Open invitations for users who are not in the list are cancelled.
+     *
+     * Does not send the emails. Flush first, then call sendMaintainerInvitationEmail() for each
+     * invitation in the result.
+     *
+     * @param ?User       $actor                       null only with $byPackagistAdmin
+     * @param array<User> $newMaintainers
+     * @param bool        $removeCurrentMaintainersNow true removes the maintainers now, also when no
+     *                                                 current maintainer stays. Only admins may use
+     *                                                 it. The package then has no maintainer until
+     *                                                 an invited user accepts.
+     * @param bool        $byPackagistAdmin            true for the packagist:transfer-ownership
+     *                                                 command. Its invitations skip the rate limit,
+     *                                                 and removed maintainers get no email.
+     *
+     * @return array{removed: list<User>, invited: list<User>, invitations: list<MaintainerInvitation>, cancelled: list<User>, removalPending: list<User>}
+     *
+     * @throws MaintainerChangeException
+     */
+    public function transferPackageByInvitation(?User $actor, Package $package, array $newMaintainers, bool $removeCurrentMaintainersNow = false, bool $byPackagistAdmin = false): array
+    {
+        if (($actor === null) !== $byPackagistAdmin) {
+            throw new \LogicException('A transfer needs either an acting user or $byPackagistAdmin');
+        }
+
+        $uniqueMaintainers = [];
+        foreach ($newMaintainers as $user) {
+            $uniqueMaintainers[$user->getId()] = $user;
+        }
+        $newMaintainers = array_values($uniqueMaintainers);
+
+        $oldMaintainers = array_values($package->getMaintainers()->toArray());
+        $oldIds = array_map(static fn (User $user) => $user->getId(), $oldMaintainers);
+        $newIds = array_map(static fn (User $user) => $user->getId(), $newMaintainers);
+
+        $kept = array_values(array_filter($oldMaintainers, static fn (User $user) => \in_array($user->getId(), $newIds, true)));
+        $removed = array_values(array_filter($oldMaintainers, static fn (User $user) => !\in_array($user->getId(), $newIds, true)));
+        $added = array_values(array_filter($newMaintainers, static fn (User $user) => !\in_array($user->getId(), $oldIds, true)));
+
+        $invitations = [];
+        foreach ($this->getEM()->getRepository(MaintainerInvitation::class)->findByPackage($package) as $invitation) {
+            $invitations[$invitation->user->getId()] = $invitation;
+        }
+        $removedIds = array_map(static fn (User $user) => $user->getId(), $removed);
+        // Open invitations stay, except those from a removed maintainer. $actor sends these again.
+        $keptInvitations = [];
+        foreach ($newMaintainers as $user) {
+            $invitation = $invitations[$user->getId()] ?? null;
+            $inviterIsRemoved = \in_array($invitation?->invitedBy?->getId(), $removedIds, true);
+            if ($invitation?->isAcceptable() && !$inviterIsRemoved) {
+                $keptInvitations[$user->getId()] = $invitation;
+            }
+        }
+        $toInvite = array_values(array_filter($added, static fn (User $user) => !isset($keptInvitations[$user->getId()])));
+
+        $this->assertCanAddMaintainers(\count($kept) + \count($keptInvitations) + \count($toInvite), $toInvite, !$byPackagistAdmin);
+
+        $cancelled = [];
+        foreach ($invitations as $invitation) {
+            if (!$invitation->isExpired() && !\in_array($invitation->user->getId(), $newIds, true)) {
+                $this->cancelMaintainerInvitation($invitation, $actor);
+                $cancelled[] = $invitation->user;
+            }
+        }
+
+        // When no current maintainer stays, the removals wait for the first acceptance. The
+        // invitations of this transfer carry the removals, and replace those of an earlier transfer.
+        $removalPending = $kept || $removeCurrentMaintainersNow ? [] : $removed;
+        foreach ($keptInvitations as $invitation) {
+            $invitation->setMaintainersToRemove($removalPending);
+        }
+        $newInvitations = [];
+        foreach ($toInvite as $invitee) {
+            $invitation = $this->createInvitation($package, $invitee, $actor, $byPackagistAdmin, $invitations[$invitee->getId()] ?? null);
+            $invitation->setMaintainersToRemove($removalPending);
+            $newInvitations[] = $invitation;
+        }
+
+        if ($removalPending) {
+            return ['removed' => [], 'invited' => $toInvite, 'invitations' => $newInvitations, 'cancelled' => $cancelled, 'removalPending' => $removalPending];
+        }
+
+        if ($removed) {
+            foreach ($removed as $maintainer) {
+                $package->getMaintainers()->removeElement($maintainer);
+                if (!$byPackagistAdmin && $actor?->getId() !== $maintainer->getId()) {
+                    $this->notifyRemovedMaintainer($maintainer, $package);
+                }
+            }
+            $this->getEM()->persist(AuditRecord::packageTransferred($package, $actor, $oldMaintainers, $kept));
+        }
+
+        return ['removed' => $removed, 'invited' => $toInvite, 'invitations' => $newInvitations, 'cancelled' => $cancelled, 'removalPending' => []];
+    }
+
+    private function countMaintainersAndOpenInvitations(Package $package): int
+    {
+        $openInvitations = array_filter(
+            $this->getEM()->getRepository(MaintainerInvitation::class)->findByPackage($package),
+            static fn (MaintainerInvitation $invitation) => $invitation->isAcceptable(),
+        );
+
+        return $package->getMaintainers()->count() + \count($openInvitations);
     }
 
     /**
@@ -549,47 +835,5 @@ class PackageManager
                 throw new MaintainerAdditionRateLimitedException('Too many maintainer additions, try again later');
             }
         }
-    }
-
-    /**
-     * @param array<User> $newMaintainers
-     *
-     * @throws MaintainerChangeException
-     */
-    public function transferPackage(?User $actor, Package $package, array $newMaintainers, bool $notifyMaintainers): bool
-    {
-        $oldMaintainers = $package->getMaintainers()->toArray();
-        $normalizedOldMaintainers = array_values(array_map(static fn (User $user): int => $user->getId(), $oldMaintainers));
-        sort($normalizedOldMaintainers, \SORT_NUMERIC);
-
-        $normalizedMaintainers = array_values(array_map(static fn (User $user): int => $user->getId(), $newMaintainers));
-        sort($normalizedMaintainers, \SORT_NUMERIC);
-
-        if ($normalizedMaintainers === $normalizedOldMaintainers) {
-            return false;
-        }
-
-        $addedMaintainers = array_filter($newMaintainers, static fn (User $user): bool => !\in_array($user->getId(), $normalizedOldMaintainers, true));
-        $this->assertCanAddMaintainers(\count($newMaintainers), $addedMaintainers, $notifyMaintainers);
-
-        $package->getMaintainers()->clear();
-        foreach ($newMaintainers as $maintainer) {
-            $package->addMaintainer($maintainer);
-        }
-        if ($notifyMaintainers) {
-            foreach ($addedMaintainers as $maintainer) {
-                $this->notifyNewMaintainer($maintainer, $package);
-                $this->maintainerRateLimiter->recordAddition($maintainer);
-            }
-            foreach ($oldMaintainers as $oldMaintainer) {
-                if (!\in_array($oldMaintainer->getId(), $normalizedMaintainers, true) && $actor?->getId() !== $oldMaintainer->getId()) {
-                    $this->notifyRemovedMaintainer($oldMaintainer, $package);
-                }
-            }
-        }
-
-        $this->doctrine->getManager()->persist(AuditRecord::packageTransferred($package, $actor, $oldMaintainers, $newMaintainers));
-
-        return true;
     }
 }

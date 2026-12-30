@@ -138,6 +138,12 @@ class AuditRecord
             $add(AuditLogSearchType::Actor, $actorData['username'] ?? null);
         }
 
+        // Makes the entry findable by the user who sent the invitation, not only by the one who accepted.
+        $inviterData = $this->attributes['invited_by'] ?? null;
+        if (\is_array($inviterData)) {
+            $add(AuditLogSearchType::Actor, $inviterData['username'] ?? null);
+        }
+
         // organizations are searchable by slug only (never the display name); see OrganizationDisplay
         $orgData = $this->attributes['organization'] ?? null;
         if (\is_array($orgData)) {
@@ -444,14 +450,14 @@ class AuditRecord
      * @param User[] $previousMaintainers
      * @param User[] $currentMaintainers
      */
-    public static function packageTransferred(Package $package, ?User $actor, array $previousMaintainers, array $currentMaintainers): self
+    public static function packageTransferred(Package $package, ?User $actor, array $previousMaintainers, array $currentMaintainers, ?MaintainerInvitation $acceptedInvitation = null): self
     {
         $previous = array_values(array_map(self::getUserData(...), $previousMaintainers));
         $current = array_values(array_map(self::getUserData(...), $currentMaintainers));
 
         return new self(
             AuditLogEventType::PackageTransferred,
-            ['name' => $package->getName(), 'actor' => self::getUserData($actor, ActorLabel::PackagistAdmin), 'previous_maintainers' => $previous, 'current_maintainers' => $current],
+            ['name' => $package->getName(), 'actor' => self::getUserData($actor, ActorLabel::PackagistAdmin), 'previous_maintainers' => $previous, 'current_maintainers' => $current] + self::getInviterData($acceptedInvitation),
             $actor?->getId(),
             $package->getVendor(),
             $package->getId()
@@ -523,14 +529,44 @@ class AuditRecord
         );
     }
 
-    public static function maintainerAdded(Package $package, User $maintainer, ?User $actor): self
+    /**
+     * @param ?MaintainerInvitation $acceptedInvitation the invitation that $maintainer accepted. Its inviting user goes into the invited_by attribute.
+     */
+    public static function maintainerAdded(Package $package, User $maintainer, ?User $actor, ?MaintainerInvitation $acceptedInvitation = null): self
     {
-        return new self(AuditLogEventType::MaintainerAdded, ['name' => $package->getName(), 'user' => self::getUserData($maintainer), 'actor' => self::getUserData($actor)], $actor?->getId(), $package->getVendor(), $package->getId(), $maintainer->getId());
+        return new self(AuditLogEventType::MaintainerAdded, ['name' => $package->getName(), 'user' => self::getUserData($maintainer), 'actor' => self::getUserData($actor)] + self::getInviterData($acceptedInvitation), $actor?->getId(), $package->getVendor(), $package->getId(), $maintainer->getId());
+    }
+
+    /**
+     * @return array{}|array{invited_by: array{id: int, username: string}|string}
+     */
+    private static function getInviterData(?MaintainerInvitation $invitation): array
+    {
+        if ($invitation === null) {
+            return [];
+        }
+
+        return ['invited_by' => self::getUserData($invitation->invitedBy, $invitation->invitedByPackagistAdmin ? ActorLabel::PackagistAdmin : ActorLabel::Unknown)];
     }
 
     public static function maintainerRemoved(Package $package, User $maintainer, ?User $actor): self
     {
         return new self(AuditLogEventType::MaintainerRemoved, ['name' => $package->getName(), 'user' => self::getUserData($maintainer), 'actor' => self::getUserData($actor)], $actor?->getId(), $package->getVendor(), $package->getId(), $maintainer->getId());
+    }
+
+    public static function maintainerInvited(Package $package, User $invitee, ?User $actor): self
+    {
+        return new self(AuditLogEventType::MaintainerInvited, ['name' => $package->getName(), 'user' => self::getUserData($invitee), 'actor' => self::getUserData($actor)], $actor?->getId(), $package->getVendor(), $package->getId(), $invitee->getId());
+    }
+
+    public static function maintainerInvitationDeclined(Package $package, User $invitee): self
+    {
+        return new self(AuditLogEventType::MaintainerInvitationDeclined, ['name' => $package->getName(), 'user' => self::getUserData($invitee), 'actor' => self::getUserData($invitee)], $invitee->getId(), $package->getVendor(), $package->getId(), $invitee->getId());
+    }
+
+    public static function maintainerInvitationCancelled(Package $package, User $invitee, ?User $actor): self
+    {
+        return new self(AuditLogEventType::MaintainerInvitationCancelled, ['name' => $package->getName(), 'user' => self::getUserData($invitee), 'actor' => self::getUserData($actor)], $actor?->getId(), $package->getVendor(), $package->getId(), $invitee->getId());
     }
 
     public static function packageAbandoned(Package $package, ?User $actor, ?string $replacementPackage, ?AbandonmentReason $reason = null): self

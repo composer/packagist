@@ -126,7 +126,11 @@ enum TransparencyLogEventType: string implements LogEventType
             AuditLogEventType::OrganizationMemberLeft,
             AuditLogEventType::OrganizationInvitationSent, AuditLogEventType::OrganizationInvitationResent,
             AuditLogEventType::OrganizationInvitationRevoked, AuditLogEventType::OrganizationInvitationAccepted,
-            AuditLogEventType::OrganizationInvitationDeclined, AuditLogEventType::OrganizationInvitationExpired => null,
+            AuditLogEventType::OrganizationInvitationDeclined, AuditLogEventType::OrganizationInvitationExpired,
+            // The invited user has not agreed to anything yet. The public log gets maintainer_added
+            // when the user accepts.
+            AuditLogEventType::MaintainerInvited, AuditLogEventType::MaintainerInvitationDeclined,
+            AuditLogEventType::MaintainerInvitationCancelled => null,
         };
     }
 
