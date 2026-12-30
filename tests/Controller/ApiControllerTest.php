@@ -57,7 +57,7 @@ class ApiControllerTest extends IntegrationTestCase
     }
 
     #[DataProvider('githubApiProvider')]
-    public function testGithubApi($url): void
+    public function testGithubApi(string $url): void
     {
         $user = self::createUser();
         $package = self::createPackage('test/'.bin2hex(random_bytes(10)), $url, maintainers: [$user]);
@@ -262,7 +262,7 @@ class ApiControllerTest extends IntegrationTestCase
         $user = self::createUser();
         $victim = self::createPackage('victim/lib', 'https://github.com/victim/lib', 'github.com/1', [$user]);
         $this->store($user, $victim);
-        self::getContainer()->set('http_client', new MockHttpClient(static fn (string $method, string $url) => match ($url) {
+        self::getContainer()->set('http_client', new MockHttpClient(static fn (string $method, string $url): MockResponse => match ($url) {
             'https://api.github.com/repositories/1' => new MockResponse('{"id":1,"html_url":"https://github.com/victim/lib"}'),
             default => new MockResponse('{"id":2}'),
         }));
@@ -286,7 +286,7 @@ class ApiControllerTest extends IntegrationTestCase
         }
         $devVersion = self::createVersion($package, 'dev-feature');
         $this->store($package, $devVersion);
-        self::getContainer()->set('http_client', new MockHttpClient(static fn (string $method, string $url) => match ($url) {
+        self::getContainer()->set('http_client', new MockHttpClient(static fn (string $method, string $url): MockResponse => match ($url) {
             'https://api.github.com/repositories/1' => new MockResponse('{"id":1,"html_url":"https://github.com/New-Owner/lib","owner":{"id":200}}'),
             default => new MockResponse('', ['http_code' => 404]),
         }));
@@ -323,7 +323,7 @@ class ApiControllerTest extends IntegrationTestCase
 
     private function sendSignedPush(string $body, string $contentType, string $secret, string $query = ''): void
     {
-        VcsRepositoryFactory::$httpDownloaderFactory = static fn () => throw new \RuntimeException('No network in tests');
+        VcsRepositoryFactory::$httpDownloaderFactory = static fn (): never => throw new \RuntimeException('No network in tests');
         // the test client does not parse a raw form body into $_POST as PHP does
         parse_str($contentType === 'application/x-www-form-urlencoded' ? $body : '', $form);
 
@@ -640,7 +640,7 @@ class ApiControllerTest extends IntegrationTestCase
     private function mockGitHubBranchLookups(int $status): void
     {
         $this->gitHubRequests = [];
-        self::getContainer()->set('http_client', new MockHttpClient(function (string $method, string $url) use ($status) {
+        self::getContainer()->set('http_client', new MockHttpClient(function (string $method, string $url) use ($status): MockResponse {
             $this->gitHubRequests[] = $url;
 
             return new MockResponse('{}', ['http_code' => $status]);
@@ -867,7 +867,7 @@ class ApiControllerTest extends IntegrationTestCase
 
     #[Depends('testGitHubFailsWithInvalidCredentials')]
     #[DataProvider('urlProvider')]
-    public function testUrlDetection($endpoint, $url, $expectedOK): void
+    public function testUrlDetection(string $endpoint, string $url, bool $expectedOK): void
     {
         if ($endpoint == 'bitbucket') {
             $canonUrl = substr($url, 0, 1);
@@ -1071,7 +1071,7 @@ class ApiControllerTest extends IntegrationTestCase
     public function testComposerVersionsProxiesUpstream(): void
     {
         $body = '{"stable":[{"path":"/download/2.7.1/composer.phar","version":"2.7.1"}]}';
-        $mockClient = new MockHttpClient(function (string $method, string $url) use ($body) {
+        $mockClient = new MockHttpClient(function (string $method, string $url) use ($body): MockResponse {
             $this->assertSame('GET', $method);
             $this->assertSame('https://getcomposer.org/versions', $url);
 
@@ -1422,7 +1422,7 @@ class ApiControllerTest extends IntegrationTestCase
         $this->requestMaintainers('PUT', '/api/packages/test/frozen/maintainers/newbie');
         self::assertResponseStatusCodeSame(Response::HTTP_FORBIDDEN);
 
-        $maintainers = array_map(static fn (User $user) => $user->getUsername(), $this->reloadPackage($package)->getMaintainers()->toArray());
+        $maintainers = array_map(static fn (User $user): string => $user->getUsername(), $this->reloadPackage($package)->getMaintainers()->toArray());
         self::assertSame(['owner'], array_values($maintainers));
         self::assertCount(2, $this->reloadPackage($frozen)->getMaintainers());
     }

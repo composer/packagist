@@ -37,7 +37,7 @@ class ProfileFormType extends AbstractType
         $builder
             ->add('username', TextType::class, ['label' => 'Username', 'required' => true])
             ->add('email', EmailType::class, ['label' => 'Email'])
-            ->addEventListener(FormEvents::PRE_SET_DATA, static function (FormEvent $event) {
+            ->addEventListener(FormEvents::PRE_SET_DATA, static function (FormEvent $event): void {
                 if (!($user = $event->getData())) {
                     return;
                 }

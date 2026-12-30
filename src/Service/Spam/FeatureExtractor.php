@@ -31,9 +31,9 @@ use Composer\Pcre\Preg;
  */
 class FeatureExtractor
 {
-    private const CHAR_NGRAM_MIN = 3;
-    private const CHAR_NGRAM_MAX = 4;
-    private const MIN_WORD_LENGTH = 2;
+    private const int CHAR_NGRAM_MIN = 3;
+    private const int CHAR_NGRAM_MAX = 4;
+    private const int MIN_WORD_LENGTH = 2;
 
     /**
      * Pass 1 features: package name, description and tags. Always available.

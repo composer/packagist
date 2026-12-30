@@ -156,7 +156,7 @@ class PackageController extends Controller
             $filters = array_filter([
                 'type' => $type,
                 'vendor' => $vendor,
-            ], static fn ($val) => $val !== null);
+            ], static fn (?string $val): bool => $val !== null);
 
             return $this->streamedListResponse(['packages' => self::streamPackages($repo->iteratePackagesWithFields($filters, $fields))]);
         }
@@ -496,7 +496,7 @@ class PackageController extends Controller
                 /* @var Package $package */
                 $trendiness[$package->getId()] = (int) $redis->zscore('downloads:trending', (string) $package->getId());
             }
-            usort($providers, static function (Package $a, Package $b) use ($trendiness) {
+            usort($providers, static function (Package $a, Package $b) use ($trendiness): int {
                 if ($trendiness[$a->getId()] === $trendiness[$b->getId()]) {
                     return strcmp($a->getName(), $b->getName());
                 }
@@ -1355,7 +1355,7 @@ class PackageController extends Controller
             $this->getEM()->flush();
 
             if ($result) {
-                $usernames = array_map(static fn (User $user) => $user->getUsername(), $newMaintainers);
+                $usernames = array_map(static fn (User $user): string => $user->getUsername(), $newMaintainers);
                 $this->addFlash('success', \sprintf('Package has been transferred to %s', implode(', ', $usernames)));
             } else {
                 $this->addFlash('warning', 'Package maintainers are identical and have not been changed');
@@ -1565,7 +1565,7 @@ class PackageController extends Controller
         $versions = $phpStatRepo->getStatVersions($package);
         $defaultVersion = $this->getEM()->getConnection()->fetchOne('SELECT normalizedVersion from package_version WHERE package_id = :id AND defaultBranch = 1', ['id' => $package->getId()]);
 
-        usort($versions, static function ($a, $b) use ($defaultVersion) {
+        usort($versions, static function (array $a, array $b) use ($defaultVersion): int {
             if ($defaultVersion === $a['version'] && $b['depth'] !== PhpStat::DEPTH_PACKAGE) {
                 return -1;
             }
@@ -1709,7 +1709,7 @@ class PackageController extends Controller
             }
         }
 
-        uksort($series, static function ($a, $b) {
+        uksort($series, static function ($a, $b): int {
             if ($a === 'hhvm') {
                 return 1;
             }

@@ -44,13 +44,13 @@ class TransparencyLogProjector
 {
     use \App\Util\DoctrineTrait;
 
-    private const BATCH_SIZE = 500;
+    private const int BATCH_SIZE = 500;
 
     /**
      * A failing record stays queued and is retried next run, so we log it and move on. This many in
      * a row means something bigger is broken, not one bad record, so stop.
      */
-    private const MAX_CONSECUTIVE_FAILURES = 10;
+    private const int MAX_CONSECUTIVE_FAILURES = 10;
 
     public function __construct(
         private ManagerRegistry $doctrine,

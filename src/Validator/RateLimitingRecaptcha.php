@@ -19,10 +19,10 @@ use Symfony\Component\Validator\Constraint;
  */
 class RateLimitingRecaptcha extends Constraint
 {
-    public const INVALID_RECAPTCHA_ERROR = 'invalid-recaptcha';
+    public const string INVALID_RECAPTCHA_ERROR = 'invalid-recaptcha';
 
-    public const INVALID_RECAPTCHA_MESSAGE = 'Invalid ReCaptcha.';
-    public const MISSING_RECAPTCHA_MESSAGE = 'We detected too many failed attempts. Please try again with ReCaptcha.';
+    public const string INVALID_RECAPTCHA_MESSAGE = 'Invalid ReCaptcha.';
+    public const string MISSING_RECAPTCHA_MESSAGE = 'We detected too many failed attempts. Please try again with ReCaptcha.';
 
     // !! Must be set on the InvisibleRecaptchaType options
     // If this is set to true, the RecaptchaHelper::increaseCounter must be called on failure (typically wrong password) to trigger the recaptcha enforcement after X attempts

@@ -29,7 +29,7 @@ use Symfony\Component\Console\Output\OutputInterface;
  */
 class ProjectTransparencyLogCommand extends Command
 {
-    private const DEFAULT_MIN_AGE_SECONDS = 300;
+    private const int DEFAULT_MIN_AGE_SECONDS = 300;
 
     public function __construct(
         private Locker $locker,

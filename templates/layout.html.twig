@@ -100,13 +100,13 @@
                                     <button type="button" class="username-link" title="{{ app.user.username }}" aria-label="{{ 'menu.account_menu'|trans }}: {{ app.user.username }}" aria-expanded="false" aria-controls="nav-user-menu"><span class="icon-user" aria-hidden="true"></span>{{ app.user.username }}</button>
 
                                     <section class="nav-user-menu" id="nav-user-menu">
-                                        {{ knp_menu_render('user_menu', {template: 'menu/nested.html.twig', allow_safe_labels: true, depth: 2, collapsible: 'nav-user-menu'}) }}
+                                        {{ knp_menu_render('user_menu', {template: 'menu/nested.html.twig', depth: 2, collapsible: 'nav-user-menu'}) }}
                                     </section>
                                 </section>
                             </li>
                             <li class="mobile-account-menu d-md-none">
                                 <span class="mobile-account-heading"><span class="icon-user" aria-hidden="true"></span>{{ app.user.username }}</span>
-                                {{ knp_menu_render('user_menu', {template: 'menu/nested.html.twig', allow_safe_labels: true, depth: 2, collapsible: 'mobile-account-menu'}) }}
+                                {{ knp_menu_render('user_menu', {template: 'menu/nested.html.twig', depth: 2, collapsible: 'mobile-account-menu'}) }}
                             </li>
                         {%- else %}
                             <li>

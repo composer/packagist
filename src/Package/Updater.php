@@ -47,6 +47,7 @@ use Composer\IO\ConsoleIO;
 use Composer\IO\IOInterface;
 use Composer\Package\AliasPackage;
 use Composer\Package\CompletePackageInterface;
+use Composer\Package\Version\VersionParser;
 use Composer\Pcre\Preg;
 use Composer\Repository\InvalidRepositoryException;
 use Composer\Repository\Vcs\GitHubDriver;
@@ -117,11 +118,11 @@ class Updater
      * Used after a repo rename/move (CLI --update-source-dist-url, the "Update All" UI button,
      * the Updater following a moved repository, or a GitHub hook for a repository GitHub confirms has moved).
      */
-    public const UPDATE_SOURCE_DIST_URL = 1;
-    public const DELETE_BEFORE = 2;
-    public const FORCE_DUMP = 4;
+    public const int UPDATE_SOURCE_DIST_URL = 1;
+    public const int DELETE_BEFORE = 2;
+    public const int FORCE_DUMP = 4;
 
-    private const SUPPORTED_LINK_TYPES = [
+    private const array SUPPORTED_LINK_TYPES = [
         'require' => [
             'composer-getter' => 'getRequires',
             'getter' => 'getRequire',
@@ -273,7 +274,8 @@ class Updater
         }
 
         $versions = $repository->getPackages();
-        usort($versions, static function ($a, $b) {
+        $unreadVersions = self::getUnreadVersions($repository);
+        usort($versions, static function ($a, $b): int {
             $aVersion = $a->getVersion();
             $bVersion = $b->getVersion();
             if ($aVersion === '9999999-dev' || 'dev-' === substr($aVersion, 0, 4)) {
@@ -312,6 +314,7 @@ class Updater
                 // Source the rows from the DB rather than $package->getVersions() — the in-memory
                 // collection state depends on how the caller loaded the package, and we must not
                 // silently skip removals just because the collection isn't lazy-loaded yet.
+                // Unread versions are wiped too, or the retry would reuse their old metadata from the version cache.
                 /** @var list<Version> $devVersions */
                 $devVersions = $versionRepository->createQueryBuilder('v')
                     ->where('v.package = :package')
@@ -428,6 +431,15 @@ class Updater
                 unset($existingVersions[$result->version]);
             }
 
+            // an unread default branch stays the source, instead of whichever other version was read
+            if ($defaultBranchReference === null) {
+                foreach (array_intersect_key($existingVersions, $unreadVersions) as $version) {
+                    if ($version['defaultBranch'] && $version['softDeletedAt'] === null) {
+                        $dependentSuggesterSource = $version['id'];
+                    }
+                }
+            }
+
             if ($dependentSuggesterSource !== null) {
                 $this->doctrine->getRepository(Dependent::class)->updateDependentSuggesters($package->getId(), $dependentSuggesterSource);
             }
@@ -474,6 +486,16 @@ class Updater
 
                 // Intentionally-pulled versions (admin/maintainer/hidden): leave them as they are.
                 if (!$isAutoOrEmpty) {
+                    continue;
+                }
+
+                // Still upstream but could not be read this time. Only one version may be flagged as default branch.
+                if (isset($unreadVersions[strtolower((string) $version['normalizedVersion'])])) {
+                    if ($version['defaultBranch'] && $defaultBranchReference !== null) {
+                        $em->getConnection()->executeStatement('UPDATE package_version SET defaultBranch = 0 WHERE id = :id', ['id' => $version['id']]);
+                        $dumpableChanged = true;
+                        $committedWrites = true;
+                    }
                     continue;
                 }
 
@@ -595,6 +617,33 @@ class Updater
         }
 
         return $package;
+    }
+
+    /**
+     * Versions which exist upstream but failed to be read, e.g. because of a timeout
+     *
+     * @return array<string, true> keyed by lowercased normalized version
+     */
+    private static function getUnreadVersions(VcsRepository $repository): array
+    {
+        $versionParser = new VersionParser();
+        $unread = [];
+        foreach ($repository->getVersionTransportExceptions() as $type => $exceptions) {
+            foreach ($exceptions as $name => $e) {
+                // a 404 means the composer.json is gone, so the version is too
+                if ($e->getCode() === 404) {
+                    continue;
+                }
+
+                // same normalization as VcsRepository, which only records names it could normalize
+                $version = $type === 'tags'
+                    ? $versionParser->normalize((string) $name)
+                    : str_replace('#', '+', $versionParser->normalizeBranch((string) $name));
+                $unread[strtolower($version)] = true;
+            }
+        }
+
+        return $unread;
     }
 
     /**

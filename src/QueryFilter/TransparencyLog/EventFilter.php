@@ -22,7 +22,7 @@ use Symfony\Component\Uid\Ulid;
  */
 class EventFilter implements QueryFilterInterface
 {
-    private const KEY = 'event';
+    private const string KEY = 'event';
 
     private function __construct(
         private readonly ?Ulid $value,

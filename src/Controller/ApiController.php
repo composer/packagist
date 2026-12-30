@@ -55,9 +55,9 @@ use Symfony\Contracts\HttpClient\HttpClientInterface;
  */
 class ApiController extends Controller
 {
-    private const COMPOSER_VERSIONS_URL = 'https://getcomposer.org/versions';
+    private const string COMPOSER_VERSIONS_URL = 'https://getcomposer.org/versions';
 
-    private const REGEXES = [
+    private const array REGEXES = [
         'gitlab' => '{^(?:ssh://git@|https?://|git://|git@)?(?P<host>[a-z0-9.-]+)(?::[0-9]+/|[:/])(?P<path>[\w.-]+(?:/[\w.-]+?)+)(?:\.git|/)?$}i',
         'any' => '{^(?:ssh://git@|https?://|git://|git@)?(?P<host>[a-z0-9.-]+)(?::[0-9]+/|[:/])(?P<path>[\w.-]+(?:/[\w.-]+?)*)(?:\.git|/)?$}i',
         'bitbucket_push' => '{^(?:https?://|git://|git@)?(?:api\.)?(?P<host>bitbucket\.org)[/:](?P<path>[\w.-]+/[\w.-]+?)(?:\.git)?/?$}i',
@@ -173,7 +173,7 @@ class ApiController extends Controller
      * hook can subscribe to (workflow runs, checks, comments, stars, ...) has nothing to crawl. ping is
      * kept as it is what marks a newly set up hook's package as auto-updated.
      */
-    private const GITHUB_HOOK_EVENTS = ['push', 'create', 'delete', 'release', 'repository', 'ping'];
+    private const array GITHUB_HOOK_EVENTS = ['push', 'create', 'delete', 'release', 'repository', 'ping'];
 
     #[Route(path: '/api/update-package', name: 'generic_postreceive', defaults: ['_format' => 'json'], methods: ['POST'])]
     #[Route(path: '/api/github', name: 'github_postreceive', defaults: ['_format' => 'json'], methods: ['POST'])]
@@ -402,7 +402,7 @@ class ApiController extends Controller
     public function trackDownloadsAction(Request $request, StatsDClient $statsd, string $trustedIpHeader, DownloadManager $downloadManager, VersionIdCache $versionIdCache): JsonResponse
     {
         $contents = json_decode($request->getContent(), true);
-        $invalidInputs = static function ($item) {
+        $invalidInputs = static function ($item): bool {
             return !isset($item['name'], $item['version']);
         };
 
@@ -497,7 +497,7 @@ class ApiController extends Controller
         }
 
         $packagesInput = $request->request->all()['packages'] ?? $request->query->all()['packages'] ?? null;
-        $packageNames = array_filter((array) $packagesInput, static fn ($name) => \is_string($name) && $name !== '');
+        $packageNames = array_filter((array) $packagesInput, static fn ($name): bool => \is_string($name) && $name !== '');
 
         if ((!$request->query->has('updatedSince') && $packagesInput === null) || (!$packageNames && $packagesInput !== null)) {
             return new JsonResponse(['status' => 'error', 'message' => 'Missing array of package names as the "packages" parameter'], Response::HTTP_BAD_REQUEST);
@@ -521,7 +521,7 @@ class ApiController extends Controller
 
         // resolve Package-URL to package names https://github.com/package-url/purl-spec/blob/main/PURL-SPECIFICATION.rst
         $packageNames = array_map(
-            static fn ($name) => Preg::replace('{^pkg:/?/?composer/([^/]+/[^/@?]+).*}', '$1', $name),
+            static fn ($name): string => Preg::replace('{^pkg:/?/?composer/([^/]+/[^/@?]+).*}', '$1', $name),
             $packageNames
         );
 
@@ -795,7 +795,7 @@ class ApiController extends Controller
 
         $packageRepo = $this->getEM()->getRepository(Package::class);
         // the repository at a package's URL may since have been replaced by another one
-        $packages = array_filter($packageRepo->findBy(['repository' => $url]), static fn (Package $package) => '' === $remoteId || null === $package->getRemoteId() || $package->getRemoteId() === $remoteId);
+        $packages = array_filter($packageRepo->findBy(['repository' => $url]), static fn (Package $package): bool => '' === $remoteId || null === $package->getRemoteId() || $package->getRemoteId() === $remoteId);
         $movedPackageIds = null;
 
         // maybe url changed, look up by remoteId

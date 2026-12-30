@@ -126,7 +126,7 @@ class SecurityAdvisoryResolver
         foreach ($groups as $packageGroups) {
             foreach ($packageGroups as $group) {
                 $advisories = $group['advisories'];
-                usort($advisories, static fn (SecurityAdvisory $a, SecurityAdvisory $b) => $a->getId() <=> $b->getId());
+                usort($advisories, static fn (SecurityAdvisory $a, SecurityAdvisory $b): int => $a->getId() <=> $b->getId());
                 [$survivor] = $advisories;
                 $remaining[] = $survivor;
                 $sources = $this->getSourceNames($survivor);
@@ -159,7 +159,7 @@ class SecurityAdvisoryResolver
      */
     private function getSourceNames(SecurityAdvisory $advisory): array
     {
-        return $advisory->getSources()->map(static fn (SecurityAdvisorySource $source) => $source->getSource())->getValues();
+        return $advisory->getSources()->map(static fn (SecurityAdvisorySource $source): string => $source->getSource())->getValues();
     }
 
     /**

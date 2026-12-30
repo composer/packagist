@@ -54,7 +54,7 @@ class V2Dumper
 {
     use DoctrineTrait;
 
-    private const CDN_PURGE_SETTLE_SECONDS = 2;
+    private const int CDN_PURGE_SETTLE_SECONDS = 2;
 
     /** @var list<string> */
     private array $writtenFiles = [];
@@ -206,7 +206,7 @@ class V2Dumper
                 $packages = $this->getEM()->getRepository(Package::class)->getPackagesWithVersions($idBatch);
                 $this->statsd->timing('packagist.metadata_dump.db_time', round((microtime(true) - $hydrateStart) * 1000, 4), tags: ['op' => 'hydrate', 'worker' => (string) $workerId]);
                 unset($idBatch);
-                $packageNames = array_map(static fn (Package $pkg) => $pkg->getName(), $packages);
+                $packageNames = array_map(static fn (Package $pkg): string => $pkg->getName(), $packages);
                 $advisories = $this->getEM()->getRepository(SecurityAdvisory::class)->getAdvisoryIdsAndVersions($packageNames);
                 $filterLists = $this->filterListDumperProvider->getEntriesForDump($packageNames);
 

@@ -86,6 +86,18 @@ class User implements UserInterface, TwoFactorInterface, BackupCodeInterface, Tr
     private bool $enabled = false;
 
     /**
+     * The time when the user confirmed the current address in $email, or null if it is not confirmed.
+     * A change of the address sets it back to null.
+     *
+     * `enabled` is different: it only records that the address used at registration was confirmed.
+     *
+     * The allowed email domains policy of an organization checks $emailVerifiedAt, not `enabled`, so the
+     * policy accepts only an address that is proven to belong to the user.
+     */
+    #[ORM\Column(type: 'datetime_immutable', nullable: true)]
+    private ?\DateTimeImmutable $emailVerifiedAt = null;
+
+    /**
      * Admin-controlled account freeze, independent of the email-confirmation `enabled` flag.
      * If set, the value is the reason the account was frozen; null means not frozen. A frozen
      * account cannot log in, reset its password, authenticate via API token, or be used as a
@@ -350,13 +362,13 @@ class User implements UserInterface, TwoFactorInterface, BackupCodeInterface, Tr
     /** @return list<WebAuthnCredential> */
     public function getWebAuthnCredentials(): array
     {
-        return array_values($this->webAuthnCredentials->filter(static fn (WebAuthnCredential $credential) => $credential->revokedAt === null)->toArray());
+        return array_values($this->webAuthnCredentials->filter(static fn (WebAuthnCredential $credential): bool => $credential->revokedAt === null)->toArray());
     }
 
     public function hasVerifiedHardwareKey(): bool
     {
         // Disabled keys still protect the account until explicitly removed or reset by support
-        return array_any($this->getWebAuthnCredentials(), static fn (WebAuthnCredential $key) => $key->credentialType === CredentialType::VerifiedHardware);
+        return array_any($this->getWebAuthnCredentials(), static fn (WebAuthnCredential $key): bool => $key->credentialType === CredentialType::VerifiedHardware);
     }
 
     public function hasAdvancedAccountProtection(): bool
@@ -607,9 +619,29 @@ class User implements UserInterface, TwoFactorInterface, BackupCodeInterface, Tr
         $this->setEmailCanonical($email);
     }
 
+    public function markEmailVerified(\DateTimeImmutable $verifiedAt): void
+    {
+        $this->emailVerifiedAt = $verifiedAt;
+    }
+
+    public function isEmailVerified(): bool
+    {
+        return $this->emailVerifiedAt !== null;
+    }
+
+    public function getEmailVerifiedAt(): ?\DateTimeImmutable
+    {
+        return $this->emailVerifiedAt;
+    }
+
     public function setEmailCanonical(string $emailCanonical): void
     {
-        $this->emailCanonical = mb_strtolower($emailCanonical);
+        $emailCanonical = mb_strtolower($emailCanonical);
+        if (!isset($this->emailCanonical) || $this->emailCanonical !== $emailCanonical) {
+            $this->emailVerifiedAt = null;
+        }
+
+        $this->emailCanonical = $emailCanonical;
     }
 
     public function setEnabled(bool $boolean): void

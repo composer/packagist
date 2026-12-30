@@ -43,6 +43,7 @@ use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
 use Symfony\Component\HttpKernel\KernelEvents;
+use Symfony\Component\Mime\RawMessage;
 use Symfony\Component\Security\Csrf\TokenStorage\SessionTokenStorage;
 
 class SupportControllerTest extends IntegrationTestCase
@@ -75,6 +76,36 @@ class SupportControllerTest extends IntegrationTestCase
         self::assertResponseIsSuccessful();
         self::assertStringContainsString($transfer->publicId, $html);
         self::assertStringNotContainsString($lostTotp->publicId, $html);
+    }
+
+    public function testAdminMenuShowsNoCountWithoutOpenRequests(): void
+    {
+        $admin = self::createUser('pkgadmin', 'pkgadmin@example.org', roles: ['ROLE_EDIT_PACKAGES']);
+        $this->store($admin);
+
+        $this->client->loginUser($admin);
+        $crawler = $this->client->request('GET', '/admin/support/');
+        $link = $crawler->filter('ul.nav-tabs a[href="/admin/support/"]');
+        self::assertSame('Support', $link->text());
+        self::assertCount(1, $link->filter('span.icon-megaphone[aria-hidden="true"]'));
+        self::assertCount(0, $link->filter('.badge'));
+    }
+
+    public function testAdminMenuShowsTheOpenRequestCount(): void
+    {
+        $admin = self::createUser('pkgadmin', 'pkgadmin@example.org', roles: ['ROLE_EDIT_PACKAGES']);
+        $requester = self::createUser('requester', 'requester@example.org');
+        $otherRequester = self::createUser('other', 'other@example.org');
+        $this->store($admin, $requester, $otherRequester);
+        $this->store(
+            SupportRequest::create($requester, 'Please move it.', new PackageTransferAttributes(['acme/thing'])),
+            SupportRequest::create($otherRequester, 'And this one.', new PackageTransferAttributes(['acme/other'])),
+        );
+
+        $this->client->loginUser($admin);
+        $crawler = $this->client->request('GET', '/admin/support/');
+        self::assertSame('Support 2', $crawler->filter('ul.nav-tabs a[href="/admin/support/"]')->text());
+        self::assertSame('2', $crawler->filter('ul.nav-tabs a[href="/admin/support/"] .badge.bg-warning')->text());
     }
 
     public function testDetailOfAnUnactionableTypeIsDenied(): void
@@ -338,7 +369,7 @@ class SupportControllerTest extends IntegrationTestCase
         $dispatcher = self::getService(EventDispatcherInterface::class);
 
         $failure = new \RuntimeException('Factor removal failed');
-        $fail = static function (SecondFactorsResetEvent $event) use ($failure): void {
+        $fail = static function (SecondFactorsResetEvent $event) use ($failure): never {
             self::assertFalse($event->user->hasSecondFactorAuthenticationEnabled());
             self::getEM()->flush();
 
@@ -589,7 +620,7 @@ class SupportControllerTest extends IntegrationTestCase
         // transferPackage() is called with notifyMaintainers, so the requester hears about it even
         // if the admin never gets round to writing a reply, and the previous maintainer is told too.
         $this->assertEmailCount(2);
-        $recipients = array_map(static fn ($email) => $email->getHeaders()->get('To')?->getBodyAsString(), $this->getMailerMessages());
+        $recipients = array_map(static fn (RawMessage $email) => $email->getHeaders()->get('To')?->getBodyAsString(), $this->getMailerMessages());
         self::assertEqualsCanonicalizing(['requester@example.org', 'goneaway@example.org'], $recipients);
 
         $em = self::getEM();

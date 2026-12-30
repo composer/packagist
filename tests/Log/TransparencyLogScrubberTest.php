@@ -36,19 +36,19 @@ class TransparencyLogScrubberTest extends TestCase
     /**
      * Every value fed into a fixture that must never reach the transparency log includes this marker string
      */
-    private const PRIVATE_MARKER = 'must-not-be-published';
+    private const string PRIVATE_MARKER = 'must-not-be-published';
 
     /**
      * Keys that must never survive scrubbing at any depth.
      */
-    private const PRIVATE_KEYS_AT_ANY_DEPTH = ['email', 'email_from', 'email_to', 'internalReason', 'internalReasonText', 'internal_note'];
+    private const array PRIVATE_KEYS_AT_ANY_DEPTH = ['email', 'email_from', 'email_to', 'internalReason', 'internalReasonText', 'internal_note'];
 
     /**
      * The only keys a scrubbed version_created `metadata` blob may contain, as dotted paths: the
      * artifact identity {@see TransparencyLogScrubber} publishes. Anything else in the blob is
      * free-form publisher content and must not reach the log.
      */
-    private const PUBLISHABLE_METADATA_PATHS = [
+    private const array PUBLISHABLE_METADATA_PATHS = [
         'version_normalized',
         'source.type', 'source.url', 'source.reference',
         'dist.type', 'dist.url', 'dist.reference', 'dist.shasum',
@@ -63,7 +63,7 @@ class TransparencyLogScrubberTest extends TestCase
      *
      * @var array<string, list<string>>
      */
-    private const WITHHELD_ATTRIBUTES = [
+    private const array WITHHELD_ATTRIBUTES = [
         'package_frozen' => ['internalReason'],
         'package_deleted' => ['internalReason'],
         'version_soft_deleted' => ['internalReasonText'],
@@ -74,14 +74,14 @@ class TransparencyLogScrubberTest extends TestCase
         'webauthn_credential_disabled' => ['authenticatorDescription', 'credentialId', 'credentialName', 'credentialType', 'reason'],
     ];
 
-    private const PACKAGE_NAME = 'acme/widget';
-    private const REPOSITORY = 'https://github.com/acme/widget';
-    private const VERSION = '1.2.3';
-    private const SOURCE_REFERENCE = 'aaaaaaabbbbbbbcccccccdddddddeeeeeeefffffff';
+    private const string PACKAGE_NAME = 'acme/widget';
+    private const string REPOSITORY = 'https://github.com/acme/widget';
+    private const string VERSION = '1.2.3';
+    private const string SOURCE_REFERENCE = 'aaaaaaabbbbbbbcccccccdddddddeeeeeeefffffff';
 
-    private const MAINTAINER = ['id' => 11, 'username' => 'maintainer'];
-    private const ADMIN = ['id' => 22, 'username' => 'admin'];
-    private const NEW_OWNER = ['id' => 33, 'username' => 'newowner'];
+    private const array MAINTAINER = ['id' => 11, 'username' => 'maintainer'];
+    private const array ADMIN = ['id' => 22, 'username' => 'admin'];
+    private const array NEW_OWNER = ['id' => 33, 'username' => 'newowner'];
 
     public function testAttributesNotOnTheAllowListAreDropped(): void
     {

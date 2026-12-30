@@ -55,7 +55,7 @@ use Twig\Environment;
 class PackageManager
 {
     use DoctrineTrait;
-    private const SECURITY_ADVISORY_CONTACT = 'contact@packagist.org';
+    private const string SECURITY_ADVISORY_CONTACT = 'contact@packagist.org';
 
     public function __construct(
         private ManagerRegistry $doctrine,
@@ -559,17 +559,17 @@ class PackageManager
     public function transferPackage(?User $actor, Package $package, array $newMaintainers, bool $notifyMaintainers): bool
     {
         $oldMaintainers = $package->getMaintainers()->toArray();
-        $normalizedOldMaintainers = array_values(array_map(static fn (User $user) => $user->getId(), $oldMaintainers));
+        $normalizedOldMaintainers = array_values(array_map(static fn (User $user): int => $user->getId(), $oldMaintainers));
         sort($normalizedOldMaintainers, \SORT_NUMERIC);
 
-        $normalizedMaintainers = array_values(array_map(static fn (User $user) => $user->getId(), $newMaintainers));
+        $normalizedMaintainers = array_values(array_map(static fn (User $user): int => $user->getId(), $newMaintainers));
         sort($normalizedMaintainers, \SORT_NUMERIC);
 
         if ($normalizedMaintainers === $normalizedOldMaintainers) {
             return false;
         }
 
-        $addedMaintainers = array_filter($newMaintainers, static fn (User $user) => !\in_array($user->getId(), $normalizedOldMaintainers, true));
+        $addedMaintainers = array_filter($newMaintainers, static fn (User $user): bool => !\in_array($user->getId(), $normalizedOldMaintainers, true));
         $this->assertCanAddMaintainers(\count($newMaintainers), $addedMaintainers, $notifyMaintainers);
 
         $package->getMaintainers()->clear();

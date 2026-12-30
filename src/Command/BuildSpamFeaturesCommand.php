@@ -41,7 +41,7 @@ class BuildSpamFeaturesCommand extends Command
 {
     use DoctrineTrait;
 
-    private const BATCH_SIZE = 500;
+    private const int BATCH_SIZE = 500;
 
     public function __construct(
         private readonly ManagerRegistry $doctrine,

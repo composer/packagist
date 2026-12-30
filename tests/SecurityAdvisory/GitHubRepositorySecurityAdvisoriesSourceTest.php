@@ -59,7 +59,7 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
 
     public function testParsesTheRepositoryAdvisories(): void
     {
-        $client = new MockHttpClient(function (string $method, string $url) {
+        $client = new MockHttpClient(function (string $method, string $url): MockResponse {
             $this->assertSame('GET', $method);
             $this->assertSame('https://api.github.com/repositories/123/security-advisories?sort=updated&direction=desc&per_page=100', $url);
 
@@ -100,7 +100,7 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
     #[DataProviderExternal(GitHubSecurityAdvisoriesSourceTest::class, 'provideAdvisoryRanges')]
     public function testEachAdvisoryRangeUsesItsOwnPatchedVersion(array $ranges, string $expected, ?AdvisoryBlockReason $blockReason = null): void
     {
-        $vulnerabilities = array_map(static fn (array $range) => ['composer', 'acme/forms', $range[0], $range[1]], $ranges);
+        $vulnerabilities = array_map(static fn (array $range): array => ['composer', 'acme/forms', $range[0], $range[1]], $ranges);
         // another package of the same advisory is capped on its own
         $vulnerabilities[] = ['composer', 'acme/actions', '>= 4.0', '4.2.1'];
         $client = new MockHttpClient($this->jsonResponse([
@@ -323,7 +323,7 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
         }
         $listing[] = $this->advisory('GHSA-pppp-pppp-pppp', null, [['composer', 'acme/forms', '< 1.0']]);
 
-        $client = new MockHttpClient(function (string $method, string $url) use ($listing) {
+        $client = new MockHttpClient(function (string $method, string $url) use ($listing): MockResponse {
             $this->assertSame('https://api.github.com/repositories/123/security-advisories?sort=updated&direction=desc&per_page=20', $url);
 
             return $this->jsonResponse(\array_slice($listing, 0, 20));
@@ -376,7 +376,7 @@ class GitHubRepositorySecurityAdvisoriesSourceTest extends TestCase
             'updated_at' => $updatedAt,
             'published_at' => '2026-11-28T21:47:45Z',
             'withdrawn_at' => null,
-            'vulnerabilities' => array_map(static fn (array $vulnerability) => [
+            'vulnerabilities' => array_map(static fn (array $vulnerability): array => [
                 'package' => ['ecosystem' => $vulnerability[0], 'name' => $vulnerability[1]],
                 'vulnerable_version_range' => $vulnerability[2],
                 'patched_versions' => $vulnerability[3] ?? null,

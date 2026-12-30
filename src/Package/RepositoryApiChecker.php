@@ -36,7 +36,7 @@ class RepositoryApiChecker
                 self::GITHUB_REFERENCE_URL,
                 $httpDownloader,
                 // 409 is an empty repo which is about the same for our purposes, 451 a DMCA takedown
-                static fn (TransportException $e) => \in_array($e->getStatusCode(), [404, 409, 451], true)
+                static fn (TransportException $e): bool => \in_array($e->getStatusCode(), [404, 409, 451], true)
                     || ($e->getStatusCode() === 403 && UpdateFailureClassifier::isGitHubAccessBlockedResponse((string) $e->getResponse())),
             );
         }
@@ -47,7 +47,7 @@ class RepositoryApiChecker
                 'https://gitlab.com/api/v4/projects/'.urlencode($match[1]),
                 self::GITLAB_REFERENCE_URL,
                 $httpDownloader,
-                static fn (TransportException $e) => $e->getStatusCode() === 404,
+                static fn (TransportException $e): bool => $e->getStatusCode() === 404,
             );
         }
 
@@ -56,7 +56,7 @@ class RepositoryApiChecker
                 'https://api.bitbucket.org/2.0/repositories/'.$match[1].'/'.$match[2].'?fields=-project',
                 self::BITBUCKET_REFERENCE_URL,
                 $httpDownloader,
-                static fn (TransportException $e) => $e->getStatusCode() === 404,
+                static fn (TransportException $e): bool => $e->getStatusCode() === 404,
             );
         }
 

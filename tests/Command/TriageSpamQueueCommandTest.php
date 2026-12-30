@@ -27,7 +27,7 @@ use Symfony\Component\Console\Tester\CommandTester;
 class TriageSpamQueueCommandTest extends IntegrationTestCase
 {
     // Fixture weights: name token "widget" is strongly safe, "spam" strongly spammy (threshold 0.5).
-    private const FIXTURE = __DIR__.'/../Fixtures/spam-model.json';
+    private const string FIXTURE = __DIR__.'/../Fixtures/spam-model.json';
 
     private function tester(string $modelFile): CommandTester
     {

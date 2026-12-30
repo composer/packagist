@@ -48,9 +48,11 @@ class EmailVerifierTest extends IntegrationTestCase
     {
         $user = $this->createDisabledUser();
 
+        $this->assertFalse($user->isEmailVerified());
         $this->assertTrue($this->emailVerifier->handleEmailConfirmation(Request::create($this->sendConfirmation($user)), $user));
 
         $this->assertTrue($user->isEnabled());
+        $this->assertTrue($user->isEmailVerified());
 
         $em = self::getEM();
         $record = $em->getRepository(AuditRecord::class)->findOneBy(['type' => AuditLogEventType::UserVerified, 'userId' => $user->getId()]);
@@ -67,6 +69,22 @@ class EmailVerifierTest extends IntegrationTestCase
         $this->assertTrue($this->emailVerifier->handleEmailConfirmation(Request::create($signedUrl), $user));
         $this->assertFalse($this->emailVerifier->handleEmailConfirmation(Request::create($signedUrl), $user));
 
+        $records = self::getEM()->getRepository(AuditRecord::class)->findBy(['type' => AuditLogEventType::UserVerified, 'userId' => $user->getId()]);
+        $this->assertCount(1, $records);
+    }
+
+    public function testLinkConfirmsTheAddressOfAnEnabledAccount(): void
+    {
+        // Enabled, but the address is not confirmed, for example after an address change.
+        $user = self::createUser('user', 'user@example.org', emailVerified: false);
+        $this->store($user);
+        $signedUrl = $this->sendConfirmation($user);
+
+        $this->assertTrue($this->emailVerifier->handleEmailConfirmation(Request::create($signedUrl), $user));
+        $this->assertTrue($user->isEnabled());
+        $this->assertTrue($user->isEmailVerified());
+
+        $this->assertFalse($this->emailVerifier->handleEmailConfirmation(Request::create($signedUrl), $user));
         $records = self::getEM()->getRepository(AuditRecord::class)->findBy(['type' => AuditLogEventType::UserVerified, 'userId' => $user->getId()]);
         $this->assertCount(1, $records);
     }
@@ -142,12 +160,70 @@ class EmailVerifierTest extends IntegrationTestCase
         }
     }
 
+    public function testLinkIsRejectedIfAnotherRequestChangesTheEmail(): void
+    {
+        $user = $this->createDisabledUser();
+        $signedUrl = $this->sendConfirmation($user);
+
+        // $user keeps the old address, like a request that loaded it before the change was saved
+        $this->updateRow($user, ['email' => 'changed@example.org', 'email_canonical' => 'changed@example.org']);
+
+        try {
+            $this->emailVerifier->handleEmailConfirmation(Request::create($signedUrl), $user);
+            $this->fail('Expected the link sent to the previous address to be rejected');
+        } catch (UnverifiedSignedUriException) {
+        }
+
+        self::getEM()->clear();
+        $user = self::getEM()->find(User::class, $user->getId());
+        $this->assertNotNull($user);
+        $this->assertSame('changed@example.org', $user->getEmail());
+        $this->assertFalse($user->isEnabled());
+        $this->assertFalse($user->isEmailVerified());
+        $this->assertSame([], self::getEM()->getRepository(AuditRecord::class)->findBy(['type' => AuditLogEventType::UserVerified, 'userId' => $user->getId()]));
+    }
+
+    public function testLinkIsNotUsedTwiceIfAnotherRequestConfirmsTheEmail(): void
+    {
+        $user = $this->createDisabledUser();
+        $signedUrl = $this->sendConfirmation($user);
+
+        $this->updateRow($user, ['enabled' => 1, 'emailVerifiedAt' => '2026-01-01 00:00:00']);
+
+        $this->assertFalse($this->emailVerifier->handleEmailConfirmation(Request::create($signedUrl), $user));
+        $this->assertSame([], self::getEM()->getRepository(AuditRecord::class)->findBy(['type' => AuditLogEventType::UserVerified, 'userId' => $user->getId()]));
+    }
+
+    public function testEmailChangeClearsAConfirmationSavedByAnotherRequest(): void
+    {
+        $user = self::createUser('user', 'user@example.org', emailVerified: false);
+        $this->store($user);
+
+        $this->updateRow($user, ['emailVerifiedAt' => '2026-01-01 00:00:00']);
+        $user->setEmail('changed@example.org');
+        self::getEM()->flush();
+
+        self::getEM()->clear();
+        $user = self::getEM()->find(User::class, $user->getId());
+        $this->assertNotNull($user);
+        $this->assertSame('changed@example.org', $user->getEmail());
+        $this->assertFalse($user->isEmailVerified());
+    }
+
     public function testUnsignedLinkIsRejected(): void
     {
         $user = $this->createDisabledUser();
 
         $this->expectException(UnsignedUriException::class);
         $this->emailVerifier->handleEmailConfirmation(Request::create('https://packagist.org/register/verify?id='.$user->getId()), $user);
+    }
+
+    /**
+     * @param array<string, string|int> $values
+     */
+    private function updateRow(User $user, array $values): void
+    {
+        self::getEM()->getConnection()->update('fos_user', $values, ['id' => $user->getId()]);
     }
 
     private function createDisabledUser(): User

@@ -17,8 +17,8 @@ use Symfony\Component\Validator\Constraint;
 #[\Attribute(\Attribute::TARGET_CLASS)]
 class PopularPackageSafety extends Constraint
 {
-    public const POPULAR_PACKAGE_ERROR = 'popular-package';
-    public const UNKNOWN_POPULARITY_ERROR = 'unknown-popularity';
+    public const string POPULAR_PACKAGE_ERROR = 'popular-package';
+    public const string UNKNOWN_POPULARITY_ERROR = 'unknown-popularity';
 
     // Plain text: the edit page, submitPackage.js and the API escape it differently, so the support
     // link is rendered by package/edit.html.twig instead.

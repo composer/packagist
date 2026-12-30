@@ -179,7 +179,7 @@ class AttestationPolicyTest extends TestCase
         $statement->keyProtection = $protection;
         $repository = $this->createStub(FidoMetadataRepository::class);
         $repository->method('findOneByAAGUID')->willReturn($statement);
-        $repository->method('findStatusReportsByAAGUID')->willReturn(array_map(static fn (string $status) => new StatusReport($status, null, null, null, null, null, null, null), $statuses));
+        $repository->method('findStatusReportsByAAGUID')->willReturn(array_map(static fn (string $status): StatusReport => new StatusReport($status, null, null, null, null, null, null, null), $statuses));
 
         return new AttestationPolicy($repository);
     }

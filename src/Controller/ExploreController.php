@@ -49,7 +49,7 @@ class ExploreController extends Controller
             if ($popularIds) {
                 $popular = $pkgRepo->createQueryBuilder('p')->where('p.id IN (:ids)')->setParameter('ids', $popularIds)
                     ->getQuery()->enableResultCache(900)->getResult();
-                usort($popular, static function ($a, $b) use ($popularIds) {
+                usort($popular, static function ($a, $b) use ($popularIds): int {
                     return array_search($a->getId(), $popularIds) > array_search($b->getId(), $popularIds) ? 1 : -1;
                 });
             }
@@ -88,7 +88,7 @@ class ExploreController extends Controller
             $popular = $this->getEM()->getRepository(Package::class)
                 ->createQueryBuilder('p')->where('p.id IN (:ids)')->setParameter('ids', $popularIds)
                 ->getQuery()->enableResultCache(900)->getResult();
-            usort($popular, static function ($a, $b) use ($popularIds) {
+            usort($popular, static function ($a, $b) use ($popularIds): int {
                 return array_search($a->getId(), $popularIds) > array_search($b->getId(), $popularIds) ? 1 : -1;
             });
 

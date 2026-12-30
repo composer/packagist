@@ -149,7 +149,7 @@ class SecondFactorAuthenticationListenerTest extends TestCase
     {
         return new LoginSuccessEvent(
             $this->createStub(AuthenticatorInterface::class),
-            new SelfValidatingPassport(new UserBadge('alice', fn () => $this->user)),
+            new SelfValidatingPassport(new UserBadge('alice', fn (): User => $this->user)),
             $this->authenticated,
             $this->request,
             null,

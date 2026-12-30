@@ -48,7 +48,7 @@ class TransparencyLogControllerTest extends IntegrationTestCase
         $crawler = $this->client->request('GET', '/transparency-log');
         static::assertResponseIsSuccessful();
 
-        $types = $crawler->filter('[data-test="log-type"]')->each(static fn ($element) => trim($element->text()));
+        $types = $crawler->filter('[data-test="log-type"]')->each(static fn ($element): string => trim($element->text()));
         static::assertContains('Package created', $types);
     }
 
@@ -118,7 +118,7 @@ class TransparencyLogControllerTest extends IntegrationTestCase
         ]));
         static::assertResponseIsSuccessful();
 
-        $links = $crawler->filter('[data-test="log-search-link"]')->each(static fn (Crawler $link) => $link->attr('href'));
+        $links = $crawler->filter('[data-test="log-search-link"]')->each(static fn (Crawler $link): ?string => $link->attr('href'));
         static::assertSame([
             '/transparency-log?package=acme/actor-only',
             '/transparency-log?user_id='.$actorId,
@@ -126,7 +126,7 @@ class TransparencyLogControllerTest extends IntegrationTestCase
 
         $crawler = $this->client->click($crawler->filter('[data-test="log-search-link"]')->eq(1)->link());
         static::assertResponseIsSuccessful();
-        static::assertSame(['Package deleted'], $crawler->filter('[data-test="log-type"]')->each(static fn ($element) => trim($element->text())));
+        static::assertSame(['Package deleted'], $crawler->filter('[data-test="log-type"]')->each(static fn ($element): string => trim($element->text())));
     }
 
     /**
@@ -140,7 +140,7 @@ class TransparencyLogControllerTest extends IntegrationTestCase
         $crawler = $this->client->request('GET', '/transparency-log');
         static::assertResponseIsSuccessful();
 
-        $links = $crawler->filter('[data-test="log-search-link"]')->each(static fn (Crawler $link) => $link->attr('href'));
+        $links = $crawler->filter('[data-test="log-search-link"]')->each(static fn (Crawler $link): ?string => $link->attr('href'));
         static::assertSame(['/transparency-log?package=auto/p1'], $links);
     }
 
@@ -188,7 +188,7 @@ class TransparencyLogControllerTest extends IntegrationTestCase
 
         // The hidden type is dropped from the filter, so this falls back to the unfiltered list, which
         // itself excludes it. The rows are still projected, see TransparencyLogProjectorTest.
-        $types = $crawler->filter('[data-test="log-type"]')->each(static fn ($element) => trim($element->text()));
+        $types = $crawler->filter('[data-test="log-type"]')->each(static fn ($element): string => trim($element->text()));
         static::assertNotContains('Authenticator app removed', $types);
         static::assertNotContains('Passkey or security key added', $types);
         static::assertCount(0, $crawler->filter('option[value="webauthn_credential_added"]'));
@@ -210,7 +210,7 @@ class TransparencyLogControllerTest extends IntegrationTestCase
         static::assertResponseIsSuccessful();
 
         static::assertCount(1, $crawler->filter('[data-test=admin-only-legend]'));
-        $flagged = $crawler->filter('tr.admin-only [data-test="log-type"]')->each(static fn ($element) => trim($element->text()));
+        $flagged = $crawler->filter('tr.admin-only [data-test="log-type"]')->each(static fn ($element): string => trim($element->text()));
         static::assertSame(['Authenticator app removed'], $flagged);
         static::assertGreaterThan(1, $crawler->filter('[data-test="log-type"]')->count());
     }
@@ -265,7 +265,7 @@ class TransparencyLogControllerTest extends IntegrationTestCase
         $crawler = $this->client->request('GET', '/transparency-log?'.http_build_query(['package' => 'acme/gone-log']));
 
         static::assertResponseIsSuccessful();
-        $types = $crawler->filter('[data-test="log-type"]')->each(static fn ($element) => trim($element->text()));
+        $types = $crawler->filter('[data-test="log-type"]')->each(static fn ($element): string => trim($element->text()));
         // Newest first: the whole history of the gone package is still readable, deletion included.
         static::assertSame(['Package deleted', 'Package created'], $types);
     }
@@ -294,7 +294,7 @@ class TransparencyLogControllerTest extends IntegrationTestCase
 
         foreach ([['package' => 'acme/late-log'], ['package' => 'acme/late-log', 'datetime_from' => '2026-01-01T00:00:00']] as $query) {
             $crawler = $this->client->request('GET', '/transparency-log?'.http_build_query($query));
-            $types = $crawler->filter('[data-test="log-type"]')->each(static fn ($element) => trim($element->text()));
+            $types = $crawler->filter('[data-test="log-type"]')->each(static fn ($element): string => trim($element->text()));
             static::assertSame(['Package frozen', 'Package unfrozen', 'Package created'], $types);
         }
     }
@@ -509,7 +509,7 @@ class TransparencyLogControllerTest extends IntegrationTestCase
 
     private function countEmailChanges(Crawler $crawler): int
     {
-        $types = $crawler->filter('[data-test="log-type"]')->each(fn ($element) => trim($element->text()));
+        $types = $crawler->filter('[data-test="log-type"]')->each(fn ($element): string => trim($element->text()));
 
         return \count(array_keys($types, 'Email address changed', true));
     }
@@ -525,7 +525,7 @@ class TransparencyLogControllerTest extends IntegrationTestCase
         $crawler = $this->client->request('GET', '/transparency-log?'.http_build_query(['actor' => 'onlyactor']));
         static::assertResponseIsSuccessful();
 
-        $types = $crawler->filter('[data-test="log-type"]')->each(fn ($element) => trim($element->text()));
+        $types = $crawler->filter('[data-test="log-type"]')->each(fn ($element): string => trim($element->text()));
         static::assertContains('Package deleted', $types);
     }
 
@@ -540,7 +540,7 @@ class TransparencyLogControllerTest extends IntegrationTestCase
         $crawler = $this->client->request('GET', '/transparency-log?'.http_build_query(['user' => 'onlyactor']));
         static::assertResponseIsSuccessful();
 
-        $types = $crawler->filter('[data-test="log-type"]')->each(fn ($element) => trim($element->text()));
+        $types = $crawler->filter('[data-test="log-type"]')->each(fn ($element): string => trim($element->text()));
         static::assertNotContains('Package deleted', $types);
     }
 
@@ -564,7 +564,7 @@ class TransparencyLogControllerTest extends IntegrationTestCase
         $crawler = $this->client->request('GET', '/transparency-log?'.http_build_query(['user' => 'snapshotonly']));
         static::assertResponseIsSuccessful();
 
-        $types = $crawler->filter('[data-test="log-type"]')->each(fn ($element) => trim($element->text()));
+        $types = $crawler->filter('[data-test="log-type"]')->each(fn ($element): string => trim($element->text()));
         static::assertSame(['Package transferred'], $types);
     }
 
@@ -580,7 +580,7 @@ class TransparencyLogControllerTest extends IntegrationTestCase
         static::assertResponseIsSuccessful();
 
         // the maintainer entries of both accounts, and the package created for the first one
-        $types = $crawler->filter('[data-test="log-type"]')->each(fn ($element) => trim($element->text()));
+        $types = $crawler->filter('[data-test="log-type"]')->each(fn ($element): string => trim($element->text()));
         static::assertSame(['Maintainer added', 'Maintainer added', 'Package created'], $types);
     }
 
@@ -674,7 +674,7 @@ class TransparencyLogControllerTest extends IntegrationTestCase
         /** @var \Symfony\Bridge\Doctrine\DataCollector\DoctrineDataCollector $collector */
         $collector = $profile->getCollector('db');
         $sqls = array_column($collector->getQueries()['default'], 'sql');
-        $searchSqls = array_values(array_filter($sqls, static fn (string $sql) => str_starts_with($sql, 'SELECT') && str_contains($sql, ' package_transparency_log_search ')));
+        $searchSqls = array_values(array_filter($sqls, static fn (string $sql): bool => str_starts_with($sql, 'SELECT') && str_contains($sql, ' package_transparency_log_search ')));
         static::assertNotEmpty($searchSqls);
         foreach ($searchSqls as $sql) {
             static::assertSame(1, preg_match('{(?:FROM|JOIN) package_transparency_log_search (\w+)}', $sql, $match));
@@ -700,7 +700,7 @@ class TransparencyLogControllerTest extends IntegrationTestCase
         static::assertNotFalse($profile);
         /** @var \Symfony\Bridge\Doctrine\DataCollector\DoctrineDataCollector $collector */
         $collector = $profile->getCollector('db');
-        $selects = array_filter(array_column($collector->getQueries()['default'], 'sql'), static fn (string $sql) => str_starts_with($sql, 'SELECT'));
+        $selects = array_filter(array_column($collector->getQueries()['default'], 'sql'), static fn (string $sql): bool => str_starts_with($sql, 'SELECT'));
         static::assertNotEmpty($selects);
         foreach ($selects as $sql) {
             static::assertStringNotContainsString('package_transparency_log_search', $sql);
@@ -949,7 +949,7 @@ class TransparencyLogControllerTest extends IntegrationTestCase
         $this->givenLoggedInVisitor();
 
         $crawler = $this->client->request('GET', '/transparency-log?'.http_build_query(['package' => 'other/busy-three']));
-        $link = $crawler->filter('tr')->reduce(fn ($row) => str_contains($row->text(), 'Password changed'))->filter('td.audit-log-datetime a');
+        $link = $crawler->filter('tr')->reduce(fn ($row): bool => str_contains($row->text(), 'Password changed'))->filter('td.audit-log-datetime a');
         static::assertCount(1, $link);
         parse_str((string) parse_url((string) $link->attr('href'), \PHP_URL_QUERY), $query);
         static::assertSame(['datetime_from', 'datetime_to'], array_keys($query));
@@ -1011,7 +1011,7 @@ class TransparencyLogControllerTest extends IntegrationTestCase
 
     private function countPasswordChanges(Crawler $crawler): int
     {
-        $types = $crawler->filter('[data-test="log-type"]')->each(fn ($element) => trim($element->text()));
+        $types = $crawler->filter('[data-test="log-type"]')->each(fn ($element): string => trim($element->text()));
 
         return \count(array_keys($types, 'Password changed', true));
     }

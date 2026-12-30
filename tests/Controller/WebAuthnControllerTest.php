@@ -46,6 +46,7 @@ use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
 use Symfony\Component\Security\Core\Authentication\Token\RememberMeToken;
 use Symfony\Component\Security\Core\Exception\BadCredentialsException;
 use Symfony\Component\Security\Csrf\TokenStorage\SessionTokenStorage;
+use Webauthn\MetadataService\Statement\MetadataStatement;
 use Webauthn\MetadataService\Statement\StatusReport;
 
 class WebAuthnControllerTest extends IntegrationTestCase
@@ -111,7 +112,7 @@ class WebAuthnControllerTest extends IntegrationTestCase
         $this->client->loginUser($user);
 
         $crawler = $this->client->request('GET', '/profile/security');
-        self::assertSelectorTextContains('[aria-labelledby="passkeys-heading"] .badge', 'Enabled');
+        self::assertSelectorTextContains('[aria-labelledby="passkeys-heading"] .badge:not(.badge-beta)', 'Enabled');
         self::assertSelectorExists('nav[aria-label="Account settings"] a[href="/profile/security/keys"]');
         self::assertSame('/profile/security/keys', $crawler->selectLink('View passkeys and security keys')->attr('href'));
     }
@@ -131,7 +132,7 @@ class WebAuthnControllerTest extends IntegrationTestCase
         $this->client->loginUser($viewer);
         $this->client->request('GET', '/users/keys/totp/');
         self::assertResponseIsSuccessful();
-        self::assertSelectorTextContains('[aria-labelledby="passkeys-heading"] .badge', $hasKeys ? 'Enabled' : 'Not set up');
+        self::assertSelectorTextContains('[aria-labelledby="passkeys-heading"] .badge:not(.badge-beta)', $hasKeys ? 'Enabled' : 'Not set up');
         self::assertSelectorNotExists('[aria-labelledby="passkeys-heading"] a');
         self::assertSelectorNotExists('[aria-labelledby="passkeys-heading"] form');
     }
@@ -199,7 +200,7 @@ class WebAuthnControllerTest extends IntegrationTestCase
         self::assertSame('hardware', $audit->attributes['credentialType']);
         self::assertSame('Test hardware key', $audit->attributes['authenticatorDescription']);
         $this->client->request('GET', '/profile/security/keys');
-        self::assertSelectorTextContains('.badge', 'Verified hardware security key');
+        self::assertSelectorTextContains('.badge:not(.badge-beta)', 'Verified hardware security key');
         self::assertSelectorNotExists('.two-factor-backup-code');
         $this->beginLogin();
         $this->finishLoginWithKey();
@@ -457,7 +458,7 @@ class WebAuthnControllerTest extends IntegrationTestCase
             'revoked' => 'REVOKED', 'compromised' => 'ATTESTATION_KEY_COMPROMISE', default => 'FIDO_CERTIFIED',
         };
         $repository = $this->metadata;
-        $repository->method('findOneByAAGUID')->willReturnCallback(function () use ($failure, $statement) {
+        $repository->method('findOneByAAGUID')->willReturnCallback(function () use ($failure, $statement): ?MetadataStatement {
             if ($this->metadataFailure === 'unavailable') {
                 throw new FidoMetadataUnavailableException('The FIDO metadata feed has expired');
             }
@@ -465,7 +466,7 @@ class WebAuthnControllerTest extends IntegrationTestCase
             return $failure === 'unknown' || $this->metadataFailure === 'missing' ? null : $statement;
         });
         $this->metadataStatuses = $statuses ?? ($failure === 'no_status' ? [] : [$status]);
-        $repository->method('findStatusReportsByAAGUID')->willReturnCallback(fn () => array_map(static fn (string $status) => new StatusReport($status, null, null, null, null, null, null, null), $this->metadataStatuses));
+        $repository->method('findStatusReportsByAAGUID')->willReturnCallback(fn (): array => array_map(static fn (string $status): StatusReport => new StatusReport($status, null, null, null, null, null, null, null), $this->metadataStatuses));
     }
 
     #[TestWith(['REVOKED', false])]
@@ -1730,7 +1731,7 @@ class WebAuthnControllerTest extends IntegrationTestCase
         $dispatcher = self::getContainer()->get(EventDispatcherInterface::class);
 
         $failure = new \RuntimeException('Recovery failed');
-        $listener = static function (SecondFactorsResetEvent $event) use ($em, $failure): void {
+        $listener = static function (SecondFactorsResetEvent $event) use ($em, $failure): never {
             self::assertFalse($event->user->hasSecondFactorAuthenticationEnabled());
             self::assertFalse($event->user->isBackupCode('abc12345'));
             $em->flush();

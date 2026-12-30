@@ -44,6 +44,7 @@ class OrganizationControllerTest extends IntegrationTestCase
 
         self::assertResponseIsSuccessful();
         self::assertStringContainsString('ACME Corp', $crawler->filter('.title')->text());
+        self::assertSelectorTextSame('.title .badge-beta', 'Beta');
         $created = $crawler->filter('dd time.js-date');
         self::assertCount(1, $created);
         self::assertMatchesRegularExpression('{^\\d{4}-\\d{2}-\\d{2}$}', $created->text());
@@ -903,7 +904,7 @@ class OrganizationControllerTest extends IntegrationTestCase
         $crawler = $this->client->request('GET', '/organizations/acme/audit-log');
         self::assertResponseIsSuccessful();
 
-        $types = $crawler->filter('[data-test=log-type]')->each(fn ($element) => trim($element->text()));
+        $types = $crawler->filter('[data-test=log-type]')->each(fn ($element): string => trim($element->text()));
         self::assertCount(2, $types, 'Only the two records for this organization should be listed');
     }
 
@@ -923,7 +924,7 @@ class OrganizationControllerTest extends IntegrationTestCase
         $crawler = $this->client->request('GET', '/organizations/acme/audit-log?type[]='.AuditLogEventType::OrganizationNameChanged->value);
         self::assertResponseIsSuccessful();
 
-        $types = $crawler->filter('[data-test=log-type]')->each(fn ($element) => trim($element->text()));
+        $types = $crawler->filter('[data-test=log-type]')->each(fn ($element): string => trim($element->text()));
         self::assertCount(1, $types, 'The type filter should narrow the results to a single record');
     }
 

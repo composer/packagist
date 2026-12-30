@@ -31,15 +31,15 @@ class GitHubRepositorySecurityAdvisoriesSource
     /**
      * All repositories share one source: an advisory is identified by its GHSA id, which is unique across GitHub
      */
-    public const SOURCE_NAME = 'GitHubRepository';
+    public const string SOURCE_NAME = 'GitHubRepository';
 
-    private const MAX_PAGES = 20;
+    private const int MAX_PAGES = 20;
 
     /** Enough to see past the drafts listed before the latest public change, on repositories where the token can see drafts */
-    private const CHANGE_CHECK_PAGE_SIZE = 20;
+    private const int CHANGE_CHECK_PAGE_SIZE = 20;
 
     /** Bump when advisory parsing changes (here or in GitHubSecurityAdvisoriesSource) so stored advisories are fetched again */
-    private const PARSER_VERSION = 6;
+    private const int PARSER_VERSION = 6;
 
     public function __construct(
         #[Autowire(service: 'http_client')]

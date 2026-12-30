@@ -126,9 +126,9 @@ enum PackageFreezeReason: string
 #[PopularPackageSafety(groups: ['Update'])]
 class Package
 {
-    public const AUTO_NONE = 0;
-    public const AUTO_MANUAL_HOOK = 1;
-    public const AUTO_GITHUB_HOOK = 2;
+    public const int AUTO_NONE = 0;
+    public const int AUTO_MANUAL_HOOK = 1;
+    public const int AUTO_GITHUB_HOOK = 2;
 
     public const int MAX_MAINTAINERS = 10;
 
@@ -408,7 +408,7 @@ class Package
 
                 $slice = array_splice($partialVersions, 0, 100);
                 $fullVersions = $versionRepo->refreshVersions($slice);
-                $versionData = $versionRepo->getVersionData(array_map(static function ($v) {
+                $versionData = $versionRepo->getVersionData(array_map(static function (Version $v): int {
                     return $v->getId();
                 }, $fullVersions));
                 $versions = array_merge($versions, $versionRepo->detachToArray($fullVersions, $versionData, $serializeForApi));
@@ -619,7 +619,7 @@ class Package
         $repoUrl = Preg::replace('{^(https://bitbucket.org/[^/]+/[^/]+)/src/[^.]+}i', '$1.git', $repoUrl);
 
         // normalize protocol case
-        $repoUrl = Preg::replaceCallbackStrictGroups('{^(https?|git|svn)://}i', static fn ($match) => strtolower($match[1]).'://', $repoUrl);
+        $repoUrl = Preg::replaceCallbackStrictGroups('{^(https?|git|svn)://}i', static fn ($match): string => strtolower($match[1]).'://', $repoUrl);
 
         return $repoUrl;
     }

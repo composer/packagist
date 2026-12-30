@@ -175,7 +175,7 @@ final class RemoteRepository
      */
     private function fetchCommits(array $commits): void
     {
-        $missing = array_values(array_unique(array_filter($commits, fn ($commit) => !isset($this->objects[$commit]))));
+        $missing = array_values(array_unique(array_filter($commits, fn (string $commit): bool => !isset($this->objects[$commit]))));
         if ($missing === []) {
             return;
         }
@@ -198,7 +198,7 @@ final class RemoteRepository
                     $this->store($this->client->fetch($chunk, true, 'tree:0'));
                 }
                 // tags of trees are filtered out of a shallow tree:0 fetch even though they were wanted
-                $this->fetchByIds(array_values(array_filter($missing, fn ($oid) => !isset($this->objects[$oid]))), 'tree:0');
+                $this->fetchByIds(array_values(array_filter($missing, fn ($oid): bool => !isset($this->objects[$oid]))), 'tree:0');
                 $trees = [];
                 foreach ($missing as $commit) {
                     $object = $this->getStoredObject($commit);

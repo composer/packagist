@@ -31,9 +31,9 @@ use Symfony\Contracts\Service\ResetInterface;
  */
 class GitHubSecurityAdvisoriesSource implements SecurityAdvisorySourceInterface
 {
-    public const SOURCE_NAME = 'GitHub';
+    public const string SOURCE_NAME = 'GitHub';
 
-    public const IGNORE_CVES = [
+    public const array IGNORE_CVES = [
         'CVE-2024-36611', // @see https://phpc.social/@wouterj/113588554019692959
         'CVE-2024-36610', // @see https://phpc.social/@wouterj/113588554019692959
         'CVE-2024-57610', // store.sylius.com issue incorrectly filed as general sylius vulnerability https://github.com/nca785/CVE-2024-57610
@@ -111,7 +111,7 @@ class GitHubSecurityAdvisoriesSource implements SecurityAdvisorySourceInterface
      */
     public static function splitPatchedVersions(?string $patchedVersions): array
     {
-        return array_values(array_filter(array_map(trim(...), explode(',', $patchedVersions ?? '')), static fn (string $version) => '' !== $version));
+        return array_values(array_filter(array_map(trim(...), explode(',', $patchedVersions ?? '')), static fn (string $version): bool => '' !== $version));
     }
 
     private static function joinBranches(string $range): string

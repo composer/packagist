@@ -369,7 +369,7 @@ class Version implements VersionSummary
             ksort($array['support']);
         }
         if (isset($array['php-ext']['configure-options']) && \is_array($array['php-ext']['configure-options'])) {
-            usort($array['php-ext']['configure-options'], static fn ($a, $b) => ($a['name'] ?? '') <=> ($b['name'] ?? ''));
+            usort($array['php-ext']['configure-options'], static fn ($a, $b): int => ($a['name'] ?? '') <=> ($b['name'] ?? ''));
         }
 
         return $array;
@@ -613,7 +613,7 @@ class Version implements VersionSummary
         }
 
         $funding = $this->funding;
-        usort($funding, static function ($a, $b) {
+        usort($funding, static function ($a, $b): int {
             $keyA = ($a['type'] ?? '').($a['url'] ?? '');
             $keyB = ($b['type'] ?? '').($b['url'] ?? '');
 

@@ -43,7 +43,7 @@ class GitHubSecurityAdvisoriesSourceTest extends TestCase
 
     public function testWithoutPagination(): void
     {
-        $responseFactory = function (string $method, string $url, array $options) {
+        $responseFactory = function (string $method, string $url, array $options): MockResponse {
             $this->assertSame('POST', $method);
             $this->assertSame('https://api.github.com/graphql', $url);
             $this->assertSame('{"query":"query{securityVulnerabilities(ecosystem:COMPOSER,first:100){nodes{advisory{summary,permalink,publishedAt,withdrawnAt,severity,identifiers{type,value},references{url}},vulnerableVersionRange,firstPatchedVersion{identifier},package{name}},pageInfo{hasNextPage,endCursor}}}"}', $options['body']);
@@ -106,7 +106,7 @@ class GitHubSecurityAdvisoriesSourceTest extends TestCase
     #[DataProvider('provideAdvisoryRanges')]
     public function testEachAdvisoryRangeUsesItsOwnPatchedVersion(array $ranges, string $expected, ?AdvisoryBlockReason $blockReason = null): void
     {
-        $nodes = array_map(fn (array $range) => $this->graphQlPackageNode('GHSA-aaaa-aaaa-aaaa', 'vendor/package', $range[0], 'CVE-2026-0001', 'Several branches', '2026-12-01T10:00:00Z', patchedVersion: $range[1]), $ranges);
+        $nodes = array_map(fn (array $range): array => $this->graphQlPackageNode('GHSA-aaaa-aaaa-aaaa', 'vendor/package', $range[0], 'CVE-2026-0001', 'Several branches', '2026-12-01T10:00:00Z', patchedVersion: $range[1]), $ranges);
         // another package of the same advisory is capped on its own
         $nodes[] = $this->graphQlPackageNode('GHSA-aaaa-aaaa-aaaa', 'vendor/other', '>= 4.0', 'CVE-2026-0001', 'Several branches', '2026-12-01T10:00:00Z', patchedVersion: '4.2.1');
         $client = new MockHttpClient(new MockResponse(json_encode(['data' => ['securityVulnerabilities' => [
@@ -276,7 +276,7 @@ class GitHubSecurityAdvisoriesSourceTest extends TestCase
             ]);
 
         $counter = 0;
-        $responseFactory = function (string $method, string $url, array $options) use (&$counter) {
+        $responseFactory = function (string $method, string $url, array $options) use (&$counter): MockResponse {
             $this->assertSame('POST', $method);
             $this->assertSame('https://api.github.com/graphql', $url);
 
@@ -333,7 +333,7 @@ class GitHubSecurityAdvisoriesSourceTest extends TestCase
 
     public function testDuplicateCvePerPackage(): void
     {
-        $responseFactory = function (string $method, string $url, array $options) {
+        $responseFactory = function (string $method, string $url, array $options): MockResponse {
             $this->assertSame('POST', $method);
             $this->assertSame('https://api.github.com/graphql', $url);
             $this->assertSame('{"query":"query{securityVulnerabilities(ecosystem:COMPOSER,first:100){nodes{advisory{summary,permalink,publishedAt,withdrawnAt,severity,identifiers{type,value},references{url}},vulnerableVersionRange,firstPatchedVersion{identifier},package{name}},pageInfo{hasNextPage,endCursor}}}"}', $options['body']);
@@ -366,7 +366,7 @@ class GitHubSecurityAdvisoriesSourceTest extends TestCase
 
     public function testWithdrawnAdvisoryIsExcludedButRecorded(): void
     {
-        $responseFactory = fn (string $method, string $url, array $options) => new MockResponse(json_encode([
+        $responseFactory = fn (string $method, string $url, array $options): MockResponse => new MockResponse(json_encode([
             'data' => [
                 'securityVulnerabilities' => [
                     'nodes' => [
@@ -394,7 +394,7 @@ class GitHubSecurityAdvisoriesSourceTest extends TestCase
     public function testWithdrawnAdvisoryDoesNotSuppressLiveAdvisoryForSameCve(): void
     {
         // The withdrawn node is listed before the live node for the same CVE.
-        $responseFactory = fn (string $method, string $url, array $options) => new MockResponse(json_encode([
+        $responseFactory = fn (string $method, string $url, array $options): MockResponse => new MockResponse(json_encode([
             'data' => [
                 'securityVulnerabilities' => [
                     'nodes' => [
@@ -422,7 +422,7 @@ class GitHubSecurityAdvisoriesSourceTest extends TestCase
     public function testSameRemoteIdWithdrawnAndLiveIsTreatedAsLive(): void
     {
         // Same package + GHSA id appears both withdrawn and live; live wins, no removal flagged.
-        $responseFactory = fn (string $method, string $url, array $options) => new MockResponse(json_encode([
+        $responseFactory = fn (string $method, string $url, array $options): MockResponse => new MockResponse(json_encode([
             'data' => [
                 'securityVulnerabilities' => [
                     'nodes' => [
@@ -452,7 +452,7 @@ class GitHubSecurityAdvisoriesSourceTest extends TestCase
         // Drop the GHSA identifier, leaving only the CVE one.
         $node['advisory']['identifiers'] = [['type' => 'CVE', 'value' => 'CVE-2020-25768']];
 
-        $responseFactory = static fn (string $method, string $url, array $options) => new MockResponse(json_encode([
+        $responseFactory = static fn (string $method, string $url, array $options): MockResponse => new MockResponse(json_encode([
             'data' => [
                 'securityVulnerabilities' => [
                     'nodes' => [$node],

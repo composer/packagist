@@ -28,6 +28,18 @@ use Composer\Util\Url;
 final class UpdateFailureClassifier
 {
     private const int MAX_DESCRIPTION_LENGTH = 1000;
+    private const array TEMPORARY_CURL_ERRORS = [
+        \CURLE_COULDNT_RESOLVE_HOST,
+        \CURLE_COULDNT_CONNECT,
+        16, // CURLE_HTTP2
+        \CURLE_PARTIAL_FILE,
+        \CURLE_OPERATION_TIMEDOUT,
+        \CURLE_SSL_CONNECT_ERROR,
+        \CURLE_GOT_NOTHING,
+        \CURLE_SEND_ERROR,
+        \CURLE_RECV_ERROR,
+        92, // CURLE_HTTP2_STREAM
+    ];
     public const string GITHUB_IP_ALLOW_LIST = 'github_api_ip_allow_list';
 
     public static function classify(\Throwable $e): ?UpdateFailureVerdict
@@ -129,6 +141,25 @@ final class UpdateFailureClassifier
         }
 
         return null;
+    }
+
+    /**
+     * Whether the same update is likely to succeed shortly, e.g. during an outage of the host
+     */
+    public static function isTemporary(\Throwable $e): bool
+    {
+        if (!$e instanceof TransportException) {
+            return false;
+        }
+
+        // not getCode(), which GitException defaults to 500
+        $status = $e->getStatusCode();
+        if ($status !== null && $status >= 400) {
+            return $status === 429 || $status >= 500;
+        }
+
+        return Preg::isMatchStrictGroups('{\bcurl error (\d+) while downloading }', $e->getMessage(), $match)
+            && \in_array((int) $match[1], self::TEMPORARY_CURL_ERRORS, true);
     }
 
     /**

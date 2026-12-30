@@ -28,15 +28,15 @@ use Doctrine\ORM\Mapping as ORM;
 #[ORM\Index(name: 'package_id_idx', columns: ['packageId'])]
 class Job
 {
-    public const STATUS_QUEUED = 'queued';
-    public const STATUS_STARTED = 'started';
-    public const STATUS_COMPLETED = 'completed';
-    public const STATUS_PACKAGE_GONE = 'package_gone';
-    public const STATUS_PACKAGE_DELETED = 'package_deleted';
-    public const STATUS_FAILED = 'failed'; // failed in an expected/correct way
-    public const STATUS_ERRORED = 'errored'; // unexpected failure
-    public const STATUS_TIMEOUT = 'timeout'; // job was marked timed out
-    public const STATUS_RESCHEDULE = 'reschedule';
+    public const string STATUS_QUEUED = 'queued';
+    public const string STATUS_STARTED = 'started';
+    public const string STATUS_COMPLETED = 'completed';
+    public const string STATUS_PACKAGE_GONE = 'package_gone';
+    public const string STATUS_PACKAGE_DELETED = 'package_deleted';
+    public const string STATUS_FAILED = 'failed'; // failed in an expected/correct way
+    public const string STATUS_ERRORED = 'errored'; // unexpected failure
+    public const string STATUS_TIMEOUT = 'timeout'; // job was marked timed out
+    public const string STATUS_RESCHEDULE = 'reschedule';
 
     #[ORM\Id]
     #[ORM\Column(type: 'string')]

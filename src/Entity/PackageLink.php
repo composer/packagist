@@ -80,7 +80,7 @@ abstract class PackageLink
         return $this->version;
     }
 
-    public function __toString()
+    public function __toString(): string
     {
         return $this->packageName.' '.$this->packageVersion;
     }

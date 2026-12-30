@@ -15,6 +15,7 @@ namespace App\Entity;
 use App\Security\WebAuthn\CredentialType;
 use Composer\Pcre\Preg;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
+use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\Query;
 use Doctrine\ORM\QueryBuilder;
 use Doctrine\Persistence\ManagerRegistry;
@@ -29,6 +30,22 @@ class UserRepository extends ServiceEntityRepository
     public function __construct(ManagerRegistry $registry)
     {
         parent::__construct($registry, User::class);
+    }
+
+    /**
+     * Enables the account and marks $email as confirmed, but only if it is still the account's address.
+     *
+     * @return bool false if the address has changed or was confirmed already
+     */
+    public function confirmEmail(User $user, string $email, \DateTimeImmutable $verifiedAt): bool
+    {
+        // Compared as binary because the column's collation ignores case and accents
+        return 1 === $this->getEntityManager()->getConnection()->executeStatement(
+            'UPDATE fos_user SET enabled = 1, emailVerifiedAt = :verifiedAt
+            WHERE id = :id AND CAST(email AS BINARY) = CAST(:email AS BINARY) AND (enabled = 0 OR emailVerifiedAt IS NULL)',
+            ['id' => $user->getId(), 'email' => $email, 'verifiedAt' => $verifiedAt],
+            ['verifiedAt' => Types::DATETIME_IMMUTABLE],
+        );
     }
 
     /**

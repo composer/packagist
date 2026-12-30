@@ -90,7 +90,7 @@ final class GitHttpBackendDownloader extends HttpDownloader
     /**
      * @param list<string> $headers
      */
-    private function runBackend(string $url, string $method, ?string $body, array $headers): Response
+    private function runBackend(string $url, string $method, ?string $body, array $headers): CurlResponse
     {
         if (!str_starts_with($url, self::BASE_URL)) {
             throw new \LogicException('Unexpected request to '.$url);

@@ -34,7 +34,7 @@ use Doctrine\ORM\Mapping as ORM;
 #[ORM\Index(name: 'updated_at_idx', columns: ['updatedAt'])]
 class SecurityAdvisory
 {
-    public const PACKAGIST_ORG = 'https://packagist.org';
+    public const string PACKAGIST_ORG = 'https://packagist.org';
 
     #[ORM\Id]
     #[ORM\Column(type: 'integer')]
@@ -121,7 +121,7 @@ class SecurityAdvisory
             $this->updatedAt = $now;
         }
 
-        $allSeverities = $this->sources->map(static fn (SecurityAdvisorySource $source) => $source->getSeverity())->toArray();
+        $allSeverities = $this->sources->map(static fn (SecurityAdvisorySource $source): ?Severity => $source->getSeverity())->toArray();
         if ($advisory->severity && (!$this->severity || !\in_array($this->severity, $allSeverities, true))) {
             $this->updatedAt = $now;
             $this->severity = $advisory->severity;

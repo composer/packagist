@@ -23,9 +23,9 @@ use Predis\Client;
 class DownloadManagerTest extends IntegrationTestCase
 {
     // TEST-NET-3, never a real client address
-    private const IP = '203.0.113.7';
-    private const PKG_A = 999001;
-    private const PKG_B = 999002;
+    private const string IP = '203.0.113.7';
+    private const int PKG_A = 999001;
+    private const int PKG_B = 999002;
 
     private DownloadManager $downloadManager;
     private Client $redis;

@@ -133,10 +133,10 @@ class PackageControllerTest extends IntegrationTestCase
         $crawler = $this->client->request('GET', '/packages/test/pkg');
         self::assertResponseIsSuccessful();
 
-        $notice = $crawler->filter('.alert-danger')->reduce(static fn ($node) => str_contains($node->text(), 'abandoned'));
+        $notice = $crawler->filter('.alert-danger')->reduce(static fn ($node): bool => str_contains($node->text(), 'abandoned'));
         self::assertCount(1, $notice);
         self::assertStringContainsString($replacement, $notice->text());
-        $links = $notice->filter('a')->reduce(static fn ($node) => $node->text() === $replacement);
+        $links = $notice->filter('a')->reduce(static fn ($node): bool => $node->text() === $replacement);
         if ($expectedHref === null) {
             self::assertCount(0, $links);
         } else {
@@ -1145,7 +1145,7 @@ class PackageControllerTest extends IntegrationTestCase
         $builder = new GitRepositoryBuilder($projectRoot.'/work');
         $builder->commit(['composer.json' => '{"name":"test/pkg"}']);
         $builder->publish($projectRoot, 'pkg.git');
-        VcsRepositoryFactory::$httpDownloaderFactory = static fn () => new GitHttpBackendDownloader($projectRoot);
+        VcsRepositoryFactory::$httpDownloaderFactory = static fn (): GitHttpBackendDownloader => new GitHttpBackendDownloader($projectRoot);
 
         $user = self::createUser();
         $package = self::createPackage('test/pkg', 'https://example.com/test/pkg', maintainers: [$user]);
@@ -1193,7 +1193,7 @@ class PackageControllerTest extends IntegrationTestCase
             ])),
             default => new ComposerResponse(['url' => $url], 404, [], '{}'),
         };
-        VcsRepositoryFactory::$httpDownloaderFactory = static fn () => $downloader;
+        VcsRepositoryFactory::$httpDownloaderFactory = static fn (): GitHttpBackendDownloader => $downloader;
 
         $user = self::createUser();
         $package = self::createPackage('test/pkg', 'https://github.com/old/pkg', maintainers: [$user]);
@@ -1480,7 +1480,7 @@ class PackageControllerTest extends IntegrationTestCase
         $package = $em->getRepository(Package::class)->find($package->getId());
         $this->assertNotNull($package);
 
-        $maintainerIds = array_map(static fn (User $user) => $user->getId(), $package->getMaintainers()->toArray());
+        $maintainerIds = array_map(static fn (User $user): int => $user->getId(), $package->getMaintainers()->toArray());
         $this->assertContains($alice->getId(), $maintainerIds);
         $this->assertContains($bob->getId(), $maintainerIds);
         $this->assertNotContains($john->getId(), $maintainerIds);
@@ -1530,7 +1530,7 @@ class PackageControllerTest extends IntegrationTestCase
         $em->clear();
         $reloaded = $em->getRepository(Package::class)->find($package->getId());
         $this->assertNotNull($reloaded);
-        $this->assertSame(['alice'], array_values(array_map(static fn (User $user) => $user->getUsername(), $reloaded->getMaintainers()->toArray())));
+        $this->assertSame(['alice'], array_values(array_map(static fn (User $user): string => $user->getUsername(), $reloaded->getMaintainers()->toArray())));
     }
 
     #[TestWith([null, null, 200])]
@@ -1632,7 +1632,7 @@ class PackageControllerTest extends IntegrationTestCase
     {
         $maintainer = self::createUser('owner', 'owner@example.org');
         $package = self::createPackage('test/pkg', 'https://example.com/test/pkg', maintainers: [$maintainer]);
-        $this->store($maintainer, $package, ...array_map(static fn (int $minor) => self::createVersion($package, '1.'.$minor.'.0'), range(0, 5)));
+        $this->store($maintainer, $package, ...array_map(static fn (int $minor): Version => self::createVersion($package, '1.'.$minor.'.0'), range(0, 5)));
 
         $crawler = $this->client->request('GET', '/packages/test/pkg');
         self::assertSame('/packages/test/pkg/versions.json', $crawler->filter('.versions-filter input')->attr('data-url'));

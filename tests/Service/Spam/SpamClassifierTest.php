@@ -19,10 +19,10 @@ use Psr\Log\NullLogger;
 
 class SpamClassifierTest extends TestCase
 {
-    private const FIXTURE = __DIR__.'/../../Fixtures/spam-model.json';
+    private const string FIXTURE = __DIR__.'/../../Fixtures/spam-model.json';
 
-    private const CLEAN_README = '<p>A great logging library for PHP applications</p>';
-    private const SPAMMY_README = '<p>Best deals <a href="https://casino.example/win">buy now</a></p>';
+    private const string CLEAN_README = '<p>A great logging library for PHP applications</p>';
+    private const string SPAMMY_README = '<p>Best deals <a href="https://casino.example/win">buy now</a></p>';
 
     private function classifier(string $modelFile): SpamClassifier
     {
