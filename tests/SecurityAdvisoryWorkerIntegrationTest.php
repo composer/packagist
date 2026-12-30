@@ -17,6 +17,7 @@ use App\Entity\Job;
 use App\Entity\Package;
 use App\Entity\PackageFreezeReason;
 use App\Entity\SecurityAdvisory;
+use App\Entity\SecurityAdvisoryWithdrawal;
 use App\EventListener\SecurityAdvisoryUpdateListener;
 use App\Log\AuditLogEventType;
 use App\Model\PackageManager;
@@ -125,6 +126,37 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
         $advisories = $this->getEM()->getRepository(SecurityAdvisory::class)->findByPackageName('acme/orphan');
 
         $this->assertSame([], $advisories);
+        $this->assertWithdrawal($withdrawn->getPackagistAdvisoryId(), null);
+    }
+
+    public function testWithdrawnAutomaticallyBlockedAdvisoryLeavesNoWithdrawal(): void
+    {
+        $withdrawn = $this->withdrawBlockedAdvisory(AdvisoryBlockReason::InvalidAffectedVersions->value);
+
+        $this->assertNull($this->getEM()->getRepository(SecurityAdvisoryWithdrawal::class)->find($withdrawn->getPackagistAdvisoryId()));
+    }
+
+    public function testWithdrawnAdminBlockedAdvisoryLeavesAWithdrawal(): void
+    {
+        $withdrawn = $this->withdrawBlockedAdvisory('Spam');
+
+        $this->assertWithdrawal($withdrawn->getPackagistAdvisoryId(), null);
+    }
+
+    public function testAdvisoryPublishedAgainAfterWithdrawalGetsANewId(): void
+    {
+        $withdrawn = new SecurityAdvisory($this->remoteAdvisory('GHSA-back-0000', 'acme/package', 'CVE-2024-30004'), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
+        $this->store($withdrawn);
+        $oldId = $withdrawn->getPackagistAdvisoryId();
+
+        $this->runWorkerWithSource(new RemoteSecurityAdvisoryCollection([], ['acme/package' => ['GHSA-back-0000' => true]]));
+        $this->runWorkerWithSource(new RemoteSecurityAdvisoryCollection([$this->remoteAdvisory('GHSA-back-0000', 'acme/package', 'CVE-2024-30004')]));
+
+        $this->getEM()->clear();
+        $advisories = $this->getEM()->getRepository(SecurityAdvisory::class)->findByPackageName('acme/package');
+        $this->assertCount(1, $advisories);
+        $this->assertNotSame($oldId, $advisories[0]->getPackagistAdvisoryId());
+        $this->assertWithdrawal($oldId, null);
     }
 
     public function testFriendsOfPhpGhsaMergesSeparateGitHubAdvisory(): void
@@ -248,6 +280,28 @@ class SecurityAdvisoryWorkerIntegrationTest extends IntegrationTestCase
         $attributes = json_decode($audit[0]['attributes'], true, flags: \JSON_THROW_ON_ERROR);
         $this->assertSame($advisoryId, $attributes['advisoryId']);
         $this->assertSame($mergedInto, $attributes['mergedInto']);
+        $this->assertWithdrawal($advisoryId, $mergedInto);
+    }
+
+    private function withdrawBlockedAdvisory(string $reason): SecurityAdvisory
+    {
+        $advisory = new SecurityAdvisory($this->remoteAdvisory('GHSA-blkd-0000', 'acme/orphan', 'CVE-2024-30005'), GitHubSecurityAdvisoriesSource::SOURCE_NAME);
+        $advisory->block($reason);
+        $this->store($advisory);
+
+        $this->runWorkerWithSource(new RemoteSecurityAdvisoryCollection([], ['acme/orphan' => ['GHSA-blkd-0000' => true]]));
+
+        $this->getEM()->clear();
+        $this->assertSame([], $this->getEM()->getRepository(SecurityAdvisory::class)->findByPackageName('acme/orphan'));
+
+        return $advisory;
+    }
+
+    private function assertWithdrawal(string $advisoryId, ?string $mergedInto): void
+    {
+        $withdrawal = $this->getEM()->getRepository(SecurityAdvisoryWithdrawal::class)->find($advisoryId);
+        $this->assertNotNull($withdrawal);
+        $this->assertSame($mergedInto, $withdrawal->mergedInto);
     }
 
     public function testRepositoryFetchImportsAdvisoriesForThePackagesItNames(): void

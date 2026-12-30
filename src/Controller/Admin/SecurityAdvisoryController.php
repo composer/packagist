@@ -84,7 +84,7 @@ class SecurityAdvisoryController extends Controller
         }
 
         $advisory->block($reason);
-        $this->save('Security advisory blocked.');
+        $this->save('Security advisory withdrawn.');
 
         return $this->redirectToRoute('view_advisory', ['id' => $id]);
     }
@@ -103,7 +103,7 @@ class SecurityAdvisoryController extends Controller
 
         $automatic = $advisory->isAutomaticallyBlocked();
         $advisory->unblock();
-        $this->save('Security advisory unblocked.'.($automatic ? ' The next sync blocks it again if its source still reports broken data.' : ''));
+        $this->save($automatic ? 'Security advisory unblocked. The next sync blocks it again if its source still reports broken data.' : 'Security advisory restored.');
 
         if ('list' === $request->request->getString('return')) {
             return $this->redirectToRoute('admin_security_advisories');

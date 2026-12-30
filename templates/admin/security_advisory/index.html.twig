@@ -13,7 +13,8 @@
                 <p>
                     Blocked advisories are not published to Composer (metadata and advisory API).
                     Automatic blocks are lifted on the next sync once the source reports valid
-                    affected versions. Blocks an admin set stay until an admin unblocks them.
+                    affected versions. Advisories an admin withdrew stay hidden until an admin restores them,
+                    and are shown as withdrawn on their public page.
                 </p>
             </div>
         </div>
@@ -25,7 +26,7 @@
         <select name="origin" class="form-select w-auto">
             <option value="" {{ filters.origin == '' ? 'selected' : '' }}>Any block</option>
             <option value="automatic" {{ filters.origin == 'automatic' ? 'selected' : '' }}>Automatic</option>
-            <option value="admin" {{ filters.origin == 'admin' ? 'selected' : '' }}>By an admin</option>
+            <option value="admin" {{ filters.origin == 'admin' ? 'selected' : '' }}>Withdrawn by an admin</option>
         </select>
 
         <button type="submit" class="btn btn-secondary">Filter</button>
@@ -65,7 +66,7 @@
                         {% if advisory.automaticallyBlocked %}
                             <span class="badge bg-info">Automatic</span>
                         {% else %}
-                            <span class="badge bg-warning">Admin</span>
+                            <span class="badge bg-warning">Withdrawn</span>
                         {% endif %}
                         {{ advisory.blockedReason }}
                     </td>
@@ -74,7 +75,7 @@
                         <form method="post" action="{{ path('admin_security_advisory_unblock', {id: advisory.packagistAdvisoryId}) }}">
                             <input type="hidden" name="token" value="{{ csrf_token('admin_security_advisory') }}">
                             <input type="hidden" name="return" value="list">
-                            <button type="submit" class="btn btn-primary btn-xs">Unblock</button>
+                            <button type="submit" class="btn btn-primary btn-xs">{{ advisory.automaticallyBlocked ? 'Unblock' : 'Restore' }}</button>
                         </form>
                     </td>
                 </tr>
