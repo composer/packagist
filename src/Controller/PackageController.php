@@ -605,9 +605,7 @@ class PackageController extends Controller
             return $package;
         }
 
-        if ($package->isFrozen() && $package->getFreezeReason()?->suppressesPackage() && !$this->isGranted('ROLE_DISABLE_PACKAGES')) {
-            throw new NotFoundHttpException('This package has been frozen');
-        }
+        $this->denyAccessToSuppressedPackage($package);
 
         $repo = $this->getEM()->getRepository(Package::class);
 
@@ -924,6 +922,7 @@ class PackageController extends Controller
         if ($package instanceof Response) {
             return $package;
         }
+        $this->denyAccessToSuppressedPackage($package);
 
         $versions = $this->getEM()->getRepository(Version::class)->getVersionListForPackage($package);
         $data = [
@@ -947,8 +946,10 @@ class PackageController extends Controller
         }
 
         $response = new JsonResponse(['package' => $data], Response::HTTP_OK);
-        $response->setSharedMaxAge(3600);
-        $response->headers->set(AbstractSessionListener::NO_AUTO_CACHE_CONTROL_HEADER, 'true');
+        if (!self::isSuppressed($package)) {
+            $response->setSharedMaxAge(3600);
+            $response->headers->set(AbstractSessionListener::NO_AUTO_CACHE_CONTROL_HEADER, 'true');
+        }
 
         return $response;
     }
@@ -968,7 +969,10 @@ class PackageController extends Controller
             return new JsonResponse(['status' => 'error', 'message' => 'The version could not be found, it may have been deleted in the meantime? Try reloading the page.'], Response::HTTP_NOT_FOUND);
         }
 
-        if ($version->getDeletionReason() === VersionDeletionReason::Hidden && !$this->isGranted(PackageActions::ViewHiddenVersion->value, $version->getPackage())) {
+        if (
+            !$this->canViewPackage($version->getPackage())
+            || ($version->getDeletionReason() === VersionDeletionReason::Hidden && !$this->isGranted(PackageActions::ViewHiddenVersion->value, $version->getPackage()))
+        ) {
             return new JsonResponse(['status' => 'error', 'message' => 'The version could not be found, it may have been deleted in the meantime? Try reloading the page.'], Response::HTTP_NOT_FOUND);
         }
 
@@ -980,7 +984,7 @@ class PackageController extends Controller
         ]);
 
         // Soft-deleted versions cannot be cached as they render details based on logged in user.
-        if (!$version->isDevelopment() && !$version->isSoftDeleted()) {
+        if (!$version->isDevelopment() && !$version->isSoftDeleted() && !self::isSuppressed($version->getPackage())) {
             $resp->setSharedMaxAge(24 * 3600);
             $resp->headers->set(AbstractSessionListener::NO_AUTO_CACHE_CONTROL_HEADER, 'true');
         }
@@ -1005,7 +1009,7 @@ class PackageController extends Controller
         } catch (NoResultException) {
             return new JsonResponse(['status' => 'error', 'message' => 'Package not found'], Response::HTTP_NOT_FOUND);
         }
-        if ($package->isFrozen() && $package->getFreezeReason()?->suppressesPackage() && !$this->isGranted('ROLE_DISABLE_PACKAGES')) {
+        if (!$this->canViewPackage($package)) {
             return new JsonResponse(['status' => 'error', 'message' => 'Package not found'], Response::HTTP_NOT_FOUND);
         }
 
@@ -1028,7 +1032,7 @@ class PackageController extends Controller
         ]);
         // hidden versions would leak through a shared cache, and users who see them get their own
         // URL (hidden=1) so a cached response without them is never served to them
-        if (!$canViewHidden && !$req->query->has('hidden')) {
+        if (!$canViewHidden && !$req->query->has('hidden') && !self::isSuppressed($package)) {
             $resp->setSharedMaxAge(300);
             $resp->headers->set(AbstractSessionListener::NO_AUTO_CACHE_CONTROL_HEADER, 'true');
         }
@@ -1521,6 +1525,7 @@ class PackageController extends Controller
         if ($package instanceof Response) {
             return $package;
         }
+        $this->denyAccessToSuppressedPackage($package);
 
         $versions = $this->getEM()->getRepository(Version::class)->getVersionListForPackage($package);
         usort($versions, Package::class.'::sortVersions');
@@ -1565,6 +1570,7 @@ class PackageController extends Controller
         if (!Killswitch::isEnabled(Killswitch::DOWNLOADS_ENABLED)) {
             return new Response('This page is temporarily disabled, please come back later.', Response::HTTP_BAD_GATEWAY);
         }
+        $this->denyAccessToSuppressedPackage($package);
 
         $phpStatRepo = $this->getEM()->getRepository(PhpStat::class);
         $versions = $phpStatRepo->getStatVersions($package);
@@ -1645,6 +1651,7 @@ class PackageController extends Controller
         } catch (NoResultException $e) {
             return new JsonResponse(['status' => 'error', 'message' => 'Package not found'], Response::HTTP_NOT_FOUND);
         }
+        $this->denyAccessToSuppressedPackage($package);
 
         if ($from = $req->query->get('from')) {
             try {
@@ -1738,8 +1745,10 @@ class PackageController extends Controller
         }
 
         $response = new JsonResponse($datePoints);
-        $response->setSharedMaxAge(1800);
-        $response->headers->set(AbstractSessionListener::NO_AUTO_CACHE_CONTROL_HEADER, 'true');
+        if (!self::isSuppressed($package)) {
+            $response->setSharedMaxAge(1800);
+            $response->headers->set(AbstractSessionListener::NO_AUTO_CACHE_CONTROL_HEADER, 'true');
+        }
 
         return $response;
     }
@@ -2052,6 +2061,7 @@ class PackageController extends Controller
         if (!Killswitch::isEnabled(Killswitch::DOWNLOADS_ENABLED)) {
             return new JsonResponse(['status' => 'error', 'message' => 'This page is temporarily disabled, please come back later.'], Response::HTTP_BAD_GATEWAY);
         }
+        $this->denyAccessToSuppressedPackage($package);
 
         if ($resp = $this->blockAbusers($req)) {
             return $resp;
@@ -2129,8 +2139,10 @@ class PackageController extends Controller
         $datePoints['values'] = (object) $datePoints['values'];
 
         $response = new JsonResponse($datePoints);
-        $response->setSharedMaxAge(1800);
-        $response->headers->set(AbstractSessionListener::NO_AUTO_CACHE_CONTROL_HEADER, 'true');
+        if (!self::isSuppressed($package)) {
+            $response->setSharedMaxAge(1800);
+            $response->headers->set(AbstractSessionListener::NO_AUTO_CACHE_CONTROL_HEADER, 'true');
+        }
 
         return $response;
     }
@@ -2411,6 +2423,26 @@ class PackageController extends Controller
         }
 
         return new Response($message, $status, $headers);
+    }
+
+    private static function isSuppressed(Package $package): bool
+    {
+        return $package->getFreezeReason()?->suppressesPackage() ?? false;
+    }
+
+    /**
+     * Responses showing a suppressed package to a moderator must not go into a shared cache.
+     */
+    private function canViewPackage(Package $package): bool
+    {
+        return !self::isSuppressed($package) || $this->isGranted('ROLE_DISABLE_PACKAGES');
+    }
+
+    private function denyAccessToSuppressedPackage(Package $package): void
+    {
+        if (!$this->canViewPackage($package)) {
+            throw new NotFoundHttpException('This package has been frozen');
+        }
     }
 
     private function getPackageByName(Request $req, string $name): Package|Response
