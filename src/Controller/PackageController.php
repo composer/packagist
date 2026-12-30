@@ -507,12 +507,15 @@ class PackageController extends Controller
         }
 
         if ($req->getRequestFormat() === 'json') {
+            $meta = $this->getPackagesMetadata($this->favoriteManager, $this->downloadManager, $providers);
             $response = [];
             foreach ($providers as $package) {
                 $response[] = [
                     'name' => $package->getName(),
                     'description' => $package->getDescription(),
                     'type' => $package->getType(),
+                    'downloads' => $meta['downloads'][$package->getId()] ?? 0,
+                    'favers' => $meta['favers'][$package->getId()] ?? 0,
                 ];
             }
 
