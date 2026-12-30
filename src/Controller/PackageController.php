@@ -1251,7 +1251,8 @@ class PackageController extends Controller
             throw $this->createAccessDeniedException();
         }
 
-        if ($advancedAccountProtection->isGrantedOrConfirmable(PackageActions::Delete, $package)) {
+        // the page below is about popular packages, suppressed ones get the package page's 404 instead
+        if ($package->getFreezeReason()?->suppressesPackage() || $advancedAccountProtection->isGrantedOrConfirmable(PackageActions::Delete, $package)) {
             return $this->redirectToRoute('view_package', ['name' => $package->getName()]);
         }
 

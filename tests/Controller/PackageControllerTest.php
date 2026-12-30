@@ -1470,6 +1470,39 @@ class PackageControllerTest extends IntegrationTestCase
         $this->assertResponseStatusCodeSame(403);
     }
 
+    /**
+     * The request carries no valid form, so a 400 means that the deletion itself was authorized.
+     *
+     * @param list<string> $roles
+     */
+    #[TestWith([PackageFreezeReason::Spam, [], 403])]
+    #[TestWith([PackageFreezeReason::Malware, [], 403])]
+    #[TestWith([PackageFreezeReason::Gone, [], 400])]
+    #[TestWith([PackageFreezeReason::Malware, ['ROLE_DELETE_PACKAGES'], 400])]
+    public function testOnlyAdminsCanDeleteSuppressedPackages(PackageFreezeReason $reason, array $roles, int $expectedStatus): void
+    {
+        $owner = self::createUser('owner', 'owner@example.org', roles: $roles);
+        $package = self::createPackage('test/pkg', 'https://example.com/test/pkg', maintainers: [$owner]);
+        $package->freeze($reason);
+        $this->store($owner, $package);
+
+        $this->client->loginUser($owner);
+        $this->client->request('DELETE', '/packages/test/pkg');
+        self::assertResponseStatusCodeSame($expectedStatus);
+    }
+
+    public function testDeleteBlockedPageIsNotShownForSuppressedPackages(): void
+    {
+        $owner = self::createUser('owner', 'owner@example.org');
+        $package = self::createPackage('test/pkg', 'https://example.com/test/pkg', maintainers: [$owner]);
+        $package->freeze(PackageFreezeReason::Spam);
+        $this->store($owner, $package);
+
+        $this->client->loginUser($owner);
+        $this->client->request('GET', '/packages/test/pkg/delete');
+        self::assertResponseRedirects('/packages/test/pkg');
+    }
+
     public function testTransferPackage(): void
     {
         $john = self::createUser('john', 'john@example.org');

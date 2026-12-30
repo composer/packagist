@@ -119,6 +119,11 @@ class PackageVoter extends Voter
             return false;
         }
 
+        // deleting it would drop the freeze and free up the name for resubmission
+        if ($package->getFreezeReason()?->suppressesPackage()) {
+            return false;
+        }
+
         try {
             $downloads = $this->downloadManager->getDownloads($package);
         } catch (PredisException $e) {
