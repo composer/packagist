@@ -352,7 +352,11 @@ class ProfileControllerTest extends IntegrationTestCase
         $link = $this->confirmationLink('john@example.org', '/register/verify');
 
         $this->client->getCookieJar()->clear();
-        $this->client->request('GET', $link);
+        $crawler = $this->client->request('GET', $link);
+        self::assertResponseIsSuccessful();
+        self::assertFalse($this->reloadUser($user)->isEnabled(), 'opening the link must not be enough');
+
+        $this->client->submit($crawler->filter('#confirm_email')->form());
         self::assertResponseRedirects('/');
 
         $reloaded = $this->reloadUser($user);

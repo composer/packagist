@@ -1,0 +1,24 @@
+{% extends 'user/layout.html.twig' %}
+
+{% block title %}Confirm your email address - {{ parent() }}{% endblock %}
+
+{% block user_content %}
+    <div class="col-lg-12">
+        <h2 class="title">Confirm your email address</h2>
+    </div>
+
+    <div class="col-lg-6">
+        <form method="post" id="confirm_email">
+            <input type="hidden" name="token" value="{{ csrf_token('confirm_email') }}">
+            <p>
+                Do you want to confirm <strong>{{ account.email }}</strong> as the email address of the
+                account <strong>{{ account.username }}</strong>?
+            </p>
+            <button type="submit" class="btn btn-primary">Confirm</button>
+        </form>
+
+        <p class="text-muted mt-3">
+            <small>If you did not create this account, close this page. The address will not be confirmed.</small>
+        </p>
+    </div>
+{% endblock %}

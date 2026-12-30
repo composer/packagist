@@ -55,6 +55,16 @@ class EmailVerifier
     }
 
     /**
+     * Checks the link without changing anything.
+     *
+     * @throws SignedUriException
+     */
+    public function validateLink(Request $request, User $user): void
+    {
+        $this->uriSigner->verify($request, $user->getEmail());
+    }
+
+    /**
      * @return bool false if the account was enabled and its email confirmed already, in which case nothing changes
      *
      * @throws SignedUriException

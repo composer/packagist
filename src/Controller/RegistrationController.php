@@ -35,6 +35,8 @@ use Symfony\Component\Security\Http\Authentication\UserAuthenticatorInterface;
 
 class RegistrationController extends Controller
 {
+    private const string SESSION_REGISTERED_USER_ID = 'registration.user_id';
+
     public function __construct(private EmailVerifier $emailVerifier, private string $internalSecret, private ClockInterface $clock)
     {
     }
@@ -62,6 +64,8 @@ class RegistrationController extends Controller
 
             $this->getEM()->persist($user);
             $this->getEM()->flush();
+
+            $request->getSession()->set(self::SESSION_REGISTERED_USER_ID, $user->getId());
 
             // generate a signed url and email it to the user
             $this->emailVerifier->sendEmailConfirmation(
@@ -162,7 +166,7 @@ class RegistrationController extends Controller
     /**
      * @param BruteForceLoginFormAuthenticator<User> $authenticator
      */
-    #[Route(path: '/register/verify', name: 'register_confirm_email')]
+    #[Route(path: '/register/verify', name: 'register_confirm_email', methods: ['GET', 'POST'])]
     #[IsGranted('PUBLIC_ACCESS')]
     public function confirmEmail(Request $request, UserRepository $userRepository, UserChecker $userChecker, UserAuthenticatorInterface $userAuthenticator, BruteForceLoginFormAuthenticator $authenticator): Response
     {
@@ -180,6 +184,15 @@ class RegistrationController extends Controller
 
         $wasEnabled = $user->isEnabled();
         try {
+            $this->emailVerifier->validateLink($request, $user);
+
+            // Mail scanners open links too, so outside of the account's own session a link only confirms through the button
+            if (!($wasEnabled && $user->isEmailVerified()) && !$this->isAccountHolder($request, $user)
+                && !($request->isMethod('POST') && $this->isCsrfTokenValid('confirm_email', $request->request->getString('token')))
+            ) {
+                return $this->render('registration/confirm_email.html.twig', ['account' => $user]);
+            }
+
             $verified = $this->emailVerifier->handleEmailConfirmation($request, $user);
         } catch (SignedUriException $exception) {
             $this->addFlash('verify_email_error', \sprintf(
@@ -190,11 +203,13 @@ class RegistrationController extends Controller
             return $this->redirectToRoute('register');
         }
 
+        $request->getSession()->remove(self::SESSION_REGISTERED_USER_ID);
+
         // the link must only log in once, it stays valid for an hour and may be opened by others (mail scanners, forwards)
         // only the call that enabled the account logs in: an enabled account whose address was not confirmed yet
         // gets the address confirmed, but must log in with its password
         if (!$verified || $wasEnabled) {
-            $this->addFlash('info', 'Your email address has already been verified. Please log in.');
+            $this->addFlash('info', $verified ? 'Your email address is confirmed. Please log in.' : 'Your email address has already been verified. Please log in.');
 
             return $this->redirectToRoute('login');
         }
@@ -214,6 +229,14 @@ class RegistrationController extends Controller
         }
 
         return $this->redirectToRoute('home');
+    }
+
+    private function isAccountHolder(Request $request, User $user): bool
+    {
+        $currentUser = $this->getUser();
+
+        return $request->getSession()->get(self::SESSION_REGISTERED_USER_ID) === $user->getId()
+            || ($currentUser instanceof User && $currentUser->getId() === $user->getId());
     }
 
     private function generateRegistrationToken(User $user): string

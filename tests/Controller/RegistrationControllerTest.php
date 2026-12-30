@@ -366,6 +366,8 @@ class RegistrationControllerTest extends IntegrationTestCase
 
         $this->client->request('GET', $verificationPath);
         $this->assertResponseRedirects('/login/');
+        $crawler = $this->client->followRedirect();
+        $this->assertStringContainsString('Your email address is confirmed. Please log in.', $crawler->filter('.flash-container')->text());
         $this->client->request('GET', '/profile/');
         $this->assertResponseRedirects('/login/');
 
@@ -373,6 +375,77 @@ class RegistrationControllerTest extends IntegrationTestCase
         $user = $em->getRepository(User::class)->findOneBy(['username' => 'test.user10']);
         $this->assertInstanceOf(User::class, $user);
         $this->assertTrue($user->isEmailVerified());
+    }
+
+    public function testConfirmationLinkOpenedElsewhereChangesNothingUntilConfirmed(): void
+    {
+        $verificationPath = $this->registerUserAndGetVerificationPath('scanner@example.com', 'test.user11');
+        $this->client->getCookieJar()->clear();
+
+        $crawler = $this->client->request('GET', $verificationPath);
+        $this->assertResponseIsSuccessful();
+        $this->assertStringContainsString('test.user11', $crawler->filter('#confirm_email')->text());
+        $this->assertNotConfirmed('test.user11');
+
+        $this->client->request('POST', $verificationPath, ['token' => 'invalid']);
+        $this->assertResponseIsSuccessful();
+        $this->assertSelectorExists('#confirm_email');
+        $this->assertNotConfirmed('test.user11');
+
+        $this->client->request('GET', '/profile/');
+        $this->assertResponseRedirects('/login/');
+    }
+
+    public function testConfirmationLinkOpenedElsewhereConfirmsWithTheButton(): void
+    {
+        $verificationPath = $this->registerUserAndGetVerificationPath('phone@example.com', 'test.user12');
+        $this->client->getCookieJar()->clear();
+
+        $crawler = $this->client->request('GET', $verificationPath);
+        $this->client->submit($crawler->filter('#confirm_email')->form());
+        $this->assertResponseRedirects('/');
+
+        $em = self::getEM();
+        $em->clear();
+        $user = $em->getRepository(User::class)->findOneBy(['username' => 'test.user12']);
+        $this->assertInstanceOf(User::class, $user);
+        $this->assertTrue($user->isEnabled());
+        $this->assertTrue($user->isEmailVerified());
+
+        $this->client->request('GET', '/profile/');
+        $this->assertResponseIsSuccessful();
+    }
+
+    public function testConfirmationLinkNeedsTheButtonInASessionThatRegisteredAnotherAccount(): void
+    {
+        $verificationPath = $this->registerUserAndGetVerificationPath('first@example.com', 'test.user13');
+        $this->registerUserAndGetToken('second@example.com', 'test.user14');
+
+        $this->client->request('GET', $verificationPath);
+        $this->assertResponseIsSuccessful();
+        $this->assertSelectorExists('#confirm_email');
+        $this->assertNotConfirmed('test.user13');
+    }
+
+    public function testTamperedConfirmationLinkDoesNotShowTheButton(): void
+    {
+        $verificationPath = $this->registerUserAndGetVerificationPath('tampered@example.com', 'test.user15');
+        $this->client->getCookieJar()->clear();
+
+        $this->client->request('GET', str_replace('_hash=', '_hash=x', $verificationPath));
+        $this->assertResponseRedirects('/register/');
+        $this->assertNotConfirmed('test.user15');
+    }
+
+    private function assertNotConfirmed(string $username): void
+    {
+        $em = self::getEM();
+        $em->clear();
+        $user = $em->getRepository(User::class)->findOneBy(['username' => $username]);
+        $this->assertInstanceOf(User::class, $user);
+        $this->assertFalse($user->isEnabled());
+        $this->assertFalse($user->isEmailVerified());
+        $this->assertSame([], $em->getRepository(AuditRecord::class)->findBy(['type' => AuditLogEventType::UserVerified, 'userId' => $user->getId()]));
     }
 
     private function registerUserAndGetVerificationPath(string $email, string $username): string
