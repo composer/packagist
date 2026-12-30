@@ -15,7 +15,6 @@ namespace App\Controller;
 use App\Entity\AuditRecord;
 use App\Entity\User;
 use App\Entity\UserRepository;
-use App\Form\ConfirmEmailFormType;
 use App\Form\RegistrationFormType;
 use App\Form\UpdateEmailFormType;
 use App\Security\BruteForceLoginFormAuthenticator;
@@ -33,7 +32,6 @@ use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Core\Exception\AuthenticationException;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 use Symfony\Component\Security\Http\Authentication\UserAuthenticatorInterface;
-use Symfony\Component\Security\Http\SecurityRequestAttributes;
 
 class RegistrationController extends Controller
 {
@@ -188,19 +186,11 @@ class RegistrationController extends Controller
         try {
             $this->emailVerifier->validateLink($request, $user);
 
-            // Mail scanners open links too, so the link alone does not prove that the account holder owns the address
-            if (!($wasEnabled && $user->isEmailVerified()) && !$this->isAccountHolder($request, $user)) {
-                // failed password attempts are counted against this username, see RecaptchaHelper::buildContext()
-                $request->getSession()->set(SecurityRequestAttributes::LAST_USERNAME, $user->getUsername());
-
-                $form = $this->createForm(ConfirmEmailFormType::class, null, ['user' => $user]);
-                $form->handleRequest($request);
-                if (!$form->isSubmitted() || !$form->isValid()) {
-                    return $this->render('registration/confirm_email.html.twig', [
-                        'form' => $form,
-                        'account' => $user,
-                    ]);
-                }
+            // Mail scanners open links too, so outside of the account's own session a link only confirms through the button
+            if (!($wasEnabled && $user->isEmailVerified()) && !$this->isAccountHolder($request, $user)
+                && !($request->isMethod('POST') && $this->isCsrfTokenValid('confirm_email', $request->request->getString('token')))
+            ) {
+                return $this->render('registration/confirm_email.html.twig', ['account' => $user]);
             }
 
             $verified = $this->emailVerifier->handleEmailConfirmation($request, $user);
@@ -219,7 +209,7 @@ class RegistrationController extends Controller
         // only the call that enabled the account logs in: an enabled account whose address was not confirmed yet
         // gets the address confirmed, but must log in with its password
         if (!$verified || $wasEnabled) {
-            $this->addFlash('info', 'Your email address has already been verified. Please log in.');
+            $this->addFlash('info', $verified ? 'Your email address is confirmed. Please log in.' : 'Your email address has already been verified. Please log in.');
 
             return $this->redirectToRoute('login');
         }

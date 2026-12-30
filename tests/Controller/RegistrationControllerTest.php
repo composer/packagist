@@ -366,6 +366,8 @@ class RegistrationControllerTest extends IntegrationTestCase
 
         $this->client->request('GET', $verificationPath);
         $this->assertResponseRedirects('/login/');
+        $crawler = $this->client->followRedirect();
+        $this->assertStringContainsString('Your email address is confirmed. Please log in.', $crawler->filter('.flash-container')->text());
         $this->client->request('GET', '/profile/');
         $this->assertResponseRedirects('/login/');
 
@@ -375,32 +377,32 @@ class RegistrationControllerTest extends IntegrationTestCase
         $this->assertTrue($user->isEmailVerified());
     }
 
-    public function testConfirmationLinkOpenedElsewhereChangesNothingWithoutThePassword(): void
+    public function testConfirmationLinkOpenedElsewhereChangesNothingUntilConfirmed(): void
     {
         $verificationPath = $this->registerUserAndGetVerificationPath('scanner@example.com', 'test.user11');
         $this->client->getCookieJar()->clear();
 
         $crawler = $this->client->request('GET', $verificationPath);
         $this->assertResponseIsSuccessful();
-        $this->assertStringContainsString('test.user11', $crawler->filter('form[name="confirm_email_form"]')->text());
+        $this->assertStringContainsString('test.user11', $crawler->filter('#confirm_email')->text());
         $this->assertNotConfirmed('test.user11');
 
-        $this->client->submit($crawler->filter('form[name="confirm_email_form"]')->form(), ['confirm_email_form[password]' => 'WrongPassword123']);
-        $this->assertResponseStatusCodeSame(422);
-        $this->assertSelectorTextContains('form[name="confirm_email_form"]', 'Invalid password.');
+        $this->client->request('POST', $verificationPath, ['token' => 'invalid']);
+        $this->assertResponseIsSuccessful();
+        $this->assertSelectorExists('#confirm_email');
         $this->assertNotConfirmed('test.user11');
 
         $this->client->request('GET', '/profile/');
         $this->assertResponseRedirects('/login/');
     }
 
-    public function testConfirmationLinkOpenedElsewhereConfirmsWithThePassword(): void
+    public function testConfirmationLinkOpenedElsewhereConfirmsWithTheButton(): void
     {
         $verificationPath = $this->registerUserAndGetVerificationPath('phone@example.com', 'test.user12');
         $this->client->getCookieJar()->clear();
 
         $crawler = $this->client->request('GET', $verificationPath);
-        $this->client->submit($crawler->filter('form[name="confirm_email_form"]')->form(), ['confirm_email_form[password]' => 'SuperSecret123']);
+        $this->client->submit($crawler->filter('#confirm_email')->form());
         $this->assertResponseRedirects('/');
 
         $em = self::getEM();
@@ -414,23 +416,23 @@ class RegistrationControllerTest extends IntegrationTestCase
         $this->assertResponseIsSuccessful();
     }
 
-    public function testConfirmationLinkNeedsThePasswordInASessionThatRegisteredAnotherAccount(): void
+    public function testConfirmationLinkNeedsTheButtonInASessionThatRegisteredAnotherAccount(): void
     {
         $verificationPath = $this->registerUserAndGetVerificationPath('first@example.com', 'test.user13');
         $this->registerUserAndGetToken('second@example.com', 'test.user14');
 
         $this->client->request('GET', $verificationPath);
         $this->assertResponseIsSuccessful();
-        $this->assertSelectorExists('form[name="confirm_email_form"]');
+        $this->assertSelectorExists('#confirm_email');
         $this->assertNotConfirmed('test.user13');
     }
 
-    public function testTamperedConfirmationLinkDoesNotAskForThePassword(): void
+    public function testTamperedConfirmationLinkDoesNotShowTheButton(): void
     {
         $verificationPath = $this->registerUserAndGetVerificationPath('tampered@example.com', 'test.user15');
         $this->client->getCookieJar()->clear();
 
-        $this->client->request('POST', str_replace('_hash=', '_hash=x', $verificationPath), ['confirm_email_form' => ['password' => 'SuperSecret123']]);
+        $this->client->request('GET', str_replace('_hash=', '_hash=x', $verificationPath));
         $this->assertResponseRedirects('/register/');
         $this->assertNotConfirmed('test.user15');
     }

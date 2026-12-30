@@ -8,18 +8,17 @@
     </div>
 
     <div class="col-lg-6">
-        {{ form_start(form) }}
+        <form method="post" id="confirm_email">
+            <input type="hidden" name="token" value="{{ csrf_token('confirm_email') }}">
             <p>
-                Enter the password of the account <strong>{{ account.username }}</strong> to confirm that
-                <strong>{{ account.email }}</strong> is your email address.
+                Do you want to confirm <strong>{{ account.email }}</strong> as the email address of the
+                account <strong>{{ account.username }}</strong>?
             </p>
-            {{ form_row(form.password) }}
             <button type="submit" class="btn btn-primary">Confirm</button>
-            <a href="{{ path('request_pwd_reset') }}">Forgot password?</a>
-        {{ form_end(form) }}
+        </form>
 
         <p class="text-muted mt-3">
-            <small>If you did not create this account, you can close this page. The address will not be confirmed.</small>
+            <small>If you did not create this account, close this page. The address will not be confirmed.</small>
         </p>
     </div>
 {% endblock %}
